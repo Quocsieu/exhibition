@@ -187,9 +187,11 @@ export class SupertonicTtsClientAdapter {
   private serverReadyChecked = false;
   private serverReadyPromise: Promise<boolean> | null = null;
   private readonly fetchFn: typeof fetch;
+  private readonly hasCustomFetch: boolean;
   private readonly endpointUrl: string;
 
   constructor(options?: { fetchFn?: typeof fetch; endpointUrl?: string }) {
+    this.hasCustomFetch = Boolean(options?.fetchFn);
     this.fetchFn = options?.fetchFn ?? ((input, init) => fetch(input, init));
     this.endpointUrl = options?.endpointUrl ?? `${API_BASE_URL}/api/v28/tts/supertonic`;
   }
@@ -266,6 +268,13 @@ export class SupertonicTtsClientAdapter {
     if (!clean) return null;
     if (options?.signal?.aborted) return null;
     if (this.isCircuitOpen()) return null;
+
+    // In live browser mode, check HTTP 200 `/status` once before POST so unavailable Supertonic
+    // (e.g. Render 512MB / missing ONNX files) NEVER emits HTTP 503 console errors.
+    if (!this.hasCustomFetch) {
+      const ready = await this.ensureServerReady(options?.signal);
+      if (!ready || options?.signal?.aborted) return null;
+    }
 
     const preset = options?.voicePreset || 'F3';
     const rawSpeed =

@@ -13,7 +13,7 @@ import {
   worldFootprintToLandscapeRect,
   worldHeadingToLandscapeDir,
   worldToLandscapeMapPoint,
-} from './InteractiveMap2D';
+} from './mapProjectionUtils';
 
 export type MinimapBoothStatus = 'visited' | 'populated' | 'empty';
 

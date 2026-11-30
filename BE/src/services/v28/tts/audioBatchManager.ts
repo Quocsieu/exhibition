@@ -75,6 +75,7 @@ export class V28AudioBatchManager {
     entityType?: 'product' | 'booth' | 'welcome' | 'all';
     companyId?: string;
     entityIds?: string[];
+    occupiedBoothIds?: string[];
     includeNeedsUpdate?: boolean;
     onlyMissing?: boolean;
     limit?: number;
@@ -92,6 +93,10 @@ export class V28AudioBatchManager {
       Array.isArray(options?.entityIds) && options.entityIds.length > 0
         ? new Set(options.entityIds.map((id) => id.trim()).filter(Boolean))
         : null;
+    const occupiedBoothSet =
+      !selectedSet && Array.isArray(options?.occupiedBoothIds) && options.occupiedBoothIds.length > 0
+        ? new Set(options.occupiedBoothIds.map((id) => id.trim()).filter(Boolean))
+        : null;
 
     const items = this.audioCacheService.listAdminAudioItems({
       entityType: scope,
@@ -107,6 +112,10 @@ export class V28AudioBatchManager {
 
     for (const item of items) {
       if (selectedSet && !selectedSet.has(item.entityId)) continue;
+      // Skip empty booth slots when occupiedBoothIds is provided (focus batch on active booths with products!)
+      if (occupiedBoothSet && item.entityType === 'booth' && !occupiedBoothSet.has(item.entityId)) {
+        continue;
+      }
       // NEVER overwrite RECORDED mode or uploaded audio during batch!
       if (item.audioMode === 'RECORDED' || item.sourceType === 'uploaded') {
         skippedManualUploaded++;
@@ -211,6 +220,7 @@ export class V28AudioBatchManager {
     entityType?: 'product' | 'booth' | 'welcome' | 'all';
     companyId?: string;
     entityIds?: string[];
+    occupiedBoothIds?: string[];
     includeNeedsUpdate?: boolean;
     onlyMissing?: boolean;
     configSignature?: string;
@@ -271,6 +281,7 @@ export class V28AudioBatchManager {
       entityType: params.entityType,
       companyId: params.companyId,
       entityIds: params.entityIds,
+      occupiedBoothIds: params.occupiedBoothIds,
       includeNeedsUpdate: params.includeNeedsUpdate,
       onlyMissing: params.onlyMissing,
       limit: params.limit,
@@ -548,7 +559,10 @@ export class V28AudioBatchManager {
    * Safely resumes a paused/failed batch job using the EXACT original approved voice configuration.
    * Skips already-ready and RECORDED items so zero duplicate audios are generated.
    */
-  public resumeJob(jobId: string, options?: { companyId?: string; limit?: number }): AudioBatchJobStatus {
+  public resumeJob(
+    jobId: string,
+    options?: { companyId?: string; occupiedBoothIds?: string[]; limit?: number }
+  ): AudioBatchJobStatus {
     const existing = this.getJob(jobId);
     if (!existing) {
       const err = new Error('Không tìm thấy tiến trình batch.') as Error & { statusCode?: number };
@@ -590,6 +604,7 @@ export class V28AudioBatchManager {
     const estimate = this.estimateBatch({
       entityType: 'all',
       companyId: options?.companyId,
+      occupiedBoothIds: options?.occupiedBoothIds,
       includeNeedsUpdate: true,
       limit: options?.limit,
       providerOverride: approvedProvider,

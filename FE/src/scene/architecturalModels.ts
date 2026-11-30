@@ -421,7 +421,7 @@ export function buildParkBenchModel(): THREE.Group {
     const slat = new THREE.Mesh(slatGeom, teakWoodMat);
     slat.position.set(0, st.y, st.z);
     slat.rotation.x = st.rx;
-    slat.castShadow = true;
+    slat.castShadow = false;
     slat.receiveShadow = true;
     group.add(slat);
   });
@@ -447,12 +447,12 @@ export function buildParkBenchModel(): THREE.Group {
   for (const sideX of [-0.66, 0.66]) {
     const frameMesh = new THREE.Mesh(frameGeom, castIronMat);
     frameMesh.position.x = sideX;
-    frameMesh.castShadow = true;
+    frameMesh.castShadow = false;
     group.add(frameMesh);
 
     const armMesh = new THREE.Mesh(armGeom, castIronMat);
     armMesh.position.x = sideX;
-    armMesh.castShadow = true;
+    armMesh.castShadow = false;
     group.add(armMesh);
   }
 
@@ -507,7 +507,7 @@ export function buildPlanterUrnModel(): THREE.Group {
     topColor: '#ffffff',
   });
   const urnMesh = new THREE.Mesh(urnGeom, stoneUrnMat);
-  urnMesh.castShadow = true;
+  urnMesh.castShadow = false;
   urnMesh.receiveShadow = true;
   group.add(urnMesh);
 
@@ -518,7 +518,7 @@ export function buildPlanterUrnModel(): THREE.Group {
   const topiaryGeom = createOrganicFoliageClusterGeometry(0.44, 3.1, 0.92);
   const topiaryMesh = new THREE.Mesh(topiaryGeom, shrubMat);
   topiaryMesh.position.y = 0.98;
-  topiaryMesh.castShadow = true;
+  topiaryMesh.castShadow = false;
   group.add(topiaryMesh);
 
   const blossomOffsets: [number, number, number][] = [

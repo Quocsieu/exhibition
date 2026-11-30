@@ -5,6 +5,21 @@ import type {
 } from '../../services/v28Api';
 import type { V28PlayerState } from '../../scene/v28/DynamicExhibitionScene';
 import type { GuidedRouteResult } from '../../services/v28NavigationEngine';
+import {
+  getBoothMapFootprint,
+  worldBoundsToLandscapeRect,
+  worldFootprintToLandscapeRect,
+  worldHeadingToLandscapeDir,
+  worldToLandscapeMapPoint,
+} from './mapProjectionUtils';
+
+export {
+  getBoothMapFootprint,
+  worldBoundsToLandscapeRect,
+  worldFootprintToLandscapeRect,
+  worldHeadingToLandscapeDir,
+  worldToLandscapeMapPoint,
+};
 
 export interface InteractiveMap2DProps {
   world: V28ExhibitionVersionDetail;
@@ -38,71 +53,6 @@ export function getCanonicalBoothNumber(
     return Math.floor(booth.slotIndex) + 1;
   }
   return fallbackIndex + 1;
-}
-
-/**
- * Computes exact rotated 2D footprint dimensions from 3D world booth data without modifying coordinates.
- */
-export function getBoothMapFootprint(
-  booth: Pick<V28BoothPlacementView, 'positionX' | 'positionZ' | 'rotationY' | 'footprintWidth' | 'footprintDepth'>
-): { x: number; y: number; width: number; height: number; cx: number; cy: number } {
-  const cos = Math.abs(Math.cos(booth.rotationY));
-  const sin = Math.abs(Math.sin(booth.rotationY));
-  const width = booth.footprintWidth * cos + booth.footprintDepth * sin;
-  const height = booth.footprintWidth * sin + booth.footprintDepth * cos;
-  return {
-    x: booth.positionX - width / 2,
-    y: booth.positionZ - height / 2,
-    width,
-    height,
-    cx: booth.positionX,
-    cy: booth.positionZ,
-  };
-}
-
-/**
- * UAT Fix 02: Unified 90° clockwise landscape coordinate transformation (world 3D X/Z -> 2D SVG X/Y).
- * - Determinant = +1 (pure rotation, zero mirroring, preserves exact Left/Right zone chirality):
- *   mapX = -z (Entrance Gate +Z sits cleanly on the LEFT; walking into the hall -Z flows LEFT -> RIGHT)
- *   mapY =  x (Zones E..A sit along the TOP row; Zones J..F sit along the BOTTOM row)
- * - Does NOT mutate any 3D world coordinates, layoutGenerator, or walkwayGraph.
- */
-export function worldToLandscapeMapPoint(x: number, z: number): { mx: number; my: number } {
-  return { mx: -z, my: x };
-}
-
-export function worldBoundsToLandscapeRect(bounds: {
-  minX: number;
-  maxX: number;
-  minZ: number;
-  maxZ: number;
-}): { x: number; y: number; width: number; height: number; cx: number; cy: number } {
-  const x = -bounds.maxZ;
-  const y = bounds.minX;
-  const width = bounds.maxZ - bounds.minZ;
-  const height = bounds.maxX - bounds.minX;
-  return { x, y, width, height, cx: x + width / 2, cy: y + height / 2 };
-}
-
-export function worldFootprintToLandscapeRect(fp: {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-  cx: number;
-  cy: number;
-}): { x: number; y: number; width: number; height: number; cx: number; cy: number } {
-  return worldBoundsToLandscapeRect({
-    minX: fp.x,
-    maxX: fp.x + fp.width,
-    minZ: fp.y,
-    maxZ: fp.y + fp.height,
-  });
-}
-
-export function worldHeadingToLandscapeDir(rotationY: number): { dx: number; dy: number } {
-  // World forward = (sin(rotY), cos(rotY)) -> under (mx = -z, my = x): (-cos(rotY), sin(rotY))
-  return { dx: -Math.cos(rotationY), dy: Math.sin(rotationY) };
 }
 
 /**

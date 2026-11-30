@@ -215,7 +215,20 @@ export function resolveV28GraphicsProfile(
     };
   }
 
-  // Desktop AUTO — 100% preserved baseline behavior
+  // Desktop AUTO: adapt smoothly for low-end laptops/office PCs (<=4 cores or <=4GB RAM)
+  // while 100% preserving high-end desktop baseline quality.
+  if (isLowEndDevice) {
+    return {
+      mode,
+      resolvedTier: 'balanced',
+      dpr: [1, 1.35],
+      shadows: true,
+      shadowMapSize: 768,
+      antialias: true,
+      streamingThresholds: DEFAULT_MOBILE_STREAMING,
+    };
+  }
+
   return {
     mode,
     resolvedTier: 'quality',

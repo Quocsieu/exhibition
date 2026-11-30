@@ -2966,9 +2966,19 @@ export function createV28ApiRoutes(
         style?: string;
       };
       const activeOwner = resolveActiveOwnerCompany();
+      let occupiedBoothIds: string[] | undefined;
+      try {
+        const world = exhibitionService.getActiveExhibitionWorld();
+        occupiedBoothIds = world.booths
+          .filter((b) => b.slots.some((s) => Boolean(s.product)))
+          .map((b) => b.boothId);
+      } catch {
+        // ignore if no published world yet
+      }
       const estimate = audioBatchManager.estimateBatch({
         ...body,
         companyId: body.companyId || activeOwner.companyId,
+        occupiedBoothIds,
       });
       res.json({ estimate });
     } catch (err) {
@@ -2996,11 +3006,21 @@ export function createV28ApiRoutes(
         limit?: number;
       };
       const activeOwner = resolveActiveOwnerCompany();
+      let occupiedBoothIds: string[] | undefined;
+      try {
+        const world = exhibitionService.getActiveExhibitionWorld();
+        occupiedBoothIds = world.booths
+          .filter((b) => b.slots.some((s) => Boolean(s.product)))
+          .map((b) => b.boothId);
+      } catch {
+        // ignore if no published world yet
+      }
       const job = audioBatchManager.startBatch({
         confirmed: Boolean(body.confirmed),
         entityType: body.entityType,
         companyId: body.companyId || activeOwner.companyId,
         entityIds: body.entityIds,
+        occupiedBoothIds,
         includeNeedsUpdate: body.includeNeedsUpdate,
         onlyMissing: body.onlyMissing,
         configSignature: typeof body.configSignature === 'string' ? body.configSignature : undefined,
@@ -3038,9 +3058,19 @@ export function createV28ApiRoutes(
     try {
       const jobId = getParam(req.params.jobId);
       const activeOwner = resolveActiveOwnerCompany();
+      let occupiedBoothIds: string[] | undefined;
+      try {
+        const world = exhibitionService.getActiveExhibitionWorld();
+        occupiedBoothIds = world.booths
+          .filter((b) => b.slots.some((s) => Boolean(s.product)))
+          .map((b) => b.boothId);
+      } catch {
+        // ignore
+      }
       const body = (req.body || {}) as { limit?: number };
       const job = audioBatchManager.resumeJob(jobId, {
         companyId: activeOwner.companyId,
+        occupiedBoothIds,
         limit: typeof body.limit === 'number' && Number.isFinite(body.limit) ? body.limit : undefined,
       });
       res.status(202).json({ job });
