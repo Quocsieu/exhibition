@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type {
@@ -66,8 +66,12 @@ function toV27NpcAnim(state: V28NpcAnimState): NpcAnimationClipName {
   return 'IDLE';
 }
 
+const legacyBoothAdapterCache = new WeakMap<V28BoothPlacementView, LegacyBooth>();
+
 function toLegacyBoothAdapter(b: V28BoothPlacementView): LegacyBooth {
-  return {
+  const cached = legacyBoothAdapterCache.get(b);
+  if (cached) return cached;
+  const adapted: LegacyBooth = {
     id: b.boothId,
     name: b.boothName,
     companyName: b.companyName,
@@ -85,6 +89,8 @@ function toLegacyBoothAdapter(b: V28BoothPlacementView): LegacyBooth {
     width: b.footprintWidth,
     depth: b.footprintDepth,
   };
+  legacyBoothAdapterCache.set(b, adapted);
+  return adapted;
 }
 
 export type V28CameraMode = 'overview' | 'explore' | 'focus';
@@ -208,7 +214,7 @@ const RemoteAvatarsLayer: React.FC<{ avatars: V28RemoteAvatarView[] }> = React.m
   );
 });
 
-interface InnerSceneProps extends DynamicExhibitionSceneProps {}
+interface InnerSceneProps extends DynamicExhibitionSceneProps { }
 
 const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   world,
@@ -326,10 +332,48 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     frameTimeMs: 16.7,
   });
 
-  const shouldSuppressInteractionClick = () =>
-    Boolean(gestureControllerRef.current?.isJoystickActive()) ||
-    Boolean(gestureControllerRef.current?.isOrbitDragging()) ||
-    performance.now() < suppressClickUntilRef.current;
+  const onFocusBoothRef = useRef(onFocusBooth);
+  onFocusBoothRef.current = onFocusBooth;
+  const onSelectProductRef = useRef(onSelectProduct);
+  onSelectProductRef.current = onSelectProduct;
+  const onToggleFavoriteBoothRef = useRef(onToggleFavoriteBooth);
+  onToggleFavoriteBoothRef.current = onToggleFavoriteBooth;
+  const onClickNpcRef = useRef(onClickNpc);
+  onClickNpcRef.current = onClickNpc;
+
+  const shouldSuppressInteractionClick = useCallback(
+    () =>
+      Boolean(gestureControllerRef.current?.isJoystickActive()) ||
+      Boolean(gestureControllerRef.current?.isOrbitDragging()) ||
+      performance.now() < suppressClickUntilRef.current,
+    []
+  );
+
+  const handleFocusBoothStable = useCallback(
+    (b: V28BoothPlacementView) => {
+      if (shouldSuppressInteractionClick()) return;
+      onFocusBoothRef.current(b);
+    },
+    [shouldSuppressInteractionClick]
+  );
+
+  const handleSelectProductStable = useCallback(
+    (b: V28BoothPlacementView, prod: V28Product, sId: string) => {
+      if (shouldSuppressInteractionClick()) return;
+      onSelectProductRef.current(b, prod, sId);
+    },
+    [shouldSuppressInteractionClick]
+  );
+
+  const handleToggleFavoriteStable = useCallback(
+    (b: V28BoothPlacementView) => {
+      if (shouldSuppressInteractionClick()) return;
+      onToggleFavoriteBoothRef.current?.(b);
+    },
+    [shouldSuppressInteractionClick]
+  );
+
+  const getLivePlayerTransform = useCallback(() => playerPosRef.current, []);
 
   // Reset active touch gestures whenever entering Focus mode so joystick never stays stuck
   useEffect(() => {
@@ -851,7 +895,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       fpsAccumRef.current.lastTime = now;
     }
 
-    if (now - lastReportRef.current > 160) {
+    if (now - lastReportRef.current > 240) {
       lastReportRef.current = now;
       if (moved) {
         onPlayerMove?.({ ...p });
@@ -861,54 +905,54 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
           cameraMode === 'explore' ? smoothedExploreYawRef.current : smoothedOverviewYawRef.current;
         onCameraYawChange(activeYaw);
       }
-    }
 
-    // Read-only telemetry for QA & Phase 3/4/6 profiling
-    const lodCounts = { near: 0, mid: 0, far: 0 };
-    if (boothLodMap) {
-      for (const b of world.booths) {
-        const tier = boothLodMap[b.boothId] ?? 0;
-        if (tier === 0) lodCounts.near++;
-        else if (tier === 1) lodCounts.mid++;
-        else lodCounts.far++;
+      // Read-only telemetry for QA & Phase 3/4/6 profiling (throttled to ~4Hz instead of 60Hz)
+      const lodCounts = { near: 0, mid: 0, far: 0 };
+      if (boothLodMap) {
+        for (const b of world.booths) {
+          const tier = boothLodMap[b.boothId] ?? 0;
+          if (tier === 0) lodCounts.near++;
+          else if (tier === 1) lodCounts.mid++;
+          else lodCounts.far++;
+        }
+      } else {
+        lodCounts.near = world.booths.length;
       }
-    } else {
-      lodCounts.near = world.booths.length;
+
+      const perfMem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
+      const jsHeapMB = perfMem ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null;
+
+      (window as unknown as Record<string, unknown>).__V28_DEBUG__ = {
+        versionId: world.versionId,
+        boothCount: world.booths.length,
+        zoneCount: world.zones.length,
+        clusterCount: world.clusters?.length ?? 0,
+        cameraMode,
+        roofCutawayActive: cameraMode === 'overview',
+        fps: fpsAccumRef.current.fps,
+        frameTimeMs: fpsAccumRef.current.frameTimeMs,
+        jsHeapMB,
+        graphicsQuality: graphicsProfile.mode,
+        graphicsTier: graphicsProfile.resolvedTier,
+        dpr: gl.getPixelRatio(),
+        drawCalls: gl.info.render.calls,
+        triangles: gl.info.render.triangles,
+        geometries: gl.info.memory.geometries,
+        textures: gl.info.memory.textures,
+        textureCache: getTextureCacheStats(),
+        lodCounts,
+        walkableRegionCount: walkableRegions.length,
+        player: { x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 },
+        autoWalkActive: autoWalkQueueRef.current.length > 0,
+        autoWalkRemainingWaypoints: autoWalkQueueRef.current.length,
+        cameraPos: {
+          x: Math.round(camera.position.x * 10) / 10,
+          y: Math.round(camera.position.y * 10) / 10,
+          z: Math.round(camera.position.z * 10) / 10,
+        },
+        remoteAvatarCount: remoteAvatars.length,
+      };
     }
-
-    const perfMem = (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory;
-    const jsHeapMB = perfMem ? Math.round((perfMem.usedJSHeapSize / (1024 * 1024)) * 10) / 10 : null;
-
-    (window as unknown as Record<string, unknown>).__V28_DEBUG__ = {
-      versionId: world.versionId,
-      boothCount: world.booths.length,
-      zoneCount: world.zones.length,
-      clusterCount: world.clusters?.length ?? 0,
-      cameraMode,
-      roofCutawayActive: cameraMode === 'overview',
-      fps: fpsAccumRef.current.fps,
-      frameTimeMs: fpsAccumRef.current.frameTimeMs,
-      jsHeapMB,
-      graphicsQuality: graphicsProfile.mode,
-      graphicsTier: graphicsProfile.resolvedTier,
-      dpr: gl.getPixelRatio(),
-      drawCalls: gl.info.render.calls,
-      triangles: gl.info.render.triangles,
-      geometries: gl.info.memory.geometries,
-      textures: gl.info.memory.textures,
-      textureCache: getTextureCacheStats(),
-      lodCounts,
-      walkableRegionCount: walkableRegions.length,
-      player: { x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 },
-      autoWalkActive: autoWalkQueueRef.current.length > 0,
-      autoWalkRemainingWaypoints: autoWalkQueueRef.current.length,
-      cameraPos: {
-        x: Math.round(camera.position.x * 10) / 10,
-        y: Math.round(camera.position.y * 10) / 10,
-        z: Math.round(camera.position.z * 10) / 10,
-      },
-      remoteAvatarCount: remoteAvatars.length,
-    };
   });
 
   return (
@@ -962,8 +1006,8 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       {/* V27.5 Visual Heritage Layer: Central Avenue, Champagne Inlays, Welcome Plaza, Check-In Stage & Streamed Cluster Courtyards */}
       <V27VisualKitLayer
         world={world}
-        playerX={playerPosRef.current.x}
-        playerZ={playerPosRef.current.z}
+        playerX={Math.round(playerPosRef.current.x / 6) * 6}
+        playerZ={Math.round(playerPosRef.current.z / 6) * 6}
         isOverview={cameraMode === 'overview'}
         onOpenDirectoryMap={onOpenDirectoryMap}
       />
@@ -993,22 +1037,9 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             isFavorite={Boolean(favoriteBoothIds?.has(booth.boothId))}
             highlightedSlotId={isBoothHighlighted ? highlightedProduct?.slotId : null}
             highlightedProductId={isBoothHighlighted ? highlightedProduct?.productId : null}
-            onFocusBooth={(b) => {
-              if (shouldSuppressInteractionClick()) return;
-              onFocusBooth(b);
-            }}
-            onSelectProduct={(b, prod, sId) => {
-              if (shouldSuppressInteractionClick()) return;
-              onSelectProduct(b, prod, sId);
-            }}
-            onToggleFavorite={
-              onToggleFavoriteBooth
-                ? (b) => {
-                    if (shouldSuppressInteractionClick()) return;
-                    onToggleFavoriteBooth(b);
-                  }
-                : undefined
-            }
+            onFocusBooth={handleFocusBoothStable}
+            onSelectProduct={handleSelectProductStable}
+            onToggleFavorite={onToggleFavoriteBooth ? handleToggleFavoriteStable : undefined}
           />
         );
       })}
@@ -1067,7 +1098,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       {/* UAT Fix 01 & H3: Clickable Character-Anchored 3D World-Space Navigation Indicators */}
       <CharacterNavigationRing3D
         world={world}
-        liveTransform={() => playerPosRef.current}
+        liveTransform={getLivePlayerTransform}
         visible={cameraMode !== 'focus'}
         guidedRoute={guidedRoute}
         activeTargetBoothId={activeTargetBoothId}
@@ -1086,7 +1117,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         name={playerName}
         color={playerColor}
         isSelf
-        liveTransform={() => playerPosRef.current}
+        liveTransform={getLivePlayerTransform}
         activeBoothName={focusedBooth?.boothName ?? null}
       />
 

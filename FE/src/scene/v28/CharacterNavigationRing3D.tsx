@@ -141,11 +141,11 @@ const BoothIndicatorItem: React.FC<{
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapAtRef = useRef<number>(0);
 
-  const roundedDist = Math.round(item.distanceM);
+  const quantizedDist = item.distanceM >= 10 ? Math.round(item.distanceM / 5) * 5 : Math.max(1, Math.round(item.distanceM / 2) * 2);
   const accentHex = isActiveTarget ? '#fbbf24' : hovered ? '#7dd3fc' : '#38bdf8';
   const labelTex = useMemo(
-    () => createPillTexture(item.boothLabel, item.companyName, `${roundedDist}m`, accentHex, false),
-    [item.boothLabel, item.companyName, roundedDist, accentHex]
+    () => createPillTexture(item.boothLabel, item.companyName, `${quantizedDist}m`, accentHex, false),
+    [item.boothLabel, item.companyName, quantizedDist, accentHex]
   );
   useEffect(() => () => labelTex.dispose(), [labelTex]);
   useEffect(() => {
@@ -228,10 +228,11 @@ const ZoneIndicatorItem: React.FC<{
   const pointerDownRef = useRef<{ x: number; y: number } | null>(null);
   const lastTapAtRef = useRef<number>(0);
 
+  const quantizedDist = item.distanceM >= 10 ? Math.round(item.distanceM / 5) * 5 : Math.max(1, Math.round(item.distanceM / 2) * 2);
   const accentHex = isActiveTarget ? '#fbbf24' : hovered ? '#6ee7b7' : '#34d399';
   const labelTex = useMemo(
-    () => createPillTexture(`Khu ${item.zoneCode}`, item.displayName, `${item.distanceM}m`, accentHex, true),
-    [item.zoneCode, item.displayName, item.distanceM, accentHex]
+    () => createPillTexture(`Khu ${item.zoneCode}`, item.displayName, `${quantizedDist}m`, accentHex, true),
+    [item.zoneCode, item.displayName, quantizedDist, accentHex]
   );
   useEffect(() => () => labelTex.dispose(), [labelTex]);
   useEffect(() => {
@@ -363,6 +364,9 @@ export const CharacterNavigationRing3D: React.FC<CharacterNavigationRing3DProps>
       // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [visible]);
 
+    const lastTelemetryAtRef = useRef<number>(0);
+    const projVecRef = useRef<THREE.Vector3>(new THREE.Vector3());
+
     useFrame(({ clock, camera, size }) => {
       if (!rootRef.current) return;
       const p = liveTransform();
@@ -373,18 +377,24 @@ export const CharacterNavigationRing3D: React.FC<CharacterNavigationRing3DProps>
         ringMeshRef.current.scale.set(pulse, pulse, 1);
       }
 
-      // Only refresh indicator distances/bearings when avatar moves >= 1.2m (zero per-frame React state churn!)
+      // Only refresh indicator distances/bearings when avatar moves >= 4.5m (eliminates CanvasTexture churn while walking)
       const last = lastEvalPosRef.current;
-      if (!Number.isFinite(last.x) || Math.hypot(p.x - last.x, p.z - last.z) >= 1.2) {
+      if (!Number.isFinite(last.x) || Math.hypot(p.x - last.x, p.z - last.z) >= 4.5) {
         lastEvalPosRef.current = { x: p.x, z: p.z };
         setIndicators(computeWorldAnchoredIndicators(p, world.booths, world.zones, 3, 2));
       }
 
+      // Throttle read-only UAT telemetry to ~3Hz (avoids 60Hz Vector3 & array allocations / GC pauses)
+      const now = performance.now();
+      if (now - lastTelemetryAtRef.current < 350) return;
+      lastTelemetryAtRef.current = now;
+
+      const projVec = projVecRef.current;
       const projectToScreen = (wx: number, wy: number, wz: number) => {
-        const v = new THREE.Vector3(wx, wy, wz).project(camera);
+        projVec.set(wx, wy, wz).project(camera);
         return {
-          screenX: Math.round(((v.x + 1) * 0.5) * size.width),
-          screenY: Math.round(((-v.y + 1) * 0.5) * size.height),
+          screenX: Math.round(((projVec.x + 1) * 0.5) * size.width),
+          screenY: Math.round(((-projVec.y + 1) * 0.5) * size.height),
         };
       };
 

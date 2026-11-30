@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
@@ -507,6 +507,49 @@ interface ProductDisplaySlotProps {
   onSelect: (product: V28Product, slotId: string) => void;
 }
 
+const HighlightPulseDriver: React.FC<{ targetRef: React.RefObject<THREE.Group | null> }> = ({ targetRef }) => {
+  useFrame(({ clock }) => {
+    const grp = targetRef.current;
+    if (!grp) return;
+    const pulse = 1 + Math.sin(clock.getElapsedTime() * 4.5) * 0.025;
+    grp.scale.set(pulse, pulse, pulse);
+  });
+  useEffect(() => {
+    const grp = targetRef.current;
+    return () => {
+      if (grp) grp.scale.set(1, 1, 1);
+    };
+  }, [targetRef]);
+  return null;
+};
+
+const MAX_PRODUCT_CARD_TEX_CACHE = 72;
+const productCardTextureCache = new Map<string, THREE.CanvasTexture>();
+
+function getOrCreateProductCardTexture(
+  cacheKey: string,
+  params: Parameters<typeof createArchitecturalProductDisplayTexture>[0]
+): THREE.CanvasTexture {
+  const cached = productCardTextureCache.get(cacheKey);
+  if (cached) {
+    // Refresh LRU order
+    productCardTextureCache.delete(cacheKey);
+    productCardTextureCache.set(cacheKey, cached);
+    return cached;
+  }
+  const tex = createArchitecturalProductDisplayTexture(params);
+  productCardTextureCache.set(cacheKey, tex);
+  if (productCardTextureCache.size > MAX_PRODUCT_CARD_TEX_CACHE) {
+    const oldestKey = productCardTextureCache.keys().next().value;
+    if (oldestKey !== undefined) {
+      const oldestTex = productCardTextureCache.get(oldestKey);
+      productCardTextureCache.delete(oldestKey);
+      oldestTex?.dispose();
+    }
+  }
+  return tex;
+}
+
 const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
   ({ spec, product, slotId, brandColor, isHighlighted = false, onSelect }) => {
     const [hovered, setHovered] = useState(false);
@@ -518,13 +561,15 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
     );
     useEffect(() => () => accentMat.dispose(), [accentMat]);
 
+    const imagesKey = product?.images?.join('|') || '';
     const cardTexture = useMemo(() => {
       if (!product) return null;
       const priceText =
         product.price > 0
           ? formatCurrency(product.price, product.currency || 'VND')
           : 'Liên hệ báo giá';
-      return createArchitecturalProductDisplayTexture({
+      const cacheKey = `${product.id}|${product.name}|${priceText}|${imagesKey}|${brandColor || '#0ea5e9'}|${spec.displayStyle}`;
+      return getOrCreateProductCardTexture(cacheKey, {
         name: product.name,
         priceText,
         imageUrl: product.images?.[0] || '',
@@ -533,19 +578,7 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
         selected: false,
         style: spec.displayStyle,
       });
-    }, [product, product?.id, product?.name, product?.price, product?.currency, product?.images?.join('|'), brandColor, spec.displayStyle]);
-
-    useEffect(() => () => cardTexture?.dispose(), [cardTexture]);
-
-    useFrame(({ clock }) => {
-      if (!pulseGroupRef.current) return;
-      if (isHighlighted) {
-        const pulse = 1 + Math.sin(clock.getElapsedTime() * 4.5) * 0.025;
-        pulseGroupRef.current.scale.set(pulse, pulse, pulse);
-      } else if (pulseGroupRef.current.scale.x !== 1) {
-        pulseGroupRef.current.scale.set(1, 1, 1);
-      }
-    });
+    }, [product, product?.id, product?.name, product?.price, product?.currency, imagesKey, brandColor, spec.displayStyle]);
 
     // Empty slots render nothing so physical GLB counters/podiums/shelves stay clean (V27.5 parity)
     if (!product) return null;
@@ -580,8 +613,9 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
       >
         <group scale={[s, s, s]}>
           <group ref={pulseGroupRef}>
+            {isHighlighted && <HighlightPulseDriver targetRef={pulseGroupRef} />}
             {/* Weighted Architectural Display Base resting flush on counter / podium / shelf */}
-            <mesh position={[0, 0.018, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} castShadow />
+            <mesh position={[0, 0.018, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
             <mesh
               position={[0, 0.04, 0]}
               geometry={SLOT_STAND_LED_TRIM_GEOM}
@@ -607,7 +641,6 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
               <mesh
                 geometry={SLOT_CARD_FRAME_GEOM}
                 material={isEmphasized ? HOVER_GOLD_MAT : STAND_BASE_MAT}
-                castShadow
               />
               {cardTexture && (
                 <mesh position={[0, 0, 0.026]} geometry={SLOT_CARD_PLANE_GEOM}>
@@ -615,20 +648,17 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
                 </mesh>
               )}
             </group>
-            {/* Synchronized NPC narration spotlight & compact label (Phase 1.4 + P1-01 shelf-safe badge placement) */}
+            {/* Synchronized NPC narration compact label (no dynamic pointLight -> avoids WebGL shader recompile stutter) */}
             {isHighlighted && (
-              <>
-                <pointLight position={[0, isTightShelf ? 0.85 : 1.12, 0.55]} intensity={1.1} distance={2.6} color="#fde68a" />
-                <Billboard
-                  position={isTightShelf ? [0, -0.07, 0.34] : [0, 1.76, 0.04]}
-                  scale={isTightShelf ? [0.82, 0.82, 1] : [1, 1, 1]}
-                  follow
-                >
-                  <mesh geometry={HIGHLIGHT_TAG_GEOM} renderOrder={15}>
-                    <meshBasicMaterial map={getHighlightTagTexture()} transparent toneMapped={false} />
-                  </mesh>
-                </Billboard>
-              </>
+              <Billboard
+                position={isTightShelf ? [0, -0.07, 0.34] : [0, 1.76, 0.04]}
+                scale={isTightShelf ? [0.82, 0.82, 1] : [1, 1, 1]}
+                follow
+              >
+                <mesh geometry={HIGHLIGHT_TAG_GEOM} renderOrder={15}>
+                  <meshBasicMaterial map={getHighlightTagTexture()} transparent toneMapped={false} />
+                </mesh>
+              </Billboard>
             )}
           </group>
         </group>
@@ -694,10 +724,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       };
     }, [booth.archetypeId, booth.boothId]);
 
-    // Signage canvas texture (created only for Ring 0 & Ring 1; disposed cleanly on unmount)
+    // Signage canvas texture (created only for Ring 0 & Ring 1; stable across Ring 1 <-> Ring 0 transitions)
+    const showSign = lodTier !== 2;
     const boothNumber = Math.max(1, (Number.isFinite(booth.slotIndex) ? booth.slotIndex : 0) + 1);
     const signTexture = useMemo(() => {
-      if (lodTier === 2) return null;
+      if (!showSign) return null;
       return createBoothSignTexture(
         booth.boothId,
         boothNumber,
@@ -709,7 +740,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         isVisited,
         booth.logoUrl || ''
       );
-    }, [booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, lodTier]);
+    }, [booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, showSign]);
 
     useEffect(() => {
       return () => {
@@ -718,9 +749,25 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     }, [signTexture]);
 
     const favTexture = useMemo(() => {
-      if (lodTier === 2) return null;
+      if (!showSign) return null;
       return getSignFavoriteTexture(isFavorite, favHovered);
-    }, [isFavorite, favHovered, lodTier]);
+    }, [isFavorite, favHovered, showSign]);
+
+    // Only cast shadows on Ring 0 near booths to avoid redundant shadow-map draw calls on distant shells
+    useEffect(() => {
+      if (!modelGroup) return;
+      const shouldCast = lodTier === 0;
+      modelGroup.traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          (obj as THREE.Mesh).castShadow = shouldCast;
+        }
+      });
+    }, [modelGroup, lodTier]);
+
+    const handleSelectSlotProduct = useCallback(
+      (prod: V28Product, sId: string) => onSelectProduct(booth, prod, sId),
+      [booth, onSelectProduct]
+    );
 
     const instanceScale = getV28BoothInstanceScale(booth);
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
@@ -747,7 +794,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             position={[0, signY, booth.footprintDepth / 2 + 0.08]}
             scale={[instanceScale, instanceScale, instanceScale]}
           >
-            <mesh geometry={SIGN_BACK_GEOM} material={SIGN_BACK_MAT} castShadow />
+            <mesh geometry={SIGN_BACK_GEOM} material={SIGN_BACK_MAT} />
             <mesh position={[0, 0, 0.026]} geometry={SIGN_BOARD_GEOM}>
               <meshBasicMaterial map={signTexture} transparent alphaTest={0.05} toneMapped={false} />
             </mesh>
@@ -778,7 +825,6 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                 <mesh
                   geometry={SIGN_FAV_BACK_GEOM}
                   material={isFavorite ? SIGN_FAV_BACK_ACTIVE_MAT : SIGN_BACK_MAT}
-                  castShadow
                 />
                 <mesh position={[0, 0, 0.026]} geometry={SIGN_FAV_PLANE_GEOM}>
                   <meshBasicMaterial map={favTexture} transparent alphaTest={0.05} toneMapped={false} />
@@ -826,7 +872,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                   slotId={slot.slotId}
                   brandColor={booth.color}
                   isHighlighted={isSlotHighlighted}
-                  onSelect={(prod, sId) => onSelectProduct(booth, prod, sId)}
+                  onSelect={handleSelectSlotProduct}
                 />
               );
             })}

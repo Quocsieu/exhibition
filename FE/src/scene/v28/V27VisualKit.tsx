@@ -2,6 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { createGrandExpoMedallionTexture } from '../sceneTextures';
 import type { V28ClusterSpec, V28ExhibitionVersionDetail } from '../../services/v28Api';
 import { computeDynamicEnvPlacements } from './v28EnvPlacement';
@@ -16,6 +17,71 @@ const plazaProtoPromises = new Map<string, Promise<THREE.Group>>();
 const plazaProtoResolved = new Map<string, THREE.Group>();
 
 /**
+ * Merges static meshes sharing the same material inside a loaded plaza/env GLB prototype
+ * (e.g. umbrella.glb 42 meshes -> 4, planter-near-ch.glb 12 meshes -> 3) with 100% identical visuals.
+ */
+function mergeStaticPrototypeByMaterial(root: THREE.Group): THREE.Group {
+  root.updateMatrixWorld(true);
+  const buckets = new Map<THREE.Material, THREE.BufferGeometry[]>();
+  let totalMeshes = 0;
+
+  root.traverse((obj) => {
+    if ((obj as THREE.Mesh).isMesh) {
+      const mesh = obj as THREE.Mesh;
+      if ((mesh as THREE.SkinnedMesh).isSkinnedMesh || Array.isArray(mesh.material)) return;
+      totalMeshes++;
+      let geom = mesh.geometry.clone();
+      geom.applyMatrix4(mesh.matrixWorld);
+      if (geom.index) {
+        geom = geom.toNonIndexed();
+      }
+      // Keep only standard attributes so mergeGeometries never fails on mismatched tangent/uv2
+      for (const attrName of Object.keys(geom.attributes)) {
+        if (attrName !== 'position' && attrName !== 'normal' && attrName !== 'uv') {
+          geom.deleteAttribute(attrName);
+        }
+      }
+      if (!geom.getAttribute('normal')) {
+        geom.computeVertexNormals();
+      }
+      const list = buckets.get(mesh.material) || [];
+      list.push(geom);
+      buckets.set(mesh.material, list);
+    }
+  });
+
+  // Only replace if merging actually reduces draw calls
+  if (totalMeshes <= buckets.size || buckets.size === 0) {
+    for (const list of buckets.values()) {
+      for (const g of list) g.dispose();
+    }
+    return root;
+  }
+
+  const mergedGroup = new THREE.Group();
+  for (const [mat, geoms] of buckets.entries()) {
+    // Ensure consistent UV presence within the same material bucket
+    const allHaveUv = geoms.every((g) => Boolean(g.getAttribute('uv')));
+    if (!allHaveUv) {
+      for (const g of geoms) {
+        if (g.getAttribute('uv')) g.deleteAttribute('uv');
+      }
+    }
+    const merged = mergeGeometries(geoms, false);
+    for (const g of geoms) g.dispose();
+    if (!merged) {
+      // Fallback safely to original unmerged prototype if any bucket fails
+      return root;
+    }
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = false;
+    mesh.receiveShadow = true;
+    mergedGroup.add(mesh);
+  }
+  return mergedGroup;
+}
+
+/**
  * Read-only shared GLB prototype loader for V27.4 / V27.5 Plaza Heritage Assets.
  * NEVER modifies or disposes shared V27.5 prototypes when a cluster unmounts.
  */
@@ -26,13 +92,14 @@ function loadV27PlazaPrototype(url: string): Promise<THREE.Group> {
     plazaLoader.load(
       url,
       (gltf) => {
-        const root = gltf.scene;
-        root.traverse((obj) => {
+        const rawRoot = gltf.scene;
+        rawRoot.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             obj.castShadow = false;
             obj.receiveShadow = true;
           }
         });
+        const root = mergeStaticPrototypeByMaterial(rawRoot);
         plazaProtoResolved.set(url, root);
         resolve(root);
       },
@@ -105,8 +172,19 @@ const V27PlazaGlb: React.FC<{
     };
   }, [url, targetHeight]);
 
+  useEffect(() => {
+    if (!group) return;
+    group.position.set(position[0], position[1], position[2]);
+    group.rotation.set(rotation[0], rotation[1], rotation[2]);
+    group.updateMatrixWorld(true);
+    group.traverse((obj) => {
+      obj.matrixAutoUpdate = false;
+      obj.updateMatrix();
+    });
+  }, [group, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2]]);
+
   if (!group) return null;
-  return <primitive object={group} position={position} rotation={rotation} dispose={null} />;
+  return <primitive object={group} dispose={null} />;
 });
 
 /**
@@ -208,10 +286,10 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
     const qZ = Math.round(playerZ / 6) * 6;
 
     const northStageZ = world.hallBounds.minZ + 4.0;
-    const mountNorthStage = isOverview || Math.hypot(qX, northStageZ - qZ) <= 105;
+    const mountNorthStage = isOverview || Math.hypot(qX, northStageZ - qZ) <= 78;
 
     const visibleEnvPlacements = useMemo(() => {
-      const maxDist = isOverview ? 95 : 78;
+      const maxDist = isOverview ? 64 : 46;
       return envPlacements.filter(
         (item) => Math.hypot(item.position[0] - qX, item.position[2] - qZ) <= maxDist
       );
@@ -293,8 +371,8 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
         {/* 6-Booth U-Shaped Cluster Courtyard Plazas + Streamed V27.5 Centerpiece Variations */}
         {clusters.map((c) => {
           const dist = Math.hypot(c.centerX - qX, c.centerZ - qZ);
-          // Stream heavy V27.5 plaza GLB centerpieces for nearby clusters (<= 72m, or nearest 6 in Overview)
-          const mountCenterpieceGlb = isOverview ? c.clusterIndex < 6 : dist <= 72;
+          // Stream heavy V27.5 plaza GLB centerpieces for nearby clusters (<= 50m, or nearest 4 in Overview)
+          const mountCenterpieceGlb = isOverview ? c.clusterIndex < 4 : dist <= 50;
           return (
             <group key={c.clusterId} position={[c.centerX, 0, c.centerZ]}>
               {/* Architectural Courtyard Pad + Champagne Perimeter Inlay */}

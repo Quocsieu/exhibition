@@ -154,6 +154,14 @@ export class V28AudioBatchManager {
       totalCharacters += transcript.length;
     }
 
+    // Prioritize welcome & booth greetings before individual products so every booth has instant AI voice first
+    const entityPriority: Record<'welcome' | 'booth' | 'product', number> = {
+      welcome: 0,
+      booth: 1,
+      product: 2,
+    };
+    targets.sort((a, b) => entityPriority[a.entityType] - entityPriority[b.entityType]);
+
     const cfg = this.audioCacheService.ttsService.getConfigSnapshot();
     const approved = this.voiceApprovalService.getApprovedConfig({
       provider: options?.providerOverride,
@@ -297,7 +305,7 @@ export class V28AudioBatchManager {
       1,
       Math.min(5, Math.floor(params.concurrency ?? cfg.batchConcurrency))
     );
-    // Unofficial Edge CLI consumer endpoint throttles concurrent bursts -> cap to 1 safely
+    // Unofficial Edge CLI consumer endpoint throttles/drops concurrent bursts -> cap to 1 safely
     const concurrency =
       approved.provider === 'edge' && !cfg.azureSpeechKey ? 1 : requestedConcurrency;
     const jobId = `batch-${crypto.randomBytes(6).toString('hex')}`;
@@ -373,7 +381,7 @@ export class V28AudioBatchManager {
     const errors: BatchJobErrorItem[] = [];
     const isTestEnv = Boolean(process.env.VITEST);
     const maxTransientRetries = 2;
-    const pacingMs = params.approvedProvider === 'edge' && !isTestEnv ? 600 : 0;
+    const pacingMs = params.approvedProvider === 'edge' && !isTestEnv ? 250 : 0;
 
     const persistProgress = (status?: AudioBatchJobStatus['status']) => {
       this.db
@@ -501,7 +509,7 @@ export class V28AudioBatchManager {
                 break;
               }
               if (attempt < maxTransientRetries) {
-                const backoffMs = isTestEnv ? 25 * (attempt + 1) : 1200 * Math.pow(2, attempt);
+                const backoffMs = isTestEnv ? 25 * (attempt + 1) : 1000 * (attempt + 1);
                 await this.sleepAbortable(backoffMs, params.signal);
               }
             }

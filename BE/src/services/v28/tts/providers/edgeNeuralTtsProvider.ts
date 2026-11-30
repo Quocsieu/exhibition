@@ -164,10 +164,10 @@ export class EdgeNeuralTtsProvider implements TtsProviderAdapter {
         : 'Fallback thứ hai (vi-VN-HoaiMyNeural). Cảnh báo: thư viện Edge không chính thức có rủi ro ToS/HTTP 403; khuyến nghị cấu hình AZURE_SPEECH_KEY cho production.',
       ...(cfg.edgeEnabled && !configured
         ? {
-            reason: cfg.edgeUnofficialEnabled
-              ? 'Đã bật TTS_EDGE_UNOFFICIAL_ENABLED=true nhưng chưa tìm thấy binary edge-tts (kiểm tra ~/.venvs/edge-tts/bin/edge-tts hoặc EDGE_TTS_BIN).'
-              : 'Chưa cấu hình AZURE_SPEECH_KEY/AZURE_SPEECH_REGION và TTS_EDGE_UNOFFICIAL_ENABLED đang tắt.',
-          }
+          reason: cfg.edgeUnofficialEnabled
+            ? 'Đã bật TTS_EDGE_UNOFFICIAL_ENABLED=true nhưng chưa tìm thấy binary edge-tts (kiểm tra ~/.venvs/edge-tts/bin/edge-tts hoặc EDGE_TTS_BIN).'
+            : 'Chưa cấu hình AZURE_SPEECH_KEY/AZURE_SPEECH_REGION và TTS_EDGE_UNOFFICIAL_ENABLED đang tắt.',
+        }
         : !cfg.edgeEnabled
           ? { reason: 'Đã tắt bởi cấu hình TTS_EDGE_ENABLED=false.' }
           : {}),
@@ -296,7 +296,7 @@ export class EdgeNeuralTtsProvider implements TtsProviderAdapter {
         ),
       });
     } finally {
-      await fs.promises.unlink(tmpFile).catch(() => {});
+      await fs.promises.unlink(tmpFile).catch(() => { });
     }
   }
 
@@ -337,19 +337,19 @@ export class EdgeNeuralTtsProvider implements TtsProviderAdapter {
     const useOfficial = this.hasOfficialAzure();
     const audioBuffer = useOfficial
       ? await this.synthesizeViaOfficialAzure({
-          text,
-          voiceId,
-          language,
-          speed,
-          timeoutMs,
-          signal: req.signal,
-          cfg,
-        })
+        text,
+        voiceId,
+        language,
+        speed,
+        timeoutMs,
+        signal: req.signal,
+        cfg,
+      })
       : await this.synthesizeViaUnofficialEdgeCli({
           text,
           voiceId,
           speed,
-          timeoutMs,
+          timeoutMs: Math.max(timeoutMs, 25000),
         });
 
     const detectedMime = detectAudioMimeFromMagicBytes(audioBuffer);

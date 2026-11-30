@@ -186,6 +186,8 @@ export function computeV28BoothFocusCamera(
  * - Looks forward down the corridor along cameraYaw
  * - Pulls closer automatically if a booth collider or hall boundary lies behind the visitor
  */
+const EXPLORE_CHECK_FRACTIONS = [0.35, 0.55, 0.75, 1.0] as const;
+
 export function computeV28ExploreCamera(
   playerX: number,
   playerZ: number,
@@ -208,9 +210,15 @@ export function computeV28ExploreCamera(
   const fwdX = Math.sin(cameraYaw);
   const fwdZ = Math.cos(cameraYaw);
 
+  // Fast bounding-box pre-filter: only test colliders within desiredDist of the player (cuts 400 checks -> ~8-12/frame)
+  const searchMinX = Math.min(playerX, playerX - fwdX * desiredDist) - 1.0;
+  const searchMaxX = Math.max(playerX, playerX - fwdX * desiredDist) + 1.0;
+  const searchMinZ = Math.min(playerZ, playerZ - fwdZ * desiredDist) - 1.0;
+  const searchMaxZ = Math.max(playerZ, playerZ - fwdZ * desiredDist) + 1.0;
+
   let safeDist = desiredDist;
-  const checkFractions = [0.35, 0.55, 0.75, 1.0];
-  for (const frac of checkFractions) {
+  for (let fIdx = 0; fIdx < EXPLORE_CHECK_FRACTIONS.length; fIdx++) {
+    const frac = EXPLORE_CHECK_FRACTIONS[fIdx];
     const testDist = desiredDist * frac;
     const tx = playerX - fwdX * testDist;
     const tz = playerZ - fwdZ * testDist;
@@ -219,7 +227,19 @@ export function computeV28ExploreCamera(
       tx > hallBounds.maxX - 0.6 ||
       tz < hallBounds.minZ + 0.6 ||
       tz > hallBounds.maxZ - 0.6;
-    const hitsBooth = boothColliders.some((c) => isPointInRect(tx, tz, c));
+    let hitsBooth = false;
+    if (!outOfBounds) {
+      for (let i = 0; i < boothColliders.length; i++) {
+        const c = boothColliders[i];
+        if (c.maxX < searchMinX || c.minX > searchMaxX || c.maxZ < searchMinZ || c.minZ > searchMaxZ) {
+          continue;
+        }
+        if (isPointInRect(tx, tz, c)) {
+          hitsBooth = true;
+          break;
+        }
+      }
+    }
     if (outOfBounds || hitsBooth) {
       safeDist = Math.max(2.15, desiredDist * Math.max(0.25, frac - 0.22));
       break;

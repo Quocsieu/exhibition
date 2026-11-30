@@ -57,9 +57,15 @@ export default defineConfig({
     exclude: ['onnxruntime-web', '@mintplex-labs/piper-tts-web'],
   },
   server: {
+    host: true,
     port: 5173,
+    allowedHosts: true,
     proxy: {
       '/api': {
+        target: 'http://localhost:4000',
+        changeOrigin: true,
+      },
+      '/uploads': {
         target: 'http://localhost:4000',
         changeOrigin: true,
       },

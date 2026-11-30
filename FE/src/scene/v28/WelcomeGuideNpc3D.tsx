@@ -5,8 +5,10 @@ import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import type { V28ExhibitionVersionDetail } from '../../services/v28Api';
 import type { V28OnboardingGuideSignal } from '../../services/v28OnboardingStateMachine';
+import { detectV28GpuTier } from './v28MobileControls';
 
 export const WELCOME_GUIDE_GLB_URL = `${import.meta.env?.BASE_URL || '/'}models/npc/vietnamese_female_assistant.glb`;
+const WELCOME_GUIDE_LIGHTWEIGHT_GLB_URL = `${import.meta.env?.BASE_URL || '/'}models/npc/untitled_lod2.glb?v=27.2`;
 export const WELCOME_GUIDE_MAX_VISIBLE_DIST_METERS = 38;
 export const WELCOME_GUIDE_TARGET_HEIGHT = 1.72;
 
@@ -78,7 +80,13 @@ let cachedGuideGltfPromise: Promise<GLTF> | null = null;
 function loadWelcomeGuideGltf(): Promise<GLTF> {
   if (!cachedGuideGltfPromise) {
     const loader = new GLTFLoader();
-    cachedGuideGltfPromise = loader.loadAsync(WELCOME_GUIDE_GLB_URL);
+    const gpuTier = detectV28GpuTier();
+    // On integrated / software GPUs, use lightweight 9.3k-tri / 5-mesh NPC instead of 110k-tri / 71-mesh hostess
+    const targetUrl =
+      gpuTier === 'integrated' || gpuTier === 'software'
+        ? WELCOME_GUIDE_LIGHTWEIGHT_GLB_URL
+        : WELCOME_GUIDE_GLB_URL;
+    cachedGuideGltfPromise = loader.loadAsync(targetUrl);
   }
   return cachedGuideGltfPromise;
 }
@@ -248,9 +256,18 @@ export const WelcomeGuideNpc3D: React.FC<WelcomeGuideNpc3DProps> = React.memo(
       activeClipRef.current = targetClip;
     }, [targetClip, modelGroup]);
 
-    // Single lightweight useFrame update (skipped when culled/invisible)
-    useFrame(({ clock }, delta) => {
+    // Single lightweight useFrame update (culls 71-mesh / 110k-tri GLB when visitor walks >38m away)
+    useFrame(({ clock, camera }, delta) => {
       if (!isVisible) return;
+      if (rootRef.current) {
+        const dx = camera.position.x - placement.x;
+        const dz = camera.position.z - placement.z;
+        const withinRange = dx * dx + dz * dz <= 38 * 38;
+        if (rootRef.current.visible !== withinRange) {
+          rootRef.current.visible = withinRange;
+        }
+        if (!withinRange) return;
+      }
       mixerRef.current?.update(Math.min(delta, 0.05));
       const t = clock.getElapsedTime();
       if (ringRef.current) {

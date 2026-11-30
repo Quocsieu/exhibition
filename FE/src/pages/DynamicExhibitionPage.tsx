@@ -366,23 +366,39 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     const anchorX = focusedBooth ? focusedBooth.positionX : playerPos.x;
     const anchorZ = focusedBooth ? focusedBooth.positionZ : playerPos.z;
 
-    const tickStreaming = () => {
+    const tickStreaming = (): boolean => {
+      const prev = lodMapRef.current;
       const next = computeStreamingLodMap({
         booths: world.booths,
         anchorX,
         anchorZ,
         cameraMode,
         focusedBoothId: focusedBooth?.boothId ?? null,
-        prevLodMap: lodMapRef.current,
+        prevLodMap: prev,
         thresholds,
-        maxPromotionsPerTick: 6,
+        maxPromotionsPerTick: 1,
       });
-      lodMapRef.current = next;
-      setBoothLodMap(next);
+      const prevKeys = Object.keys(prev);
+      const nextKeys = Object.keys(next);
+      let changed = prevKeys.length !== nextKeys.length;
+      if (!changed) {
+        for (const k of nextKeys) {
+          if (prev[k] !== next[k]) {
+            changed = true;
+            break;
+          }
+        }
+      }
+      if (changed) {
+        lodMapRef.current = next;
+        setBoothLodMap(next);
+      }
+      return changed;
     };
 
-    tickStreaming();
-    // Follow-up tick to drain staggered mount queue smoothly after rapid teleport
+    const didChange = tickStreaming();
+    if (!didChange) return;
+    // Follow-up tick to drain staggered mount queue smoothly (2 booths/tick)
     const timer = window.setTimeout(tickStreaming, 180);
     return () => window.clearTimeout(timer);
   }, [world, playerPos.x, playerPos.z, cameraMode, focusedBooth, isMobileViewport, graphicsQuality]);
@@ -1214,8 +1230,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     );
   }
 
+  const disableBackdropBlur =
+    resolveV28GraphicsProfile(graphicsQuality, isMobileViewport).resolvedTier !== 'quality';
+
   return (
-    <div style={{ width: '100vw', height: '100dvh', position: 'relative', overflow: 'hidden', background: '#dbeafe' }}>
+    <div
+      className={disableBackdropBlur ? 'v28-no-backdrop-blur' : undefined}
+      style={{ width: '100vw', height: '100dvh', position: 'relative', overflow: 'hidden', background: '#dbeafe' }}
+    >
       <DynamicExhibitionScene
         world={world}
         cameraMode={cameraMode}

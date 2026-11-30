@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { detectV28GpuTier } from './v28/v28MobileControls';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Booth } from '../types/expo';
 import {
@@ -1082,11 +1083,14 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
       const delta = Math.min(rawDelta, 0.1);
 
       // Distance + camera-mode LOD selector with ±1.8m hysteresis (LOD0 close/Focus, LOD1 mid, LOD2 far/Overview)
+      // On integrated / software GPUs, stay on lightweight LOD2 (9.3k tris) unless actively consulting (-75% NPC triangles)
       if (npcGroupRef.current) {
+        const gpuTier = detectV28GpuTier();
+        const preferLightweightNpc = gpuTier === 'integrated' || gpuTier === 'software';
         let desiredLod: NpcLodLevel = activeLodRef.current;
         if (isActiveSession) {
           desiredLod = 0;
-        } else if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+        } else if (preferLightweightNpc || (camera as THREE.OrthographicCamera).isOrthographicCamera) {
           desiredLod = 2;
         } else {
           npcGroupRef.current.getWorldPosition(_tmpNpcWorldPos);

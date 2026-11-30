@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
+  classifyV28GpuRenderer,
   classifyV28Viewport,
   computeFloatingJoystickVector,
   DEFAULT_FLOATING_JOYSTICK_CONFIG,
@@ -253,5 +254,26 @@ describe('Grand Expo V28 Mobile Experience — Orientation-Aware Split Touch Con
     expect(mobileQuality.dpr).toEqual([1, 1.5]);
     expect(mobileQuality.shadows).toBe(true);
     expect(mobileQuality.shadowMapSize).toBe(1024);
+  });
+
+  it('classifies integrated and software GPUs and adapts desktop AUTO profile for weak machines', () => {
+    expect(classifyV28GpuRenderer('Mesa Intel(R) UHD Graphics 730 (ADL-S GT1)')).toBe('integrated');
+    expect(classifyV28GpuRenderer('ANGLE (Google, Vulkan 1.3.0 (SwiftShader Device))')).toBe('software');
+    expect(classifyV28GpuRenderer('llvmpipe (LLVM 15.0.7, 256 bits)')).toBe('software');
+    expect(classifyV28GpuRenderer('NVIDIA GeForce RTX 4070')).toBe('discrete');
+    expect(classifyV28GpuRenderer('Apple M3 Pro')).toBe('discrete');
+
+    // Integrated GPU on 16-core PC still gets balanced profile (no shadow pass, capped DPR)
+    const integratedDesktop = resolveV28GraphicsProfile('auto', false, 16, 16, 'integrated');
+    expect(integratedDesktop.resolvedTier).toBe('balanced');
+    expect(integratedDesktop.shadows).toBe(false);
+    expect(integratedDesktop.dpr).toEqual([1, 1.2]);
+
+    // Software renderer / VM gets full performance profile
+    const softwareDesktop = resolveV28GraphicsProfile('auto', false, 8, 8, 'software');
+    expect(softwareDesktop.resolvedTier).toBe('performance');
+    expect(softwareDesktop.shadows).toBe(false);
+    expect(softwareDesktop.antialias).toBe(false);
+    expect(softwareDesktop.dpr).toEqual([1, 1]);
   });
 });
