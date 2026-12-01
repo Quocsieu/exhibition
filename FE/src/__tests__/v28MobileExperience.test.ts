@@ -267,7 +267,7 @@ describe('Grand Expo V28 Mobile Experience — Orientation-Aware Split Touch Con
     const integratedDesktop = resolveV28GraphicsProfile('auto', false, 16, 16, 'integrated');
     expect(integratedDesktop.resolvedTier).toBe('balanced');
     expect(integratedDesktop.shadows).toBe(false);
-    expect(integratedDesktop.dpr).toEqual([1, 1.2]);
+    expect(integratedDesktop.dpr).toEqual([1, 1.4]);
 
     // Software renderer / VM gets full performance profile
     const softwareDesktop = resolveV28GraphicsProfile('auto', false, 8, 8, 'software');

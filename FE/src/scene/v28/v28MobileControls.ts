@@ -299,7 +299,7 @@ export function resolveV28GraphicsProfile(
     return {
       mode,
       resolvedTier: 'balanced',
-      dpr: [1, 1.2],
+      dpr: [1, 1.4],
       shadows: false,
       shadowMapSize: 512,
       antialias: true,

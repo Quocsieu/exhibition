@@ -1,0 +1,12 @@
+{
+  "version": "V1",
+  "model": "gemini-3.8-flash-tts",
+  "apiMode": "interactions",
+  "voice": "Aoede",
+  "style": "Speak like a real young Vietnamese female sales consultant with a natural Southern Vietnamese accent. Use a bright, warm, sweet and friendly voice with clear Vietnamese pronunciation. Speak naturally as if welcoming a customer face-to-face, with a gentle smile and genuine enthusiasm. Maintain a moderately lively conversational pace, smooth rhythm, subtle breathing and natural pauses. Vary your intonation naturally while preserving accurate Vietnamese tones. Keep the voice light and youthful but not excessively breathy, high-pitched or childish. Avoid robotic delivery, foreign accents, exaggerated emotions and formal narration. Make the conversation feel spontaneous, sincere and human. Preserve the original dialogue exactly.",
+  "files": {
+    "welcome": "/tts-tests/v1/welcome.wav",
+    "product": "/tts-tests/v1/product.wav",
+    "closing": "/tts-tests/v1/closing.wav"
+  }
+}
