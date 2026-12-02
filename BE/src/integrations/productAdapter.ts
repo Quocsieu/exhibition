@@ -458,9 +458,30 @@ export async function fetchExternalProductHtml(
   return { html: res.text, finalUrl: res.finalUrl, bytesRead: res.bytesRead };
 }
 
-export function extractBreadcrumbCategoryFromHtml(html: string): string {
+const GENERIC_BREADCRUMB_RE =
+  /^(trang chủ|home|sản phẩm|products|cửa hàng|shop|gian hàng|danh mục|category|tất cả sản phẩm|all products)$/i;
+
+function normalizeCategoryCompare(value: string): string {
+  return value.trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+function isUsableCategoryCandidate(raw: string, productName?: string): boolean {
+  const clean = decodeHtmlEntities(raw).replace(/\s+/g, ' ').trim();
+  if (clean.length < 2 || clean.length > 80) return false;
+  if (GENERIC_BREADCRUMB_RE.test(clean)) return false;
+  if (productName) {
+    const normProd = normalizeCategoryCompare(productName);
+    const normCat = normalizeCategoryCompare(clean);
+    if (normProd && normCat === normProd) return false;
+  }
+  return true;
+}
+
+export function extractBreadcrumbCategoryFromHtml(html: string, productName?: string): string {
   const scriptRegex = /<script[^>]*type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi;
   let match: RegExpExecArray | null;
+  let fallbackBreadcrumbCat = '';
+
   while ((match = scriptRegex.exec(html)) !== null) {
     const rawJson = match[1].trim();
     if (!rawJson) continue;
@@ -473,19 +494,48 @@ export function extractBreadcrumbCategoryFromHtml(html: string): string {
           : [parsed];
       for (const node of nodes) {
         if (!node || typeof node !== 'object') continue;
-        if (node['@type'] === 'Product' && typeof node.category === 'string' && node.category.trim()) {
-          return decodeHtmlEntities(node.category).slice(0, 80);
+        if (node['@type'] === 'Product') {
+          const rawCat =
+            typeof node.category === 'string'
+              ? node.category
+              : node.category && typeof node.category === 'object' && typeof (node.category as Record<string, unknown>).name === 'string'
+                ? String((node.category as Record<string, unknown>).name)
+                : '';
+          if (rawCat && isUsableCategoryCandidate(rawCat, productName)) {
+            return decodeHtmlEntities(rawCat).slice(0, 80);
+          }
         }
-        if (node['@type'] === 'BreadcrumbList' && Array.isArray(node.itemListElement)) {
-          // Typically index 0 is Home/Brand, index 1 is main category (e.g. "Điện thoại", "Laptop")
-          const items = node.itemListElement as Array<Record<string, unknown>>;
-          const candidate = items.length >= 3 ? items[1] : items.length === 2 ? items[1] : null;
-          const itemObj = (candidate?.item && typeof candidate.item === 'object'
-            ? candidate.item
-            : candidate) as Record<string, unknown> | null;
-          if (itemObj && typeof itemObj.name === 'string' && itemObj.name.trim()) {
-            const cat = decodeHtmlEntities(itemObj.name).slice(0, 80);
-            if (!/^(trang chủ|home)$/i.test(cat)) return cat;
+        if (!fallbackBreadcrumbCat && node['@type'] === 'BreadcrumbList' && Array.isArray(node.itemListElement)) {
+          const rawItems = (node.itemListElement as Array<Record<string, unknown>>)
+            .filter((el) => el && typeof el === 'object')
+            .slice()
+            .sort((a, b) => Number(a.position || 0) - Number(b.position || 0));
+
+          const names = rawItems
+            .map((el) => {
+              const itemObj =
+                el.item && typeof el.item === 'object'
+                  ? (el.item as Record<string, unknown>)
+                  : null;
+              const nameVal =
+                typeof el.name === 'string' && el.name.trim()
+                  ? el.name
+                  : itemObj && typeof itemObj.name === 'string'
+                    ? itemObj.name
+                    : '';
+              return decodeHtmlEntities(nameVal).replace(/\s+/g, ' ').trim();
+            })
+            .filter(Boolean);
+
+          // On product pages, the final breadcrumb item is the product leaf itself.
+          // Inspect non-leaf items first (e.g. [Home, Category, Product] -> Category;
+          // [Category, Product] -> Category) so we never mistake product name for category.
+          const nonLeaf = names.length >= 2 ? names.slice(0, -1) : names;
+          for (let i = nonLeaf.length - 1; i >= 0; i--) {
+            if (isUsableCategoryCandidate(nonLeaf[i], productName)) {
+              fallbackBreadcrumbCat = nonLeaf[i].slice(0, 80);
+              break;
+            }
           }
         }
       }
@@ -493,6 +543,31 @@ export function extractBreadcrumbCategoryFromHtml(html: string): string {
       // ignore malformed JSON-LD
     }
   }
+
+  if (fallbackBreadcrumbCat) return fallbackBreadcrumbCat;
+
+  // Fallback 1: explicit category meta tags (product:category / category)
+  const metaMatch = html.match(
+    /<meta[^>]+(?:property|name)=["'](?:product:category|category)["'][^>]+content=["']([^"']+)["']/i
+  );
+  if (metaMatch?.[1] && isUsableCategoryCandidate(metaMatch[1], productName)) {
+    return decodeHtmlEntities(metaMatch[1]).slice(0, 80);
+  }
+
+  // Fallback 2: explicit same-category link text (e.g. "Cùng lĩnh vực: Sản phẩm OCOP")
+  const sameCatMatch = html.match(
+    /<a[^>]+href=["'][^"']*(?:\?cat=|\/danh-muc\/)[^"']*["'][^>]*>([\s\S]*?)<\/a>/i
+  );
+  if (sameCatMatch?.[1]) {
+    const rawText = decodeHtmlEntities(sameCatMatch[1].replace(/<[^>]+>/g, ' '))
+      .replace(/^cùng\s+(?:lĩnh vực|danh mục)\s*:\s*/i, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (isUsableCategoryCandidate(rawText, productName)) {
+      return rawText.slice(0, 80);
+    }
+  }
+
   return '';
 }
 

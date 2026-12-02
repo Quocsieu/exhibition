@@ -124,14 +124,20 @@ export function createApp(
     }) as typeof res.json;
     next();
   });
-  // Phase 5 Hardening: Skip global 1mb JSON parser ONLY for the Excel & Admin Audio base64 upload endpoints
+  // Phase 5 Hardening: Skip global 1mb JSON parser ONLY for the Excel & Admin Audio base64 upload endpoints;
+  // allow 5mb for large product batches (up to 1800 items)
   const globalJsonParser = express.json({ limit: '1mb' });
+  const batchProductsJsonParser = express.json({ limit: '5mb' });
   app.use((req, res, next) => {
     if (
       req.path === '/api/v28/imports/excel/preview' ||
       req.path === '/api/v28/admin/audio/upload'
     ) {
       next();
+      return;
+    }
+    if (req.path === '/api/v28/products/batch') {
+      batchProductsJsonParser(req, res, next);
       return;
     }
     globalJsonParser(req, res, next);

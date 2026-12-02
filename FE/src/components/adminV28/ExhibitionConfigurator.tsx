@@ -176,6 +176,12 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
   const [sourceExcelFile, setSourceExcelFile] = useState<{ name: string; base64: string } | null>(null);
   const [autoAllocateProducts, setAutoAllocateProducts] = useState<boolean>(true);
   const [showCreateConfirm, setShowCreateConfirm] = useState<boolean>(false);
+  const [compactEmptyPrompt, setCompactEmptyPrompt] = useState<{
+    selectedProductCount: number;
+    maxSlotCapacity: number;
+    estimatedPopulatedBooths: number;
+    estimatedEmptyBooths: number;
+  } | null>(null);
   const [showPublishConfirm, setShowPublishConfirm] = useState<boolean>(false);
   const [confirmDeleteBooth, setConfirmDeleteBooth] = useState<V28BoothPlacementView | null>(null);
   const [creationProgress, setCreationProgress] = useState<{
@@ -565,12 +571,44 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
     }
   };
 
-  const handleCreateDraft = async () => {
+  const requestCreateExhibition = () => {
     if (!selectedExhId || configValidationError || creationProgress?.running) return;
     if (!ownerState?.company) {
       setError('Vui lòng thiết lập hoặc xác nhận 1 doanh nghiệp chủ sở hữu trước khi tạo triển lãm.');
       return;
     }
+    const maxSlotCapacity = computedTotalBooths * 6;
+    const selectedProductCount = websitePreview
+      ? websitePreview.items.filter(
+          (item) => item.selected && validatePreviewProductItem(item) === null
+        ).length
+      : 0;
+    const estimatedPopulatedBooths =
+      selectedProductCount > 0 ? Math.ceil(selectedProductCount / 6) : 0;
+    if (
+      autoAllocateProducts &&
+      selectedProductCount > 0 &&
+      estimatedPopulatedBooths < computedTotalBooths
+    ) {
+      setCompactEmptyPrompt({
+        selectedProductCount,
+        maxSlotCapacity,
+        estimatedPopulatedBooths,
+        estimatedEmptyBooths: Math.max(0, computedTotalBooths - estimatedPopulatedBooths),
+      });
+      return;
+    }
+    void handleCreateDraft({ compactEmptyBooths: false });
+  };
+
+  const handleCreateDraft = async (options?: { compactEmptyBooths?: boolean }) => {
+    const compactEmptyBooths = Boolean(options?.compactEmptyBooths);
+    if (!selectedExhId || configValidationError || creationProgress?.running) return;
+    if (!ownerState?.company) {
+      setError('Vui lòng thiết lập hoặc xác nhận 1 doanh nghiệp chủ sở hữu trước khi tạo triển lãm.');
+      return;
+    }
+    setCompactEmptyPrompt(null);
     setShowCreateConfirm(false);
     setViewMode('wizard');
     setWizardStep(2);
@@ -835,6 +873,17 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
         if (allocRes.uncertainProducts.length > 0) {
           notes.push(`${allocRes.uncertainProducts.length} SP cần kiểm tra phân loại`);
         }
+
+        if (compactEmptyBooths) {
+          const compactRes = await v28Api.removeEmptyBooths(selectedExhId, version.versionId, {
+            mode: 'all',
+          });
+          if (compactRes.removedCount > 0) {
+            notes.push(
+              `Đã xóa ${compactRes.removedCount} gian trống & gộp gọn còn ${compactRes.remainingBoothCount} gian có SP (${compactRes.remainingZoneCount} khu)`
+            );
+          }
+        }
         allocDetail = notes.join(' · ');
       } else {
         setLastImportSummary({
@@ -860,7 +909,9 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
 
       const withSp = liveVersion.booths.filter((b) => b.assignedSlotCount > 0).length;
       const emptySp = liveVersion.booths.length - withSp;
-      const summaryText = `Đã tạo và đồng bộ triển lãm: ${liveVersion.zones.length} khu × ${parsedBoothsPerZone} gian = ${liveVersion.booths.length} gian (${withSp} gian có SP, ${emptySp} gian trống).`;
+      const summaryText = compactEmptyBooths
+        ? `Đã tạo, xóa hết gian trống và gộp gọn triển lãm: ${liveVersion.zones.length} khu · ${liveVersion.booths.length} gian có SP (0 gian trống).`
+        : `Đã tạo và đồng bộ triển lãm: ${liveVersion.zones.length} khu × ${parsedBoothsPerZone} gian = ${liveVersion.booths.length} gian (${withSp} gian có SP, ${emptySp} gian trống).`;
       setCreationProgress((prev) =>
         prev ? { ...prev, running: false, summary: summaryText } : prev
       );
@@ -1692,7 +1743,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
                 void handlePreviewWebsite();
                 return;
               }
-              setShowCreateConfirm(true);
+              requestCreateExhibition();
             }}
             disabled={loading || previewingWebsite || Boolean(configValidationError)}
             style={{
@@ -1909,7 +1960,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
               }
               onResumeCheckpoint={() => void handleResumeWebsiteCheckpoint()}
               resumingCheckpoint={resumingCheckpoint}
-              onConfirmSave={() => setShowCreateConfirm(true)}
+              onConfirmSave={() => requestCreateExhibition()}
               confirmLabel={confirmBtnLabel}
               secondaryActionLabel={
                 validNewSelectedCount > 0
@@ -1957,7 +2008,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
             <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
               <button
                 type="button"
-                onClick={handleCreateDraft}
+                onClick={() => void handleCreateDraft()}
                 disabled={loading}
                 style={{
                   padding: '8px 16px',
@@ -2792,7 +2843,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
                 {creationProgress.error && (
                   <button
                     type="button"
-                    onClick={handleCreateDraft}
+                    onClick={() => void handleCreateDraft()}
                     style={{ padding: '8px 14px', borderRadius: 8, border: 'none', background: '#0ea5e9', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
                   >
                     🔄 Thử lại an toàn
@@ -2876,6 +2927,128 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
                 style={{ padding: '8px 16px', borderRadius: 8, border: 'none', background: '#dc2626', color: '#fff', fontWeight: 700, cursor: 'pointer', fontSize: 13 }}
               >
                 {loading ? '⏳ Đang xóa...' : 'Xác nhận xóa gian'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Popup hỏi gộp gian có sản phẩm & xóa gian trống khi số SP ít hơn sức chứa đã cài */}
+      {compactEmptyPrompt && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Xác nhận gộp gian hàng có sản phẩm"
+          data-testid="v28-compact-empty-booths-modal"
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 1200,
+            background: 'rgba(15, 23, 42, 0.55)',
+            backdropFilter: 'blur(4px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+          }}
+        >
+          <div
+            style={{
+              width: '100%',
+              maxWidth: 480,
+              background: '#ffffff',
+              borderRadius: 16,
+              padding: 22,
+              boxShadow: '0 24px 60px rgba(15, 23, 42, 0.35)',
+              border: '1px solid #e2e8f0',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 14,
+            }}
+          >
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#0f172a' }}>
+              Số sản phẩm ít hơn sức chứa gian hàng
+            </h3>
+            <div
+              style={{
+                padding: 12,
+                borderRadius: 10,
+                background: '#f8fafc',
+                border: '1px solid #e2e8f0',
+                fontSize: 13.5,
+                color: '#334155',
+                lineHeight: 1.6,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 4,
+              }}
+            >
+              <div>
+                • Cấu hình bạn đặt: <strong>{computedTotalBooths} gian</strong> (tối đa{' '}
+                <strong>{compactEmptyPrompt.maxSlotCapacity} SP</strong>)
+              </div>
+              <div>
+                • Website chỉ có: <strong style={{ color: '#0284c7' }}>{compactEmptyPrompt.selectedProductCount} SP</strong>{' '}
+                (ước tính lấp đầy khoảng <strong>{compactEmptyPrompt.estimatedPopulatedBooths} gian</strong>)
+              </div>
+              <div>
+                • Dự kiến còn dư khoảng:{' '}
+                <strong style={{ color: '#dc2626' }}>{compactEmptyPrompt.estimatedEmptyBooths} gian trống</strong>
+              </div>
+            </div>
+            <p style={{ margin: 0, fontSize: 13.5, color: '#334155', lineHeight: 1.5 }}>
+              Bạn có muốn <strong>xóa hết các gian trống và gộp gọn các gian có sản phẩm lại</strong> không?
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 4 }}>
+              <button
+                type="button"
+                data-testid="v28-compact-empty-confirm-btn"
+                onClick={() => void handleCreateDraft({ compactEmptyBooths: true })}
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                }}
+              >
+                Gộp gọn các gian có SP &amp; Xóa hết gian trống
+              </button>
+              <button
+                type="button"
+                data-testid="v28-compact-empty-keep-btn"
+                onClick={() => void handleCreateDraft({ compactEmptyBooths: false })}
+                style={{
+                  padding: '10px 16px',
+                  borderRadius: 10,
+                  border: '1px solid #cbd5e1',
+                  background: '#f8fafc',
+                  color: '#0f172a',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                }}
+              >
+                Không gộp — Giữ nguyên {computedTotalBooths} gian (có gian trống)
+              </button>
+              <button
+                type="button"
+                onClick={() => setCompactEmptyPrompt(null)}
+                style={{
+                  padding: '8px 14px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: 'transparent',
+                  color: '#64748b',
+                  fontWeight: 600,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                Hủy
               </button>
             </div>
           </div>

@@ -447,6 +447,108 @@ export function createV28ApiRoutes(
     });
   });
 
+  // CORS-safe Booth Logo proxy for 3D WebGL CanvasTexture signage across all booths
+  const boothLogoProxyCache = new Map<string, { data: Buffer; contentType: string; cachedAt: number }>();
+  const BOOTH_LOGO_CACHE_TTL_MS = 60 * 60 * 1000;
+  router.get('/booths/:id/logo', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.id);
+    try {
+      const activeWorld = exhibitionService.getActiveExhibitionWorld();
+      const matchedBooth = activeWorld?.booths?.find((b) => b.boothId === boothId);
+      const fallbackOwnerId = activeWorld?.ownerCompanyId || resolveActiveOwnerCompany().companyId;
+      const fallbackOwnerLogoUrl = fallbackOwnerId
+        ? (v28Db.getCompanyById(fallbackOwnerId)?.logoUrl || '').trim()
+        : '';
+      const rawLogoUrl =
+        (matchedBooth?.logoUrl || '').trim() ||
+        (activeWorld?.ownerCompany?.logoUrl || '').trim() ||
+        fallbackOwnerLogoUrl;
+
+      if (!rawLogoUrl) {
+        res.status(404).json({ error: 'Gian hàng chưa có logo.' });
+        return;
+      }
+
+      if (rawLogoUrl.startsWith('/api/v28/product-images/')) {
+        const filename = rawLogoUrl.slice('/api/v28/product-images/'.length);
+        const record = await productImageService.getStoredImage(filename);
+        if (!record) {
+          res.status(404).json({ error: 'Không tìm thấy file logo đã lưu.' });
+          return;
+        }
+        res.setHeader('Content-Type', record.mimeType);
+        res.setHeader('Content-Length', String(record.bytes));
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(record.data);
+        return;
+      }
+
+      if (!/^https?:\/\//i.test(rawLogoUrl)) {
+        res.status(404).json({ error: 'URL logo không hợp lệ.' });
+        return;
+      }
+
+      const now = Date.now();
+      const cached = boothLogoProxyCache.get(rawLogoUrl);
+      if (cached && now - cached.cachedAt < BOOTH_LOGO_CACHE_TTL_MS) {
+        res.setHeader('Content-Type', cached.contentType);
+        res.setHeader('Content-Length', String(cached.data.length));
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(cached.data);
+        return;
+      }
+
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 10_000);
+      try {
+        const upstream = await fetch(rawLogoUrl, {
+          signal: controller.signal,
+          headers: { 'User-Agent': 'GrandExpoV28-LogoProxy/1.0', Accept: 'image/*,*/*;q=0.8' },
+        });
+        if (!upstream.ok) {
+          res.status(502).json({ error: `Không thể tải logo từ nguồn (${upstream.status}).` });
+          return;
+        }
+        const arrayBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrayBuf);
+        if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
+          res.status(422).json({ error: 'Dung lượng logo không hợp lệ.' });
+          return;
+        }
+        const headerCt = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
+        const inferredCt = rawLogoUrl.toLowerCase().endsWith('.webp')
+          ? 'image/webp'
+          : rawLogoUrl.toLowerCase().endsWith('.png')
+            ? 'image/png'
+            : rawLogoUrl.toLowerCase().endsWith('.svg')
+              ? 'image/svg+xml'
+              : 'image/jpeg';
+        const contentType = headerCt.startsWith('image/') ? headerCt : inferredCt;
+
+        if (boothLogoProxyCache.size >= 64) {
+          const oldestKey = boothLogoProxyCache.keys().next().value;
+          if (oldestKey) boothLogoProxyCache.delete(oldestKey);
+        }
+        boothLogoProxyCache.set(rawLogoUrl, { data: buf, contentType, cachedAt: now });
+
+        res.setHeader('Content-Type', contentType);
+        res.setHeader('Content-Length', String(buf.length));
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+        res.setHeader('Cache-Control', 'public, max-age=3600');
+        res.send(buf);
+      } finally {
+        clearTimeout(timeout);
+      }
+    } catch {
+      res.status(502).json({ error: 'Lỗi khi tải logo gian hàng.' });
+    }
+  });
+
   router.patch('/booths/:id/archive', requireAdminAuth, (req: Request, res: Response) => {
     const booth = v28Db.archiveBooth(getParam(req.params.id));
     if (!booth) {
@@ -474,7 +576,7 @@ export function createV28ApiRoutes(
         onLayoutPublished?.(activeWorld);
         const booth = activeWorld.booths.find((b) => b.boothId === getParam(req.params.id));
         if (booth) {
-          void audioCacheService.getOrPrepareBoothAudioPack(booth).catch(() => { });
+          void audioCacheService.getOrPrepareBoothAudioPack(booth, { allowLiveSynthesis: false, skipFallbackSynthesis: true }).catch(() => { });
         }
       } catch {
         // ignore if no active exhibition yet
@@ -686,13 +788,16 @@ export function createV28ApiRoutes(
       discoveryMode?: string;
       targetCount?: number;
       maxPages?: number;
+      checkpointToken?: string;
       autoDetectCompany?: boolean;
     };
-    if (!body.url) {
+    if (!body.url && !body.checkpointToken) {
       res.status(400).json({ error: 'Vui lòng nhập URL website.' });
       return;
     }
 
+    const discoveryMode: 'full' | 'target' =
+      String(body.discoveryMode || '').toLowerCase() === 'full' ? 'full' : 'target';
     let targetCount: number;
     try {
       const hasExplicitTarget =
@@ -700,7 +805,7 @@ export function createV28ApiRoutes(
         body.targetCount !== null &&
         (body.targetCount as unknown) !== '';
       const effectiveTarget =
-        !hasExplicitTarget && String(body.discoveryMode || '').toLowerCase() === 'full'
+        !hasExplicitTarget && discoveryMode === 'full'
           ? MAX_TARGET_PRODUCTS
           : body.targetCount;
       targetCount = validateTargetCount(effectiveTarget);
@@ -724,9 +829,11 @@ export function createV28ApiRoutes(
     try {
       const crawlRes = await crawlWebsiteForProducts(
         {
-          url: body.url,
+          url: body.url || '',
+          discoveryMode,
           targetCount,
           maxPages: body.maxPages,
+          checkpointToken: body.checkpointToken,
         },
         {
           findDuplicateByUrl: (u) => Boolean(company && categoryService.findDuplicateProductBySourceUrl(company.id, u)),
@@ -734,21 +841,33 @@ export function createV28ApiRoutes(
         }
       );
 
+      // Item 8 — Preview & Discovery MUST NEVER persist business records (zero DB writes).
+      // Only perform read-only matching (allowCreate: false) and return candidate metadata.
       let sellerResolution: {
         companyId: string | null;
         companyName: string;
         canonicalDomain: string;
+        websiteUrl: string;
+        logoUrl: string;
+        contactEmail: string;
+        description: string;
         confidence: 'verified' | 'needs_confirmation';
         evidence: string;
         created: boolean;
+        pendingCreation: boolean;
         matchedBy: string;
       } = {
         companyId: company?.id ?? null,
         companyName: crawlRes.detectedSeller.name || company?.name || '',
         canonicalDomain: crawlRes.detectedSeller.canonicalDomain,
+        websiteUrl: crawlRes.detectedSeller.websiteUrl || '',
+        logoUrl: crawlRes.detectedSeller.logoUrl || '',
+        contactEmail: crawlRes.detectedSeller.contactEmail || '',
+        description: crawlRes.detectedSeller.description || '',
         confidence: crawlRes.detectedSeller.confidence,
         evidence: crawlRes.detectedSeller.evidence,
         created: false,
+        pendingCreation: false,
         matchedBy: company ? 'provided' : 'none',
       };
 
@@ -760,7 +879,7 @@ export function createV28ApiRoutes(
           logoUrl: crawlRes.detectedSeller.logoUrl,
           contactEmail: crawlRes.detectedSeller.contactEmail,
           description: crawlRes.detectedSeller.description,
-          allowCreate: crawlRes.detectedSeller.confidence === 'verified',
+          allowCreate: false,
         });
         if (resComp.company) {
           company = resComp.company;
@@ -768,9 +887,14 @@ export function createV28ApiRoutes(
             companyId: resComp.company.id,
             companyName: resComp.company.name,
             canonicalDomain: crawlRes.detectedSeller.canonicalDomain,
+            websiteUrl: crawlRes.detectedSeller.websiteUrl || '',
+            logoUrl: crawlRes.detectedSeller.logoUrl || '',
+            contactEmail: crawlRes.detectedSeller.contactEmail || '',
+            description: crawlRes.detectedSeller.description || '',
             confidence: crawlRes.detectedSeller.confidence,
             evidence: crawlRes.detectedSeller.evidence,
-            created: resComp.created,
+            created: false,
+            pendingCreation: false,
             matchedBy: resComp.matchedBy,
           };
         } else {
@@ -778,15 +902,20 @@ export function createV28ApiRoutes(
             companyId: company?.id ?? null,
             companyName: crawlRes.detectedSeller.name || company?.name || '',
             canonicalDomain: crawlRes.detectedSeller.canonicalDomain,
-            confidence: 'needs_confirmation',
+            websiteUrl: crawlRes.detectedSeller.websiteUrl || '',
+            logoUrl: crawlRes.detectedSeller.logoUrl || '',
+            contactEmail: crawlRes.detectedSeller.contactEmail || '',
+            description: crawlRes.detectedSeller.description || '',
+            confidence: crawlRes.detectedSeller.confidence,
             evidence: crawlRes.detectedSeller.evidence,
             created: false,
-            matchedBy: company ? 'fallback_selected' : 'none',
+            pendingCreation: Boolean(crawlRes.detectedSeller.name && crawlRes.detectedSeller.confidence === 'verified'),
+            matchedBy: company ? 'fallback_selected' : 'candidate_only',
           };
         }
       }
 
-      // Re-check DB duplicates if company was auto-created/matched after crawl.
+      // Re-check DB duplicates if company was matched read-only after crawl.
       // When called from the Create Exhibition wizard (exhibitionId provided), mark alreadyInCatalog=false
       // so the FE always forwards the crawled batch to /products/batch, allowing the backend to cleanly
       // overwrite old products from previous websites instead of skipping the batch.
@@ -801,33 +930,47 @@ export function createV28ApiRoutes(
       }));
       const duplicateCount = discovered.filter((d) => d.alreadyInCatalog).length;
       const newCount = discovered.length - duplicateCount;
+      const missingImageCount = discovered.filter((d) => !Array.isArray(d.images) || d.images.length === 0).length;
+      const listedPriceCount = discovered.filter((d) => typeof d.price === 'number' && d.price > 0).length;
+      const contactPriceCount = discovered.length - listedPriceCount;
 
+      const hasPending = crawlRes.checkpoint.hasMore || crawlRes.coverageReport.pendingPagesCount > 0;
       const discoveryStatus =
-        discovered.length === 0
+        discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
           ? 'empty'
-          : crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
+          : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
             ? 'partial'
             : 'complete';
 
       res.json({
         siteUrl: crawlRes.siteUrl,
         entryPageType: discovered.length === 1 && crawlRes.pagesScanned === 1 ? 'product' : 'catalog',
+        discoveryMode,
         discoveryStatus,
         discoveryStats: {
           pagesScanned: crawlRes.pagesScanned,
           productUrlsDiscovered: crawlRes.coverageReport.productUrlsDiscovered,
           extractedValidCount: discovered.length,
+          failedExtractionCount: crawlRes.coverageReport.failedExtractionCount,
+          uniqueProductCount: crawlRes.coverageReport.uniqueProductCount,
+          duplicatesSkipped: crawlRes.coverageReport.inCrawlDuplicatesSkipped,
+          missingImageCount,
+          contactPriceCount,
+          listedPriceCount,
+          pendingPagesCount: crawlRes.coverageReport.pendingPagesCount,
           newCount,
           duplicateCount,
           errorCount: crawlRes.coverageReport.errorCount,
           totalBytesRead: crawlRes.totalBytesRead,
           limitOrErrorReason:
-            discovered.length === 0
+            discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
               ? crawlRes.note
-              : crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
+              : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
                 ? crawlRes.note
-                : undefined,
+                : null,
         },
+        checkpoint: crawlRes.checkpoint,
+        urlAccounting: crawlRes.urlAccounting,
         pagesScanned: crawlRes.pagesScanned,
         totalBytesRead: crawlRes.totalBytesRead,
         detectedCompany: sellerResolution,
@@ -923,6 +1066,15 @@ export function createV28ApiRoutes(
   router.post('/products/batch', requireAdminAuth, async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
       companyId?: string;
+      confirmCreateCompany?: boolean;
+      detectedCompany?: {
+        companyName?: string;
+        canonicalDomain?: string;
+        websiteUrl?: string;
+        logoUrl?: string;
+        contactEmail?: string;
+        description?: string;
+      };
       exhibitionId?: string;
       replaceCompanyCatalog?: boolean;
       duplicateStrategy?: 'skip' | 'update';
@@ -935,24 +1087,41 @@ export function createV28ApiRoutes(
         price?: number;
         currency?: string;
         description?: string;
+        category?: string;
         images?: string[];
         sourceUrl?: string;
         contactUrl?: string;
         inStock?: boolean;
       }>;
     };
-    const companyId = typeof body.companyId === 'string' ? body.companyId.trim() : '';
+    let companyId = typeof body.companyId === 'string' ? body.companyId.trim() : '';
     const replaceCompanyCatalog =
       body.replaceCompanyCatalog === true ||
       Boolean(typeof body.exhibitionId === 'string' && body.exhibitionId.trim());
     const strategy = body.duplicateStrategy === 'update' || replaceCompanyCatalog ? 'update' : 'skip';
     const items = Array.isArray(body.products) ? body.products : [];
 
+    let company = companyId ? v28Db.getCompanyById(companyId) : null;
+    if (!company && !companyId && body.confirmCreateCompany === true && body.detectedCompany?.companyName) {
+      const createdOrMatched = v28Db.findOrCreateCompanyByWebsite({
+        name: body.detectedCompany.companyName,
+        canonicalDomain: body.detectedCompany.canonicalDomain || '',
+        websiteUrl: body.detectedCompany.websiteUrl || '',
+        logoUrl: body.detectedCompany.logoUrl || '',
+        contactEmail: body.detectedCompany.contactEmail || '',
+        description: body.detectedCompany.description || '',
+        allowCreate: true,
+      });
+      if (createdOrMatched.company) {
+        companyId = createdOrMatched.company.id;
+        company = v28Db.getCompanyById(companyId);
+      }
+    }
+
     if (!companyId) {
       res.status(400).json({ error: 'Thiếu companyId.' });
       return;
     }
-    const company = v28Db.getCompanyById(companyId);
     if (!company || company.status !== 'active') {
       res.status(404).json({ error: 'Doanh nghiệp không tồn tại hoặc đang bị vô hiệu hóa.' });
       return;
@@ -1478,7 +1647,7 @@ export function createV28ApiRoutes(
             onLayoutPublished?.(activeWorld);
             const booth = activeWorld.booths.find((b) => b.boothId === getParam(req.params.boothId));
             if (booth) {
-              void audioCacheService.getOrPrepareBoothAudioPack(booth).catch(() => { });
+              void audioCacheService.getOrPrepareBoothAudioPack(booth, { allowLiveSynthesis: false, skipFallbackSynthesis: true }).catch(() => { });
             }
           } catch {
             // ignore if no active exhibition yet
@@ -3139,12 +3308,28 @@ export function createV28ApiRoutes(
         voiceId?: string;
         speed?: number;
         style?: string;
-        logicalVoiceId?: 'vi-north' | 'vi-south';
+        logicalVoiceId?: 'vi-north' | 'vi-south' | 'dual';
         concurrency?: number;
         requestPacingMs?: number;
         limit?: number;
       };
       const activeOwner = resolveActiveOwnerCompany();
+      if (body.logicalVoiceId === 'dual') {
+        if (!body.confirmed) {
+          res.status(400).json({ error: 'Vui lòng xác nhận chạy tạo audio hàng loạt trước khi bắt đầu (confirmed=true).' });
+          return;
+        }
+        const queued = audioBatchManager.enqueueProductDualVoiceBatch({
+          companyId: body.companyId || activeOwner.companyId || '',
+          entityIds: body.entityIds,
+          autoStart: true,
+          requestPacingMs: body.requestPacingMs,
+          limit: body.limit,
+          createdBy: String(res.locals.adminUsername || 'admin'),
+        });
+        res.status(202).json({ job: queued.job, estimate: queued.estimate });
+        return;
+      }
       let occupiedBoothIds: string[] | undefined;
       try {
         const world = exhibitionService.getActiveExhibitionWorld();
@@ -3265,13 +3450,13 @@ export function createV28ApiRoutes(
         existingIds.length > 0
           ? audioBatchManager.estimateDualVoiceProducts({ companyId, entityIds: existingIds })
           : {
-              northReady: 0,
-              southReady: 0,
-              northMissing: 0,
-              southMissing: 0,
-              totalTargets: 0,
-              totalCharacters: 0,
-            };
+            northReady: 0,
+            southReady: 0,
+            northMissing: 0,
+            southMissing: 0,
+            totalTargets: 0,
+            totalCharacters: 0,
+          };
 
       const totalAudioIdentities = items.length * 2;
       const newAudioNeeded = newProducts * 2;

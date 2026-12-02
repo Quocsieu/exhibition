@@ -1811,7 +1811,7 @@ export class V28AudioCacheService {
    */
   public async getOrPrepareBoothAudioPack(
     booth: ExhibitionBoothPlacementView,
-    options?: { allowLiveSynthesis?: boolean; logicalVoiceId?: RegionalVoiceId }
+    options?: { allowLiveSynthesis?: boolean; logicalVoiceId?: RegionalVoiceId; skipFallbackSynthesis?: boolean }
   ): Promise<{
     boothId: string;
     storageDriver: string;
@@ -1864,7 +1864,26 @@ export class V28AudioCacheService {
       text: closingText,
     });
 
+    const skipFallback = Boolean(options?.logicalVoiceId) || options?.skipFallbackSynthesis === true;
+    const canSynthesizeLive =
+      options?.allowLiveSynthesis === true &&
+      Boolean(process.env.GEMINI_API_KEY) &&
+      process.env.V28_ENABLE_LIVE_AI === 'true';
+
     for (const item of items) {
+      if (skipFallback && !canSynthesizeLive) {
+        const resolved = await this.resolveAudioFirst({
+          entityType: item.entityType,
+          entityId: item.entityId,
+          slotKey: item.slotKey,
+          logicalVoiceId: options?.logicalVoiceId,
+        });
+        if (resolved) {
+          clips.push({ ...resolved.asset, slotKey: item.slotKey });
+          cacheHits++;
+        }
+        continue;
+      }
       const res = await this.ensureCachedAudio({
         entityType: item.entityType,
         entityId: item.entityId,
