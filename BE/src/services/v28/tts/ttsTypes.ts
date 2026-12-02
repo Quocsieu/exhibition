@@ -201,11 +201,21 @@ export interface TtsProviderStatus {
   voices: TtsVoiceOption[];
 }
 
+export interface TtsQuotaMetadata {
+  httpStatus?: number;
+  retryAfter?: string | null;
+  retryDelay?: string | null;
+  quotaId?: string | null;
+  quotaMetric?: string | null;
+  details?: unknown;
+}
+
 export class TtsProviderError extends Error {
   public readonly provider: TtsProviderId;
   public readonly kind: TtsErrorKind;
   public readonly statusCode: number;
   public readonly retryable: boolean;
+  public readonly quotaMetadata?: TtsQuotaMetadata;
 
   constructor(params: {
     provider: TtsProviderId;
@@ -213,6 +223,7 @@ export class TtsProviderError extends Error {
     message: string;
     statusCode?: number;
     retryable?: boolean;
+    quotaMetadata?: TtsQuotaMetadata;
   }) {
     super(params.message);
     this.name = 'TtsProviderError';
@@ -224,6 +235,7 @@ export class TtsProviderError extends Error {
       (params.kind === 'timeout' ||
         params.kind === 'unavailable' ||
         params.kind === 'network_error');
+    this.quotaMetadata = params.quotaMetadata;
   }
 }
 

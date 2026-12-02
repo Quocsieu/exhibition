@@ -24,6 +24,7 @@ import { DesktopProductDetailCard } from './DesktopProductDetailCard';
 import { WorldMinimapTopRight } from './WorldMinimapTopRight';
 import { NearbyDiscoveryWidget } from './NearbyDiscoveryWidget';
 import { V28SvgIcon } from './V28SvgIcon';
+import { GlobalVoiceSelector } from './GlobalVoiceSelector';
 import { resolveFavoriteBoothEntries } from '../../services/v28FavoriteBooths';
 
 const V28NpcChatModal = lazy(() =>
@@ -432,6 +433,15 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             )}
 
             {onToggleNpcMute && (
+              <GlobalVoiceSelector
+                compact
+                darkSurface
+                npcSessionState={npcSessionState}
+                onRetryAudio={onOpenNpcPanel}
+              />
+            )}
+
+            {onToggleNpcMute && (
               <button
                 type="button"
                 data-testid="v28-focus-mute-btn"
@@ -623,6 +633,13 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             )}
 
             {onToggleNpcMute && (
+              <GlobalVoiceSelector
+                npcSessionState={npcSessionState}
+                onRetryAudio={onOpenNpcPanel}
+              />
+            )}
+
+            {onToggleNpcMute && (
               <button
                 type="button"
                 data-testid="v28-focus-mute-btn"
@@ -703,6 +720,16 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               DRAFT PREVIEW
             </span>
           )}
+
+          {/* Global Dual Voice Selector (always accessible in Overview & Explore modes) */}
+          <div style={{ pointerEvents: 'auto' }}>
+            <GlobalVoiceSelector
+              compact
+              darkSurface
+              npcSessionState={npcSessionState}
+              onRetryAudio={onOpenNpcPanel}
+            />
+          </div>
 
           {/* Compact ⋯ Secondary Controls Menu Button */}
           <div style={{ position: 'relative', pointerEvents: 'auto' }}>

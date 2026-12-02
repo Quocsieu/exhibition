@@ -131,6 +131,19 @@ export interface WebsiteProductPreviewPanelProps {
   onCancel: () => void;
   busy?: boolean;
   compact?: boolean;
+  audioEstimate?: {
+    totalProducts: number;
+    totalAudioIdentities: number;
+    northReady: number;
+    southReady: number;
+    totalAudioNeeded: number;
+    estimatedRequests: number;
+    estimatedTimeSec: number;
+    estimatedCostUsd: number;
+    quotaStatus: { geminiConfigured: boolean; tierVerified: boolean; note: string };
+  } | null;
+  audioBudgetConfirmed?: boolean;
+  onChangeAudioBudgetConfirmed?: (confirmed: boolean) => void;
 }
 
 const STATUS_META: Record<
@@ -192,6 +205,9 @@ export const WebsiteProductPreviewPanel: React.FC<WebsiteProductPreviewPanelProp
   onCancel,
   busy = false,
   compact = false,
+  audioEstimate = null,
+  audioBudgetConfirmed = false,
+  onChangeAudioBudgetConfirmed,
 }) => {
   const [filterText, setFilterText] = useState('');
   const [editingLocalId, setEditingLocalId] = useState<string | null>(null);
@@ -824,6 +840,48 @@ export const WebsiteProductPreviewPanel: React.FC<WebsiteProductPreviewPanelProp
       {note && (
         <div style={{ fontSize: 11.5, color: '#64748b' }}>
           {note}
+        </div>
+      )}
+
+      {audioEstimate && (
+        <div
+          data-testid="v28-import-audio-estimate"
+          style={{
+            padding: '10px 12px',
+            borderRadius: 10,
+            border: '1px solid #bae6fd',
+            background: '#f0f9ff',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 6,
+            fontSize: 12,
+            color: '#0c4a6e',
+          }}
+        >
+          <div style={{ fontWeight: 800 }}>
+            🎙️ Dự toán Audio Tự động (Giọng Miền Bắc V2 + Miền Nam V1 — MP3 48kbps)
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
+            <span>Sản phẩm: <strong>{audioEstimate.totalProducts}</strong></span>
+            <span>Đã READY: <strong>Bắc {audioEstimate.northReady} · Nam {audioEstimate.southReady}</strong></span>
+            <span>Cần tạo: <strong>{audioEstimate.totalAudioNeeded} audio</strong> ({audioEstimate.estimatedRequests} requests)</span>
+            <span>Thời gian dự kiến: <strong>~{Math.max(1, Math.ceil(audioEstimate.estimatedTimeSec / 60))} phút</strong></span>
+            <span>Chi phí dự kiến: <strong>~${audioEstimate.estimatedCostUsd.toFixed(4)} USD</strong></span>
+          </div>
+          <div style={{ fontSize: 11.5, color: audioEstimate.quotaStatus.geminiConfigured ? '#0369a1' : '#b45309' }}>
+            Quota: {audioEstimate.quotaStatus.note}
+          </div>
+          {onChangeAudioBudgetConfirmed && (
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                data-testid="v28-import-audio-budget-checkbox"
+                checked={audioBudgetConfirmed}
+                onChange={(e) => onChangeAudioBudgetConfirmed(e.target.checked)}
+              />
+              <span>Xác nhận ngân sách & tự động chạy tạo audio Bắc/Nam ngay sau khi lưu sản phẩm (nếu bỏ chọn, hệ thống vẫn lưu sản phẩm + chuẩn bị hàng đợi ở trạng thái chờ)</span>
+            </label>
+          )}
         </div>
       )}
 

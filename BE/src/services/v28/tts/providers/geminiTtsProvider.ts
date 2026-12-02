@@ -320,7 +320,8 @@ export class GeminiTtsProvider implements TtsProviderAdapter {
     }
 
     if (!res.ok) {
-      const errSnippet = redactTtsSecrets(await res.text().catch(() => '')).slice(0, 220);
+      const rawErrText = redactTtsSecrets(await res.text().catch(() => ''));
+      const errSnippet = rawErrText.slice(0, 220);
       if (res.status === 401 || res.status === 403) {
         throw new TtsProviderError({
           provider: this.id,
@@ -331,13 +332,62 @@ export class GeminiTtsProvider implements TtsProviderAdapter {
         });
       }
       if (res.status === 429) {
-        const isQuota = /quota|exhausted|billing/i.test(errSnippet);
+        const retryAfterHeader = res.headers.get('retry-after');
+        let quotaDetail = '';
+        let retryDelay: string | null = null;
+        let quotaId: string | null = null;
+        let quotaMetric: string | null = null;
+        let parsedDetails: unknown;
+        try {
+          const parsedErr = JSON.parse(rawErrText) as {
+            error?: {
+              details?: Array<{
+                '@type'?: string;
+                retryDelay?: string;
+                violations?: Array<{ quotaMetric?: string; quotaId?: string }>;
+              }>;
+            };
+          };
+          const details = parsedErr?.error?.details;
+          if (Array.isArray(details)) {
+            parsedDetails = details;
+            const parts: string[] = [];
+            for (const d of details) {
+              if (d.retryDelay) {
+                if (!retryDelay) retryDelay = d.retryDelay;
+                parts.push(`retryDelay=${d.retryDelay}`);
+              }
+              if (Array.isArray(d.violations)) {
+                for (const v of d.violations) {
+                  if (v.quotaId && !quotaId) quotaId = v.quotaId;
+                  if (v.quotaMetric && !quotaMetric) quotaMetric = v.quotaMetric;
+                  if (v.quotaId || v.quotaMetric) {
+                    parts.push(`${v.quotaId || ''}(${v.quotaMetric || ''})`);
+                  }
+                }
+              }
+            }
+            if (parts.length > 0) quotaDetail = ` [${parts.join(', ')}]`;
+          }
+        } catch {
+          // Non-JSON or truncated error body
+        }
+        const retryNote = retryAfterHeader ? ` Retry-After=${retryAfterHeader}` : '';
+        const isQuota = /quota|exhausted|billing|perday|daily/i.test(errSnippet + quotaDetail);
         throw new TtsProviderError({
           provider: this.id,
           kind: isQuota ? 'quota_exhausted' : 'rate_limit',
           statusCode: 429,
-          message: `Gemini TTS giới hạn tần suất/hạn mức (HTTP 429): ${errSnippet}`,
-          retryable: !isQuota,
+          message: `Gemini TTS giới hạn tần suất/hạn mức (HTTP 429${retryNote}${quotaDetail}): ${errSnippet}`,
+          retryable: false,
+          quotaMetadata: {
+            httpStatus: 429,
+            retryAfter: retryAfterHeader,
+            retryDelay,
+            quotaId,
+            quotaMetric,
+            details: parsedDetails,
+          },
         });
       }
       if (res.status === 400) {

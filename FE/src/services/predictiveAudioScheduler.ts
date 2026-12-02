@@ -287,3 +287,190 @@ class PredictiveTelemetryTracker {
 
 export const predictiveResourceGovernor = new PredictiveResourceGovernor();
 export const predictiveTtsTelemetry = new PredictiveTelemetryTracker();
+
+export type PreloadPriority = 0 | 1 | 2 | 3 | 4;
+
+export interface DualVoicePreloadJob {
+  id: string;
+  boothId: string;
+  logicalVoiceId: 'vi-north' | 'vi-south';
+  priority: PreloadPriority;
+  slotKeys: string[];
+  predecode?: boolean;
+}
+
+export interface DualVoicePreloadStats {
+  queued: number;
+  running: number;
+  completed: number;
+  cancelled: number;
+  governorDeferred: number;
+}
+
+const MAX_PRELOAD_QUEUE_SIZE = 8;
+
+/**
+ * Adaptive, voice-aware preload scheduler for Dual Voice Audio-First clips (Phase 4).
+ * - Reuses `predictiveResourceGovernor` to defer background downloads/decodes during
+ *   3D movement, frame spikes, hidden tabs, Save-Data, or slow/low-RAM devices.
+ * - Cancels stale speculative jobs immediately on voice switch (`onVoiceChanged`) or booth change.
+ * - Never preloads the entire exhibition or calls Google TTS synthesis.
+ */
+export class DualVoicePreloadScheduler {
+  private readonly queue: DualVoicePreloadJob[] = [];
+  private activeJob: { job: DualVoicePreloadJob; controller: AbortController } | null = null;
+  private deferTimer: ReturnType<typeof setTimeout> | null = null;
+  private stats: DualVoicePreloadStats = {
+    queued: 0,
+    running: 0,
+    completed: 0,
+    cancelled: 0,
+    governorDeferred: 0,
+  };
+  private readonly executeFn: (job: DualVoicePreloadJob, signal: AbortSignal) => Promise<void>;
+  private readonly governor: PredictiveResourceGovernor;
+
+  constructor(options?: {
+    governor?: PredictiveResourceGovernor;
+    executeFn?: (job: DualVoicePreloadJob, signal: AbortSignal) => Promise<void>;
+  }) {
+    this.governor = options?.governor ?? predictiveResourceGovernor;
+    this.executeFn =
+      options?.executeFn ??
+      (async (job, signal) => {
+        const { npcAudioFirstService } = await import('./npcAudioFirstService');
+        const { npcWebAudioPlayer } = await import('./npcWebAudioPlayer');
+        if (signal.aborted) return;
+        const pack = await npcAudioFirstService.getBoothAudioCached(job.boothId, job.logicalVoiceId);
+        if (signal.aborted || !Array.isArray(pack?.clips)) return;
+        for (const slotKey of job.slotKeys) {
+          if (signal.aborted) break;
+          const clip = pack.clips.find((c) => c.slotKey === slotKey);
+          if (!clip || !clip.audioId || !clip.audioUrl) continue;
+          const resolved = await npcAudioFirstService.fetchAudioBlobFromUrl({
+            audioId: clip.audioId,
+            audioUrl: clip.audioUrl,
+            source: 'pre_generated',
+            provider: (clip as { provider?: string }).provider || 'gemini',
+            voiceId: clip.voiceId,
+            signal,
+          });
+          if (resolved && job.predecode !== false && !signal.aborted && npcWebAudioPlayer.isSupported()) {
+            await npcWebAudioPlayer.predecodeBlob(resolved.cacheKey, resolved.blob, Math.max(1, job.priority));
+          }
+        }
+      });
+  }
+
+  public enqueue(job: DualVoicePreloadJob): void {
+    const existingIdx = this.queue.findIndex((j) => j.id === job.id);
+    if (existingIdx >= 0) {
+      if (job.priority < this.queue[existingIdx].priority) {
+        this.queue[existingIdx] = job;
+        this.queue.sort((a, b) => a.priority - b.priority);
+      }
+      return;
+    }
+    if (this.activeJob?.job.id === job.id) return;
+
+    if (this.queue.length >= MAX_PRELOAD_QUEUE_SIZE) {
+      // Drop lowest-priority tail item if incoming job has higher priority
+      if (job.priority >= this.queue[this.queue.length - 1].priority) return;
+      this.queue.pop();
+    }
+    this.queue.push(job);
+    this.queue.sort((a, b) => a.priority - b.priority);
+    this.stats.queued = this.queue.length;
+    this.pump();
+  }
+
+  public onVoiceChanged(activeVoice: 'vi-north' | 'vi-south'): void {
+    // Cancel pending speculative jobs for the old voice so bandwidth/decode goes to the active voice
+    for (let i = this.queue.length - 1; i >= 0; i--) {
+      if (this.queue[i].logicalVoiceId !== activeVoice && this.queue[i].priority >= 2) {
+        this.queue.splice(i, 1);
+        this.stats.cancelled += 1;
+      }
+    }
+    if (
+      this.activeJob &&
+      this.activeJob.job.logicalVoiceId !== activeVoice &&
+      this.activeJob.job.priority >= 2
+    ) {
+      this.activeJob.controller.abort();
+      this.stats.cancelled += 1;
+    }
+    this.stats.queued = this.queue.length;
+  }
+
+  public cancelAll(): void {
+    if (this.deferTimer) {
+      clearTimeout(this.deferTimer);
+      this.deferTimer = null;
+    }
+    if (this.queue.length > 0) {
+      this.stats.cancelled += this.queue.length;
+      this.queue.length = 0;
+    }
+    if (this.activeJob) {
+      this.activeJob.controller.abort();
+      this.activeJob = null;
+      this.stats.cancelled += 1;
+    }
+    this.stats.queued = 0;
+    this.stats.running = 0;
+  }
+
+  public getStats(): DualVoicePreloadStats {
+    return { ...this.stats, queued: this.queue.length, running: this.activeJob ? 1 : 0 };
+  }
+
+  private pump(): void {
+    if (this.activeJob || this.queue.length === 0) return;
+    const decision = this.governor.canRunBackgroundJob();
+    if (!decision.allowed) {
+      this.stats.governorDeferred += 1;
+      if (!this.deferTimer) {
+        this.deferTimer = setTimeout(() => {
+          this.deferTimer = null;
+          this.pump();
+        }, 1200);
+      }
+      return;
+    }
+    const job = this.queue.shift()!;
+    this.stats.queued = this.queue.length;
+    const controller = new AbortController();
+    this.activeJob = { job, controller };
+    this.stats.running = 1;
+    void this.executeFn(job, controller.signal)
+      .then(() => {
+        if (!controller.signal.aborted) {
+          this.stats.completed += 1;
+        }
+      })
+      .catch(() => {
+        // Speculative preload errors must never crash foreground playback
+      })
+      .finally(() => {
+        if (this.activeJob?.job.id === job.id) {
+          this.activeJob = null;
+        }
+        this.stats.running = 0;
+        this.pump();
+      });
+  }
+
+  public resetForTests(): void {
+    this.cancelAll();
+    this.stats = {
+      queued: 0,
+      running: 0,
+      completed: 0,
+      cancelled: 0,
+      governorDeferred: 0,
+    };
+  }
+}
+
+export const dualVoicePreloadScheduler = new DualVoicePreloadScheduler();

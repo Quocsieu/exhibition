@@ -7,7 +7,8 @@ import type {
   V28Product,
   V28ZoneRecord,
 } from '../../services/v28Api';
-import { DynamicBooth3D } from './DynamicBooth3D';
+import { createBoothMaterialWarmupGroup, disposeBoothMaterialWarmupGroup, DynamicBooth3D, getBoothTexCacheStats } from './DynamicBooth3D';
+import { preloadSharedNpcMaster } from '../SalesAssistantNpc';
 import { predictiveResourceGovernor } from '../../services/predictiveAudioScheduler';
 import { NavigationPath3D } from './NavigationPath3D';
 import { CharacterNavigationRing3D } from './CharacterNavigationRing3D';
@@ -263,7 +264,46 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   renderRoof,
   renderFarProxies,
 }) => {
-  const { camera, gl, size } = useThree();
+  const { camera, gl, size, scene, setEvents } = useThree();
+
+  // Task 2: Incremental non-blocking shader prewarm & NPC master preload after initial scene mount
+  useEffect(() => {
+    let cancelled = false;
+    const renderer = gl as THREE.WebGLRenderer & {
+      compileAsync?: (s: THREE.Scene, c: THREE.Camera) => Promise<unknown>;
+    };
+    const timer1 = window.setTimeout(() => {
+      void preloadSharedNpcMaster(0).then((npcScene) => {
+        if (cancelled || typeof renderer.compileAsync !== 'function') return;
+        const warmupGroup = createBoothMaterialWarmupGroup();
+        warmupGroup.position.set(0, -500, 0);
+        warmupGroup.traverse((o) => { o.frustumCulled = false; });
+        if (npcScene) {
+          npcScene.position.set(0, -500, 0);
+          scene.add(npcScene);
+        }
+        scene.add(warmupGroup);
+        void renderer.compileAsync(scene, camera).finally(() => {
+          scene.remove(warmupGroup);
+          disposeBoothMaterialWarmupGroup(warmupGroup);
+          if (npcScene) {
+            scene.remove(npcScene);
+            npcScene.position.set(0, 0, 0);
+          }
+        }).catch(() => { });
+      });
+    }, 800);
+    const timer2 = window.setTimeout(() => {
+      if (!cancelled && typeof renderer.compileAsync === 'function') {
+        void renderer.compileAsync(scene, camera).catch(() => { });
+      }
+    }, 2200);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer1);
+      window.clearTimeout(timer2);
+    };
+  }, [gl, scene, camera, world.versionId]);
   const graphicsProfile = useMemo(
     () => resolveV28GraphicsProfile(graphicsQuality, isMobileViewport || isMobilePortrait),
     [graphicsQuality, isMobileViewport, isMobilePortrait]
@@ -515,7 +555,10 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         onFloatingJoystickVisualRef.current?.(visual);
       },
       onCameraOrbitDelta: (dx, dy, pointerType) => {
-        camOrbitRef.current.isDragging = true;
+        if (!camOrbitRef.current.isDragging) {
+          camOrbitRef.current.isDragging = true;
+          setEvents({ enabled: false });
+        }
         camOrbitRef.current.lastManualOrbitAt = performance.now();
         const yawSens = pointerType === 'touch' ? TOUCH_YAW_SENSITIVITY : DRAG_YAW_SENSITIVITY;
         const pitchSens = pointerType === 'touch' ? TOUCH_PITCH_SENSITIVITY : DRAG_PITCH_SENSITIVITY;
@@ -534,7 +577,10 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         }
       },
       onCameraOrbitEnd: () => {
-        camOrbitRef.current.isDragging = false;
+        if (camOrbitRef.current.isDragging) {
+          camOrbitRef.current.isDragging = false;
+          setEvents({ enabled: true });
+        }
       },
       onSuppressClickUntil: (ts) => {
         suppressClickUntilRef.current = Math.max(suppressClickUntilRef.current, ts);
@@ -593,15 +639,21 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     };
     const onLostCapture = (e: PointerEvent) => {
       controller.handlePointerEnd(e.pointerId);
+      camOrbitRef.current.isDragging = false;
+      setEvents({ enabled: true });
     };
     const onBlur = () => {
       keysRef.current = {};
       controller.resetAll();
+      camOrbitRef.current.isDragging = false;
+      setEvents({ enabled: true });
     };
     const onVisibilityChange = () => {
       if (document.hidden) {
         keysRef.current = {};
         controller.resetAll();
+        camOrbitRef.current.isDragging = false;
+        setEvents({ enabled: true });
       }
     };
     let lastIsPortrait = (canvasEl.clientHeight || window.innerHeight) >= (canvasEl.clientWidth || window.innerWidth);
@@ -939,7 +991,9 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         triangles: gl.info.render.triangles,
         geometries: gl.info.memory.geometries,
         textures: gl.info.memory.textures,
+        programs: gl.info.programs?.length ?? 0,
         textureCache: getTextureCacheStats(),
+        boothTexCache: getBoothTexCacheStats(),
         lodCounts,
         walkableRegionCount: walkableRegions.length,
         player: { x: Math.round(p.x * 10) / 10, z: Math.round(p.z * 10) / 10 },
@@ -1127,7 +1181,26 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   );
 };
 
-export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = (props) => {
+const CANVAS_STYLE: React.CSSProperties = {
+  width: '100%',
+  height: '100%',
+  display: 'block',
+  touchAction: 'none',
+};
+
+const handleCanvasCreated = ({ gl }: { gl: THREE.WebGLRenderer }) => {
+  const canvas = gl.domElement;
+  const onLost = (ev: Event) => {
+    ev.preventDefault();
+  };
+  const onRestored = () => {
+    gl.resetState();
+  };
+  canvas.addEventListener('webglcontextlost', onLost, false);
+  canvas.addEventListener('webglcontextrestored', onRestored, false);
+};
+
+export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = React.memo((props) => {
   const graphicsProfile = useMemo(
     () =>
       resolveV28GraphicsProfile(
@@ -1138,28 +1211,33 @@ export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = (pr
   );
   const spawnCamX = props.world.spawnPoint.x - Math.sin(props.world.spawnPoint.rotationY) * 6.5;
   const spawnCamZ = props.world.spawnPoint.z - Math.cos(props.world.spawnPoint.rotationY) * 6.5;
-  const initialCamPos: [number, number, number] =
-    props.cameraMode === 'explore' ? [spawnCamX, 3.2, spawnCamZ] : [0, 32, 48];
+  const initialCamConfig = useMemo(
+    () => ({
+      fov: 48,
+      near: 0.3,
+      far: Math.max(450, props.world.hallDepth * 3.0),
+      position: (props.cameraMode === 'explore'
+        ? [spawnCamX, 3.2, spawnCamZ]
+        : [0, 32, 48]) as [number, number, number],
+    }),
+    // Only compute initial camera config on world change
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [props.world.versionId, props.world.hallDepth]
+  );
+  const glConfig = useMemo(
+    () => ({ antialias: graphicsProfile.antialias, powerPreference: 'high-performance' as const }),
+    [graphicsProfile.antialias]
+  );
   return (
     <Canvas
       shadows={graphicsProfile.shadows}
       dpr={graphicsProfile.dpr}
-      camera={{ fov: 48, near: 0.3, far: Math.max(450, props.world.hallDepth * 3.0), position: initialCamPos }}
-      gl={{ antialias: graphicsProfile.antialias, powerPreference: 'high-performance' }}
-      onCreated={({ gl }) => {
-        const canvas = gl.domElement;
-        const onLost = (ev: Event) => {
-          ev.preventDefault();
-        };
-        const onRestored = () => {
-          gl.resetState();
-        };
-        canvas.addEventListener('webglcontextlost', onLost, false);
-        canvas.addEventListener('webglcontextrestored', onRestored, false);
-      }}
-      style={{ width: '100%', height: '100%', display: 'block', touchAction: 'none' }}
+      camera={initialCamConfig}
+      gl={glConfig}
+      onCreated={handleCanvasCreated}
+      style={CANVAS_STYLE}
     >
       <InnerDynamicScene {...props} />
     </Canvas>
   );
-};
+});

@@ -550,7 +550,14 @@ export class MultiProviderTtsService {
           if (ttsErr.kind === 'input_error') {
             throw ttsErr;
           }
-          // Stop retrying this provider if error is non-retryable (e.g. permission_denied, quota_exhausted, config_missing, disabled)
+          // When fallback is disabled (e.g. controlled batch), preserve 429 quota/rate_limit metadata directly without retrying or masking as 503
+          if (
+            req.allowFallback === false &&
+            (ttsErr.kind === 'quota_exhausted' || ttsErr.kind === 'rate_limit' || ttsErr.statusCode === 429)
+          ) {
+            throw ttsErr;
+          }
+          // Stop retrying this provider if error is non-retryable (e.g. permission_denied, quota_exhausted, rate_limit, config_missing, disabled)
           if (!ttsErr.retryable || attemptNum + 1 >= maxAttemptsForProvider) {
             break;
           }

@@ -621,6 +621,8 @@ export class V28CatalogDatabase {
         ['original_filename', "TEXT NOT NULL DEFAULT ''"],
         ['error_message', "TEXT NOT NULL DEFAULT ''"],
         ['updated_at', "TEXT NOT NULL DEFAULT ''"],
+        ['logical_voice_id', "TEXT NOT NULL DEFAULT ''"],
+        ['style_hash', "TEXT NOT NULL DEFAULT ''"],
       ];
       for (const [colName, colDef] of additiveColumns) {
         if (!hasAudioCol(colName)) {
@@ -636,6 +638,8 @@ export class V28CatalogDatabase {
         WHERE provider = 'gemini' AND model_id LIKE '%local-fallback%';
         CREATE INDEX IF NOT EXISTS idx_audio_entity_active
           ON audio_assets(entity_type, entity_id, slot_key, is_active, status);
+        CREATE INDEX IF NOT EXISTS idx_audio_logical_voice
+          ON audio_assets(entity_type, entity_id, slot_key, logical_voice_id, is_active, status);
         CREATE INDEX IF NOT EXISTS idx_audio_storage_key
           ON audio_assets(storage_key);
       `);
@@ -692,14 +696,27 @@ export class V28CatalogDatabase {
       );
     `);
 
-    // Phase 1.1 additive column on audio_batch_jobs for pause_reason & approval_id
+    // Phase 1.1 & 7B.3 additive columns on audio_batch_jobs for pause_reason, approval_id, voice context, recovery & quota metadata
     const batchCols = this.db.prepare('PRAGMA table_info(audio_batch_jobs)').all() as { name: string }[];
-    if (!batchCols.some((c) => c.name === 'pause_reason')) {
-      this.db.exec("ALTER TABLE audio_batch_jobs ADD COLUMN pause_reason TEXT NOT NULL DEFAULT '';");
-    }
-    if (!batchCols.some((c) => c.name === 'approval_id')) {
-      this.db.exec("ALTER TABLE audio_batch_jobs ADD COLUMN approval_id TEXT NOT NULL DEFAULT '';");
-    }
+    const ensureBatchCol = (colName: string, ddlType: string) => {
+      if (!batchCols.some((c) => c.name === colName)) {
+        this.db.exec(`ALTER TABLE audio_batch_jobs ADD COLUMN ${colName} ${ddlType};`);
+      }
+    };
+    ensureBatchCol('pause_reason', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('approval_id', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('logical_voice_id', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('model_id', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('speed', 'REAL NOT NULL DEFAULT 1.0');
+    ensureBatchCol('style', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('config_signature', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('entity_type', "TEXT NOT NULL DEFAULT 'all'");
+    ensureBatchCol('company_id', "TEXT NOT NULL DEFAULT ''");
+    ensureBatchCol('pending_items_json', "TEXT NOT NULL DEFAULT '[]'");
+    ensureBatchCol('quota_metadata_json', "TEXT NOT NULL DEFAULT '{}'");
+    ensureBatchCol('worker_pid', 'INTEGER NOT NULL DEFAULT 0');
+    ensureBatchCol('request_pacing_ms', 'INTEGER NOT NULL DEFAULT 0');
+    ensureBatchCol('hard_limit', 'INTEGER NOT NULL DEFAULT 0');
 
     // Safe non-destructive backfill for existing entities that already have uploaded or pre_generated audio
     this.db.exec(`

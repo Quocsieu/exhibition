@@ -12,7 +12,28 @@
  * Legacy Piper WASM (`piperTtsWorker.ts`, `hybridTtsAdapter.ts`) is completely untouched.
  */
 
-const MAX_DECODED_BUFFERS = 28;
+const MAX_DECODED_BUFFERS = 40;
+const DESKTOP_DECODED_RAM_BUDGET_BYTES = 48 * 1024 * 1024; // 48 MB decoded PCM budget
+const COMPACT_DECODED_RAM_BUDGET_BYTES = 24 * 1024 * 1024; // 24 MB on <= 4GB devices
+
+export function estimateAudioBufferBytes(buffer: Pick<AudioBuffer, 'length' | 'numberOfChannels'>): number {
+  return Math.max(0, buffer.length * Math.max(1, buffer.numberOfChannels) * 4);
+}
+
+function resolveDecodedRamBudgetBytes(): number {
+  try {
+    const devMem =
+      typeof navigator !== 'undefined'
+        ? (navigator as Navigator & { deviceMemory?: number }).deviceMemory
+        : undefined;
+    if (typeof devMem === 'number' && devMem <= 4) {
+      return COMPACT_DECODED_RAM_BUDGET_BYTES;
+    }
+  } catch {
+    // ignore
+  }
+  return DESKTOP_DECODED_RAM_BUDGET_BYTES;
+}
 
 export interface WebAudioPlayOptions {
   signal: AbortSignal;
@@ -37,8 +58,16 @@ class NpcWebAudioPlayer {
   private activeStartCtxTime = 0;
   private activeStartOffsetSec = 0;
   private activeDurationSec = 0;
-  private decodedCache = new Map<string, AudioBuffer>();
+  private decodedCache = new Map<string, { buffer: AudioBuffer; bytes: number }>();
+  private decodedTotalBytes = 0;
   private inFlightDecodes = new Map<string, Promise<AudioBuffer | null>>();
+  private activeDecodes = 0;
+  private readonly decodeQueue: Array<{ priority: number; run: () => void }> = [];
+  private readonly pinnedHashes = new Set<string>();
+  private decodeHits = 0;
+  private decodeMisses = 0;
+  private decodeEvictions = 0;
+  private dedupedDecodes = 0;
   private muted = false;
 
   public isSupported(): boolean {
@@ -149,41 +178,116 @@ class NpcWebAudioPlayer {
     }
   }
 
-  private putDecoded(hash: string, buffer: AudioBuffer): void {
-    if (this.decodedCache.has(hash)) {
-      this.decodedCache.delete(hash);
-    } else if (this.decodedCache.size >= MAX_DECODED_BUFFERS) {
-      const oldestKey = this.decodedCache.keys().next().value;
-      if (oldestKey !== undefined) {
-        this.decodedCache.delete(oldestKey);
-      }
+  private evictDecodedIfNeeded(budgetBytes = resolveDecodedRamBudgetBytes()): void {
+    if (this.decodedCache.size <= MAX_DECODED_BUFFERS && this.decodedTotalBytes <= budgetBytes) {
+      return;
     }
-    this.decodedCache.set(hash, buffer);
+    const activeBuf = this.activeSource?.buffer ?? null;
+    for (const [key, entry] of this.decodedCache.entries()) {
+      if (this.decodedCache.size <= MAX_DECODED_BUFFERS && this.decodedTotalBytes <= budgetBytes) {
+        break;
+      }
+      // Protect actively playing buffer and pinned/upcoming buffers from eviction
+      if (entry.buffer === activeBuf || this.pinnedHashes.has(key)) {
+        continue;
+      }
+      this.decodedCache.delete(key);
+      this.decodedTotalBytes = Math.max(0, this.decodedTotalBytes - entry.bytes);
+      this.decodeEvictions += 1;
+    }
+  }
+
+  private putDecoded(hash: string, buffer: AudioBuffer): void {
+    const bytes = estimateAudioBufferBytes(buffer);
+    const existing = this.decodedCache.get(hash);
+    if (existing) {
+      this.decodedCache.delete(hash);
+      this.decodedTotalBytes = Math.max(0, this.decodedTotalBytes - existing.bytes);
+    }
+    this.decodedCache.set(hash, { buffer, bytes });
+    this.decodedTotalBytes += bytes;
+    this.evictDecodedIfNeeded();
   }
 
   public hasDecoded(hash: string): boolean {
     return this.decodedCache.has(hash);
   }
 
+  public pinDecoded(hash: string): void {
+    if (hash) this.pinnedHashes.add(hash);
+  }
+
+  public unpinDecoded(hash: string): void {
+    if (hash) this.pinnedHashes.delete(hash);
+  }
+
+  public getMemoryStats(): {
+    entries: number;
+    estimatedBytes: number;
+    budgetBytes: number;
+    hits: number;
+    misses: number;
+    evictions: number;
+    dedupedDecodes: number;
+    activeDecodes: number;
+    queuedDecodes: number;
+  } {
+    return {
+      entries: this.decodedCache.size,
+      estimatedBytes: this.decodedTotalBytes,
+      budgetBytes: resolveDecodedRamBudgetBytes(),
+      hits: this.decodeHits,
+      misses: this.decodeMisses,
+      evictions: this.decodeEvictions,
+      dedupedDecodes: this.dedupedDecodes,
+      activeDecodes: this.activeDecodes,
+      queuedDecodes: this.decodeQueue.length,
+    };
+  }
+
+  private async runWithDecodeSlot<T>(priority: number, fn: () => Promise<T>): Promise<T> {
+    // Foreground (priority 0) can run up to 2 concurrent decodes; background (priority > 0) capped at 1
+    const limit = priority === 0 ? 2 : 1;
+    if (this.activeDecodes >= limit) {
+      await new Promise<void>((resolve) => {
+        this.decodeQueue.push({ priority, run: resolve });
+        this.decodeQueue.sort((a, b) => a.priority - b.priority);
+      });
+    }
+    this.activeDecodes += 1;
+    try {
+      return await fn();
+    } finally {
+      this.activeDecodes -= 1;
+      const next = this.decodeQueue.shift();
+      if (next) next.run();
+    }
+  }
+
   /**
-   * Decodes a WAV Blob into a PCM AudioBuffer off the main thread and stores it in LRU RAM cache.
-   * Safe to call speculatively for the next chunk or the next step's first chunk.
+   * Decodes an audio Blob into a PCM AudioBuffer off the main thread and stores it in byte-budgeted LRU RAM cache.
+   * Deduplicates concurrent decodes for the same hash and prioritizes foreground playback over background predecode.
    */
-  public async predecodeBlob(hash: string, blob: Blob): Promise<AudioBuffer | null> {
+  public async predecodeBlob(hash: string, blob: Blob, priority = 1): Promise<AudioBuffer | null> {
     const cached = this.decodedCache.get(hash);
     if (cached) {
+      this.decodeHits += 1;
       // Refresh LRU recency
-      this.putDecoded(hash, cached);
-      return cached;
+      this.putDecoded(hash, cached.buffer);
+      return cached.buffer;
     }
 
     const existing = this.inFlightDecodes.get(hash);
-    if (existing) return existing;
+    if (existing) {
+      this.dedupedDecodes += 1;
+      return existing;
+    }
 
     const ctx = this.getOrCreateContext();
     if (!ctx) return null;
 
-    const task = (async (): Promise<AudioBuffer | null> => {
+    this.decodeMisses += 1;
+    const task = this.runWithDecodeSlot(priority, async (): Promise<AudioBuffer | null> => {
       try {
         const arrayBuf = await blob.arrayBuffer();
         // Copy buffer before decodeAudioData because some browsers detach the passed ArrayBuffer
@@ -197,7 +301,7 @@ class NpcWebAudioPlayer {
       } finally {
         this.inFlightDecodes.delete(hash);
       }
-    })();
+    });
 
     this.inFlightDecodes.set(hash, task);
     return task;
@@ -260,7 +364,7 @@ class NpcWebAudioPlayer {
       }
     }
 
-    const buffer = await this.predecodeBlob(hash, blob);
+    const buffer = await this.predecodeBlob(hash, blob, 0);
     if (opts.signal.aborted) return true;
     if (!buffer) return false;
 

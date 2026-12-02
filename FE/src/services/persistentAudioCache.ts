@@ -19,6 +19,7 @@ export interface PersistentAudioRecord {
   byteSize: number;
   durationSec: number;
   voiceSignature: string;
+  mimeType?: string;
   createdAt: number;
   lastAccessedAt: number;
 }
@@ -39,6 +40,24 @@ function isValidRiffWav(buf: ArrayBuffer | null | undefined): buf is ArrayBuffer
     u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 && // RIFF
     u8[8] === 0x57 && u8[9] === 0x41 && u8[10] === 0x56 && u8[11] === 0x45 // WAVE
   );
+}
+
+function isValidStoredAudio(buf: ArrayBuffer | null | undefined, mimeType?: string): buf is ArrayBuffer {
+  if (!buf || !(buf instanceof ArrayBuffer) || buf.byteLength < 32) return false;
+  const m = (mimeType || '').toLowerCase();
+  if (!m || m.includes('wav')) {
+    return isValidRiffWav(buf);
+  }
+  const u8 = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+  if (m.includes('mpeg') || m.includes('mp3')) {
+    const isId3 = u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33;
+    const isSync = u8[0] === 0xff && (u8[1] & 0xe0) === 0xe0;
+    return isId3 || isSync;
+  }
+  if (m.includes('ogg')) {
+    return u8[0] === 0x4f && u8[1] === 0x67 && u8[2] === 0x67 && u8[3] === 0x53;
+  }
+  return true;
 }
 
 export class PersistentAudioCache {
@@ -126,7 +145,7 @@ export class PersistentAudioCache {
               resolve(null);
               return;
             }
-            if (!isValidRiffWav(rec.buffer)) {
+            if (!isValidStoredAudio(rec.buffer, rec.mimeType)) {
               this.stats.corruptPurged += 1;
               this.stats.misses += 1;
               try {
@@ -169,8 +188,9 @@ export class PersistentAudioCache {
     buffer: ArrayBuffer;
     durationSec: number;
     voiceSignature: string;
+    mimeType?: string;
   }): Promise<boolean> {
-    if (!record.key || !isValidRiffWav(record.buffer) || !this.isSupported()) return false;
+    if (!record.key || !isValidStoredAudio(record.buffer, record.mimeType) || !this.isSupported()) return false;
     if (record.buffer.byteLength > 4 * 1024 * 1024) return false;
 
     const db = await this.openDb();
@@ -183,6 +203,7 @@ export class PersistentAudioCache {
       byteSize: record.buffer.byteLength,
       durationSec: record.durationSec,
       voiceSignature: record.voiceSignature,
+      ...(record.mimeType ? { mimeType: record.mimeType } : {}),
       createdAt: now,
       lastAccessedAt: now,
     };

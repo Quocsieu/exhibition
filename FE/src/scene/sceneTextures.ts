@@ -2126,7 +2126,14 @@ export function createArchitecturalProductDisplayTexture(options: {
       const rawUrl = candidateUrls[idx];
       const img = new Image();
       img.crossOrigin = 'anonymous';
-      img.onload = () => drawLayout(img);
+      img.decoding = 'async';
+      img.onload = () => {
+        if (typeof img.decode === 'function') {
+          void img.decode().then(() => drawLayout(img), () => drawLayout(img));
+        } else {
+          drawLayout(img);
+        }
+      };
       img.onerror = () => loadAtIndex(idx + 1);
       const resolvedImgSrc =
         rawUrl.startsWith('/api/') && API_BASE_URL

@@ -425,11 +425,47 @@ export const v28Api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  estimateWebsiteImportAudio: (payload: {
+    companyId?: string;
+    products: Array<{
+      name?: string;
+      sku?: string;
+      sourceUrl?: string;
+      price?: number | null;
+      priceStatus?: string;
+      description?: string;
+    }>;
+  }) =>
+    v28Request<{
+      totalProducts: number;
+      newProducts: number;
+      existingProducts: number;
+      narrationPrepared: number;
+      totalAudioIdentities: number;
+      northReady: number;
+      southReady: number;
+      totalAudioNeeded: number;
+      estimatedRequests: number;
+      estimatedDurationSec: number;
+      estimatedTimeSec: number;
+      estimatedCostUsd: number;
+      quotaStatus: {
+        geminiConfigured: boolean;
+        tierVerified: boolean;
+        note: string;
+      };
+    }>('/imports/website/audio-estimate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   batchCreateProducts: (payload: {
     companyId: string;
     exhibitionId?: string;
     replaceCompanyCatalog?: boolean;
     duplicateStrategy?: 'skip' | 'update';
+    autoPrepareAudio?: boolean;
+    audioBudgetConfirmed?: boolean;
+    audioRequestPacingMs?: number;
     products: Array<{
       name: string;
       sku?: string;
@@ -454,6 +490,18 @@ export const v28Api = {
       createdProductIds: string[];
       productIds: string[];
       errors: Array<{ index: number; name?: string; reason: string }>;
+      audioPipeline?: {
+        narrationPrepared: number;
+        job: V28AudioBatchJobStatus | null;
+        estimate: {
+          totalProducts: number;
+          northReady: number;
+          southReady: number;
+          northMissing: number;
+          southMissing: number;
+          totalTargets: number;
+        };
+      } | null;
     }>('/products/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -836,11 +884,13 @@ export const v28Api = {
     v28Request<V28BoothAudioPack>(`/booths/${encodeURIComponent(boothId)}/audio/retry`, {
       method: 'POST',
     }),
-  getBoothAudio: (boothId: string) =>
-    v28Request<V28BoothAudioPack>(`/booths/${encodeURIComponent(boothId)}/audio`),
-  getProductConsultation: (boothId: string, productId: string, signal?: AbortSignal) =>
+  getBoothAudio: (boothId: string, voice?: string) =>
+    v28Request<V28BoothAudioPack>(
+      `/booths/${encodeURIComponent(boothId)}/audio${voice ? `?voice=${encodeURIComponent(voice)}` : ''}`
+    ),
+  getProductConsultation: (boothId: string, productId: string, signal?: AbortSignal, voice?: string) =>
     v28Request<V28ProductConsultationResponse>(
-      `/booths/${encodeURIComponent(boothId)}/products/${encodeURIComponent(productId)}/consultation`,
+      `/booths/${encodeURIComponent(boothId)}/products/${encodeURIComponent(productId)}/consultation${voice ? `?voice=${encodeURIComponent(voice)}` : ''}`,
       { signal }
     ),
 
@@ -1673,10 +1723,12 @@ export interface V28AudioBatchJobStatus {
   concurrency: number;
   providerOverride: string;
   voiceId: string;
+  logicalVoiceId?: string;
   approvalId: string;
   pauseReason: string;
   createdBy: string;
   errors: Array<{ entityType: string; entityId: string; label: string; error: string }>;
+  pendingItems?: Array<{ entityType: string; entityId: string; slotKey: string; label: string; logicalVoiceId?: string }>;
   createdAt: string;
   updatedAt: string;
 }
@@ -1761,12 +1813,14 @@ export const v28AudioApi = {
     entityType: 'product' | 'booth' | 'welcome' | 'faq';
     entityId: string;
     slotKey?: string;
+    voice?: string;
   }) => {
     const qs = new URLSearchParams({
       entityType: params.entityType,
       entityId: params.entityId,
     });
     if (params.slotKey) qs.set('slotKey', params.slotKey);
+    if (params.voice) qs.set('voice', params.voice);
     return v28Request<{
       found: boolean;
       source: 'uploaded' | 'pre_generated' | 'cached' | null;
@@ -1984,6 +2038,11 @@ export const v28AudioApi = {
       body: JSON.stringify(limit ? { limit } : {}),
     }),
 
+  pauseBatchJob: (jobId: string) =>
+    v28Request<{ job: V28AudioBatchJobStatus }>(`/admin/audio/batch/${encodeURIComponent(jobId)}/pause`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
   cancelBatchJob: (jobId: string) =>
     v28Request<{ job: V28AudioBatchJobStatus }>(`/admin/audio/batch/${encodeURIComponent(jobId)}/cancel`, {
       method: 'POST',

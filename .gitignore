@@ -1,5 +1,6 @@
 node_modules/
 dist/
+FE/dist-local-qa/
 *.db
 *.db-journal
 *.db-shm
@@ -9,6 +10,8 @@ data/*.db-*
 BE/data/*.db
 BE/data/*.db-*
 BE/data/v28_audio/
+BE/data/product-images/
+BE/data/.admin_token_secret
 .env
 .env.*
 FE/.env

@@ -17,6 +17,14 @@ import {
   PostgresAudioStorageAdapter,
   TieredAudioStorageAdapter,
 } from './tts/audioStorageAdapters.js';
+import { resolveConfiguredStorageCodec, transcodeAudioForStorage } from './tts/audioTranscoder.js';
+import {
+  buildDualVoiceSignature,
+  computeVoiceStyleHash,
+  inferLogicalVoiceIdFromAsset,
+  resolveRegionalVoicePreset,
+  type RegionalVoiceId,
+} from './tts/regionalVoicePresets.js';
 
 const MODULE_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_AUDIO_DIR = path.resolve(MODULE_DIR, '..', '..', '..', 'data', 'v28_audio');
@@ -126,6 +134,8 @@ export interface AudioAssetRecord {
   speed: number;
   style: string;
   configVersion: string;
+  logicalVoiceId?: string;
+  styleHash?: string;
   needsUpdate: boolean;
   isActive: boolean;
   originalFilename: string;
@@ -379,15 +389,23 @@ export function computeAudioContentHash(params: {
   speed?: number;
   style?: string;
   configVersion?: string;
+  logicalVoiceId?: string;
+  styleHash?: string;
+  outputConfiguration?: string;
+  pipelineVersion?: string;
 }): string {
   const normalized = normalizeSpeechText(params.text);
   const extras =
     params.provider || params.speed !== undefined || params.style || params.configVersion
       ? `|${params.provider || ''}|${(params.speed ?? 1.0).toFixed(2)}|${params.style || ''}|${params.configVersion || 'v1'}`
       : '';
+  const dualExtras =
+    params.logicalVoiceId || params.styleHash || params.outputConfiguration || params.pipelineVersion
+      ? `|lv:${params.logicalVoiceId || ''}|sh:${params.styleHash || ''}|oc:${params.outputConfiguration || ''}|pv:${params.pipelineVersion || ''}`
+      : '';
   return crypto
     .createHash('sha256')
-    .update(`${normalized}|${params.language}|${params.voiceId}|${params.modelId}|${params.mimeType}${extras}`)
+    .update(`${normalized}|${params.language}|${params.voiceId}|${params.modelId}|${params.mimeType}${extras}${dualExtras}`)
     .digest('hex')
     .slice(0, 32);
 }
@@ -451,6 +469,19 @@ export class V28AudioCacheService {
       speed: Number(r.speed ?? 1.0),
       style: String(r.style || ''),
       configVersion: String(r.config_version || 'v1'),
+      logicalVoiceId:
+        inferLogicalVoiceIdFromAsset({
+          logicalVoiceId: r.logical_voice_id ? String(r.logical_voice_id) : '',
+          provider: inferredProvider,
+          modelId,
+          voiceId: String(r.voice_id || ''),
+          style: String(r.style || ''),
+          styleHash: r.style_hash ? String(r.style_hash) : '',
+          configVersion: String(r.config_version || 'v1'),
+        }) || '',
+      styleHash:
+        String(r.style_hash || '').trim() ||
+        computeVoiceStyleHash(String(r.style || ''), String(r.config_version || 'v1')),
       needsUpdate: Boolean(Number(r.needs_update || 0)),
       isActive: r.is_active === undefined ? true : Boolean(Number(r.is_active)),
       originalFilename: String(r.original_filename || ''),
@@ -604,6 +635,7 @@ export class V28AudioCacheService {
     entityId: string;
     slotKey?: string;
     expectedContentHash?: string;
+    logicalVoiceId?: RegionalVoiceId;
   }): Promise<{ asset: AudioAssetRecord; source: 'uploaded' | 'pre_generated' | 'cached' } | null> {
     const slotKey = params.slotKey || (params.entityType === 'product' ? 'intro' : 'welcome');
     const entityCfg = this.getEntityAudioConfig(params.entityType, params.entityId);
@@ -650,12 +682,16 @@ export class V28AudioCacheService {
       if (params.expectedContentHash && String(row.content_hash) !== params.expectedContentHash) {
         continue;
       }
+      const mapped = this.mapRow(row);
+      if (params.logicalVoiceId && mapped.logicalVoiceId !== params.logicalVoiceId) {
+        continue;
+      }
       const buf = await this.storage.get(String(row.storage_key));
       if (isValidAudioBuffer(buf)) {
         this.metrics.cacheHits++;
         const src = String(row.source_type) === 'pre_generated' ? 'pre_generated' : 'cached';
         if (src === 'pre_generated') this.metrics.pregeneratedHits++;
-        return { asset: this.mapRow(row), source: src };
+        return { asset: mapped, source: src };
       }
     }
 
@@ -694,8 +730,11 @@ export class V28AudioCacheService {
     modelId?: string;
     voiceId?: string;
     voiceProfile?: 'female_standard' | 'male_standard' | 'female_warm';
+    logicalVoiceId?: RegionalVoiceId;
     speed?: number;
     style?: string;
+    outputConfiguration?: string;
+    pipelineVersion?: string;
     preferredProvider?: TtsProviderId;
     sourceType?: AudioSourceType;
     allowFallback?: boolean;
@@ -704,15 +743,18 @@ export class V28AudioCacheService {
   }): Promise<{ asset: AudioAssetRecord; cacheHit: boolean; fallbackUsed: boolean }> {
     const normalized = normalizeSpeechText(params.text);
     const cfg = this.ttsService.getConfigSnapshot();
-    const language = params.language || 'vi-VN';
+    const preset = params.logicalVoiceId ? resolveRegionalVoicePreset(params.logicalVoiceId) : null;
+    const logicalVoiceId = preset ? preset.logicalVoiceId : '';
+    const language = params.language || preset?.language || 'vi-VN';
     const speed = Number((params.speed ?? 1.0).toFixed(2));
-    const style = params.style ?? cfg.geminiStyle;
+    const style = params.style ?? preset?.style ?? cfg.geminiStyle;
+    const styleHash = computeVoiceStyleHash(style, cfg.configVersion);
     const entityType: AudioEntityType = params.entityType || 'faq';
     const entityId = params.entityId || 'realtime';
     const slotKey = params.slotKey || 'realtime';
-    const providerKey = params.preferredProvider || cfg.providerPriority[0] || 'gemini';
-    const modelKey = params.modelId || cfg.geminiModel;
-    const voiceKey = params.voiceProfile || params.voiceId || cfg.geminiVoice;
+    const providerKey = params.preferredProvider || preset?.provider || cfg.providerPriority[0] || 'gemini';
+    const modelKey = params.modelId || preset?.modelId || cfg.geminiModel;
+    const voiceKey = params.voiceProfile || params.voiceId || preset?.providerVoiceId || cfg.geminiVoice;
 
     const contentHash = computeAudioContentHash({
       text: normalized,
@@ -724,6 +766,10 @@ export class V28AudioCacheService {
       speed,
       style,
       configVersion: cfg.configVersion,
+      logicalVoiceId: logicalVoiceId || undefined,
+      styleHash: logicalVoiceId ? styleHash : undefined,
+      outputConfiguration: params.outputConfiguration || preset?.outputConfiguration,
+      pipelineVersion: params.pipelineVersion || `p2-${resolveConfiguredStorageCodec()}`,
     });
 
     // Single-flight deduplication across concurrent visitors
@@ -764,12 +810,12 @@ export class V28AudioCacheService {
       const outcome = await this.ttsService.synthesizeWithFallback({
         text: normalized,
         language,
-        modelId: params.modelId,
-        voiceId: params.voiceId,
+        modelId: params.modelId || preset?.modelId,
+        voiceId: params.voiceId || preset?.providerVoiceId,
         voiceProfile: params.voiceProfile,
         speed,
         style,
-        preferredProvider: params.preferredProvider,
+        preferredProvider: params.preferredProvider || preset?.provider,
         allowFallback: params.allowFallback,
         bypassPermissionCooldown: params.bypassPermissionCooldown,
         signal: params.signal,
@@ -777,22 +823,32 @@ export class V28AudioCacheService {
       fallbackUsed = outcome.fallbackUsed;
 
       const synth = outcome.result;
-      const ext = extensionForMime(synth.mimeType);
+      const desiredCodec = resolveConfiguredStorageCodec();
+      const transcoded = await transcodeAudioForStorage(synth.buffer, synth.mimeType);
+      const effectiveConfigVersion =
+        desiredCodec !== 'wav' && !transcoded.compressed
+          ? `${cfg.configVersion}-wav-fallback`
+          : cfg.configVersion;
+      const ext = extensionForMime(transcoded.mimeType);
       const audioId = `aud-${crypto.randomBytes(6).toString('hex')}`;
-      const storageKey = `${entityType}_${entityId}_${slotKey}_${contentHash}.${ext}`;
+      const voicePart = logicalVoiceId ? `${logicalVoiceId}_` : '';
+      const storageKey = `${entityType}_${entityId}_${slotKey}_${voicePart}${contentHash}.${ext}`;
       const nowIso = new Date().toISOString();
 
-      await this.storage.put(storageKey, synth.buffer);
+      await this.storage.put(storageKey, transcoded.buffer);
 
-      // Deactivate superseded active TTS rows for same (entityType, entityId, slotKey) when pre-generating
+      // Deactivate superseded active TTS rows only within the same logicalVoiceId scope
+      // ('vi-north', 'vi-south', or '' for legacy) so Dual Voice & Legacy never deactivate each other.
       if (params.sourceType === 'pre_generated') {
+        const targetLogicalVoiceId = logicalVoiceId || '';
         this.db
           .prepare(
             `UPDATE audio_assets
              SET is_active = 0, updated_at = ?
-             WHERE entity_type = ? AND entity_id = ? AND slot_key = ? AND source_type != 'uploaded'`
+             WHERE entity_type = ? AND entity_id = ? AND slot_key = ? AND source_type != 'uploaded'
+               AND COALESCE(logical_voice_id, '') = ?`
           )
-          .run(nowIso, entityType, entityId, slotKey);
+          .run(nowIso, entityType, entityId, slotKey, targetLogicalVoiceId);
       }
 
       this.db
@@ -800,9 +856,10 @@ export class V28AudioCacheService {
           `INSERT OR REPLACE INTO audio_assets (
             audio_id, entity_type, entity_id, slot_key, content_hash,
             language, voice_id, model_id, provider, source_type, speed, style, config_version,
+            logical_voice_id, style_hash,
             needs_update, is_active, original_filename, error_message,
             storage_key, mime_type, duration_sec, transcript, status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '', '', ?, ?, ?, ?, 'ready', ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 1, '', '', ?, ?, ?, ?, 'ready', ?, ?)`
         )
         .run(
           audioId,
@@ -817,9 +874,11 @@ export class V28AudioCacheService {
           params.sourceType || 'cached',
           speed,
           style,
-          cfg.configVersion,
+          effectiveConfigVersion,
+          logicalVoiceId,
+          styleHash,
           storageKey,
-          synth.mimeType,
+          transcoded.mimeType,
           synth.durationSec,
           normalized,
           nowIso,
@@ -854,6 +913,7 @@ export class V28AudioCacheService {
     language?: string;
     voiceId?: string;
     modelId?: string;
+    logicalVoiceId?: RegionalVoiceId;
     allowLiveSynthesis?: boolean;
   }): Promise<{ asset: AudioAssetRecord; cacheHit: boolean }> {
     // Priority 1 (Audio-First): ANY active valid real speech audio (uploaded > pre_generated > cached)
@@ -862,21 +922,23 @@ export class V28AudioCacheService {
       entityType: params.entityType,
       entityId: params.entityId,
       slotKey: params.slotKey,
+      logicalVoiceId: params.logicalVoiceId,
     });
     if (preexisting && !preexisting.asset.needsUpdate) {
       return { asset: preexisting.asset, cacheHit: true };
     }
 
-    const language = params.language || 'vi-VN';
-    const voiceId = params.voiceId || getConfiguredGeminiTtsVoice();
-    const style = getConfiguredGeminiTtsStyle();
+    const preset = params.logicalVoiceId ? resolveRegionalVoicePreset(params.logicalVoiceId) : null;
+    const language = params.language || preset?.language || 'vi-VN';
+    const voiceId = params.voiceId || preset?.providerVoiceId || getConfiguredGeminiTtsVoice();
+    const style = preset?.style || getConfiguredGeminiTtsStyle();
     const envLiveEnabled =
       this.ttsService.hasAnyAvailableProvider() &&
       (process.env.V28_ENABLE_LIVE_AI === 'true' ||
         process.env.TTS_EDGE_UNOFFICIAL_ENABLED === 'true' ||
         Boolean(process.env.VBEE_API_TOKEN || process.env.AZURE_SPEECH_KEY));
     const liveSynthesisAllowed = envLiveEnabled && params.allowLiveSynthesis !== false;
-    const configuredModel = getConfiguredGeminiTtsModel();
+    const configuredModel = preset?.modelId || getConfiguredGeminiTtsModel();
     const modelId =
       params.modelId ||
       (liveSynthesisAllowed ? configuredModel : `${configuredModel}:local-fallback`);
@@ -888,6 +950,9 @@ export class V28AudioCacheService {
       voiceId,
       modelId,
       mimeType,
+      logicalVoiceId: preset?.logicalVoiceId,
+      styleHash: preset?.styleHash,
+      outputConfiguration: preset?.outputConfiguration,
     });
 
     const dedupeKey = `${params.entityType}:${params.entityId}:${params.slotKey}:${contentHash}`;
@@ -977,9 +1042,10 @@ export class V28AudioCacheService {
             style,
           });
           const synth = outcome.result;
-          const ext = extensionForMime(synth.mimeType);
+          const transcoded = await transcodeAudioForStorage(synth.buffer, synth.mimeType);
+          const ext = extensionForMime(transcoded.mimeType);
           storageKey = `${params.entityType}_${params.entityId}_${params.slotKey}_${contentHash}.${ext}`;
-          await this.storage.put(storageKey, synth.buffer);
+          await this.storage.put(storageKey, transcoded.buffer);
           this.db
             .prepare(
               `UPDATE audio_assets
@@ -992,7 +1058,7 @@ export class V28AudioCacheService {
               synth.provider,
               synth.modelId,
               synth.voiceId,
-              synth.mimeType,
+              transcoded.mimeType,
               storageKey,
               new Date().toISOString(),
               audioId
@@ -1167,6 +1233,7 @@ export class V28AudioCacheService {
     preferredProvider?: TtsProviderId;
     speed?: number;
     style?: string;
+    logicalVoiceId?: RegionalVoiceId;
     allowFallback?: boolean;
     bypassPermissionCooldown?: boolean;
     preserveMode?: boolean;
@@ -1190,6 +1257,7 @@ export class V28AudioCacheService {
       preferredProvider: params.preferredProvider,
       speed: params.speed,
       style: params.style,
+      logicalVoiceId: params.logicalVoiceId,
       allowFallback: params.allowFallback,
       bypassPermissionCooldown: params.bypassPermissionCooldown,
       sourceType: 'pre_generated',
@@ -1217,12 +1285,15 @@ export class V28AudioCacheService {
       res.asset.entityId !== params.entityId ||
       res.asset.slotKey !== slotKey
     ) {
+      const targetLogicalVoiceId = res.asset.logicalVoiceId || params.logicalVoiceId || '';
+      const targetStyleHash = res.asset.styleHash || '';
       this.db
         .prepare(
           `UPDATE audio_assets SET is_active = 0, updated_at = ?
-           WHERE entity_type = ? AND entity_id = ? AND slot_key = ?`
+           WHERE entity_type = ? AND entity_id = ? AND slot_key = ? AND source_type != 'uploaded'
+             AND COALESCE(logical_voice_id, '') = ?`
         )
-        .run(nowIso, params.entityType, params.entityId, slotKey);
+        .run(nowIso, params.entityType, params.entityId, slotKey, targetLogicalVoiceId);
 
       const newAudioId = `aud-${crypto.randomBytes(6).toString('hex')}`;
       this.db
@@ -1230,9 +1301,10 @@ export class V28AudioCacheService {
           `INSERT OR REPLACE INTO audio_assets (
             audio_id, entity_type, entity_id, slot_key, content_hash,
             language, voice_id, model_id, provider, source_type, speed, style, config_version,
+            logical_voice_id, style_hash,
             needs_update, is_active, original_filename, error_message,
             storage_key, mime_type, duration_sec, transcript, status, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pre_generated', ?, ?, ?, 0, 1, '', '', ?, ?, ?, ?, 'ready', ?, ?)`
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pre_generated', ?, ?, ?, ?, ?, 0, 1, '', '', ?, ?, ?, ?, 'ready', ?, ?)`
         )
         .run(
           newAudioId,
@@ -1247,6 +1319,8 @@ export class V28AudioCacheService {
           res.asset.speed,
           res.asset.style,
           res.asset.configVersion,
+          targetLogicalVoiceId,
+          targetStyleHash,
           res.asset.storageKey,
           res.asset.mimeType,
           res.asset.durationSec,
@@ -1323,20 +1397,36 @@ export class V28AudioCacheService {
   private findLatestAssetForEntity(
     entityType: 'product' | 'booth' | 'welcome',
     entityId: string,
-    slotKey?: string
+    slotKey?: string,
+    logicalVoiceId?: RegionalVoiceId
   ): AudioAssetRecord | null {
-    const rows = this.db
-      .prepare(
-        `SELECT * FROM audio_assets
-         WHERE entity_type = ? AND entity_id = ? AND is_active = 1
-         ORDER BY
-           CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
-           CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
-           CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
-           updated_at DESC, rowid DESC
-         LIMIT 5`
-      )
-      .all(entityType, entityId) as Array<Record<string, unknown>>;
+    const rows = (
+      logicalVoiceId
+        ? this.db
+            .prepare(
+              `SELECT * FROM audio_assets
+               WHERE entity_type = ? AND entity_id = ? AND logical_voice_id = ? AND is_active = 1
+               ORDER BY
+                 CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
+                 CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
+                 CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
+                 updated_at DESC, rowid DESC
+               LIMIT 5`
+            )
+            .all(entityType, entityId, logicalVoiceId)
+        : this.db
+            .prepare(
+              `SELECT * FROM audio_assets
+               WHERE entity_type = ? AND entity_id = ? AND is_active = 1
+               ORDER BY
+                 CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
+                 CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
+                 CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
+                 updated_at DESC, rowid DESC
+               LIMIT 5`
+            )
+            .all(entityType, entityId)
+    ) as Array<Record<string, unknown>>;
 
     if (rows.length === 0) return null;
     if (slotKey) {
@@ -1360,12 +1450,18 @@ export class V28AudioCacheService {
   public getAdminAudioItem(
     entityType: 'product' | 'booth' | 'welcome',
     entityId: string,
-    slotKey?: string
+    slotKey?: string,
+    logicalVoiceId?: RegionalVoiceId
   ): AdminAudioItemSummary | null {
     const cfg = this.getEntityAudioConfig(entityType, entityId || WELCOME_ENTITY_ID);
 
     if (entityType === 'welcome') {
-      const asset = this.findLatestAssetForEntity('welcome', entityId || WELCOME_ENTITY_ID, 'welcome');
+      const asset = this.findLatestAssetForEntity(
+        'welcome',
+        entityId || WELCOME_ENTITY_ID,
+        'welcome',
+        logicalVoiceId
+      );
       return {
         entityType: 'welcome',
         entityId: entityId || WELCOME_ENTITY_ID,
@@ -1400,7 +1496,7 @@ export class V28AudioCacheService {
     if (entityType === 'product') {
       const p = this.v28Db.getProductById(entityId);
       if (!p) return null;
-      const asset = this.findLatestAssetForEntity('product', p.id, slotKey);
+      const asset = this.findLatestAssetForEntity('product', p.id, slotKey, logicalVoiceId);
       const isChimePlaceholder = Boolean(
         asset && (asset.provider === 'local-fallback' || asset.modelId.includes('local-fallback'))
       );
@@ -1445,7 +1541,7 @@ export class V28AudioCacheService {
     const booths = this.v28Db.listBooths({ includeArchived: false });
     const b = booths.find((x) => x.id === entityId);
     if (!b) return null;
-    const asset = this.findLatestAssetForEntity('booth', b.id, slotKey || 'welcome');
+    const asset = this.findLatestAssetForEntity('booth', b.id, slotKey || 'welcome', logicalVoiceId);
     const defaultTranscript = this.buildDefaultBoothTranscript({
       name: b.name,
       companyName: b.companyName,
@@ -1483,9 +1579,179 @@ export class V28AudioCacheService {
     };
   }
 
+  public listAllAdminAudioItems(filters?: {
+    entityType?: 'product' | 'booth' | 'welcome' | 'all';
+    companyId?: string;
+    logicalVoiceId?: RegionalVoiceId;
+  }): AdminAudioItemSummary[] {
+    const scope = filters?.entityType || 'product';
+    const companyIdFilter =
+      filters?.companyId && filters.companyId !== 'all' ? filters.companyId.trim() : undefined;
+    const logicalVoiceId = filters?.logicalVoiceId;
+
+    // Preload entity audio configs in 1 query (O(N) lookup)
+    const cfgMap = new Map<string, EntityAudioConfigRecord>();
+    const cfgRows = this.db
+      .prepare('SELECT * FROM audio_entity_configs')
+      .all() as Array<Record<string, unknown>>;
+    for (const row of cfgRows) {
+      const et = String(row.entity_type || '') as 'product' | 'booth' | 'welcome';
+      const eid = String(row.entity_id || '');
+      const rawMode = String(row.audio_mode || 'AUTO').toUpperCase();
+      const audioMode: AudioMode =
+        rawMode === 'AI_GENERATED' || rawMode === 'RECORDED' ? rawMode : 'AUTO';
+      cfgMap.set(`${et}:${eid}`, {
+        entityType: et,
+        entityId: eid,
+        audioMode,
+        preferredProvider: String(row.preferred_provider || ''),
+        modelId: String(row.model_id || ''),
+        voiceId: String(row.voice_id || ''),
+        speed: Number(row.speed ?? 1.0),
+        style: String(row.style || ''),
+        customTranscript: String(row.custom_transcript || ''),
+        updatedAt: String(row.updated_at || ''),
+      });
+    }
+    const getCfg = (et: 'product' | 'booth' | 'welcome', eid: string): EntityAudioConfigRecord =>
+      cfgMap.get(`${et}:${eid}`) || {
+        entityType: et,
+        entityId: eid,
+        audioMode: 'AUTO',
+        preferredProvider: '',
+        modelId: '',
+        voiceId: '',
+        speed: 1.0,
+        style: '',
+        customTranscript: '',
+        updatedAt: '',
+      };
+
+    // Preload best active audio_assets per (entity_type, entity_id) in 1 query
+    const assetMap = new Map<string, AudioAssetRecord>();
+    const assetRows = (
+      logicalVoiceId
+        ? this.db
+            .prepare(
+              `SELECT * FROM audio_assets
+               WHERE logical_voice_id = ? AND is_active = 1
+               ORDER BY
+                 CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
+                 CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
+                 CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
+                 updated_at DESC, rowid DESC`
+            )
+            .all(logicalVoiceId)
+        : this.db
+            .prepare(
+              `SELECT * FROM audio_assets
+               WHERE is_active = 1
+               ORDER BY
+                 CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
+                 CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
+                 CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
+                 updated_at DESC, rowid DESC`
+            )
+            .all()
+    ) as Array<Record<string, unknown>>;
+
+    for (const row of assetRows) {
+      const key = `${String(row.entity_type)}:${String(row.entity_id)}`;
+      const slot = String(row.slot_key || '');
+      const expectedSlot = String(row.entity_type) === 'product' ? 'intro' : 'welcome';
+      if (!assetMap.has(key) || slot === expectedSlot) {
+        if (!assetMap.has(key) || String(assetMap.get(key)?.slotKey || '') !== expectedSlot) {
+          assetMap.set(key, this.mapRow(row));
+        }
+      }
+    }
+
+    const all: AdminAudioItemSummary[] = [];
+
+    if (scope === 'welcome' || scope === 'all') {
+      const w = this.getAdminAudioItem('welcome', WELCOME_ENTITY_ID, 'welcome', logicalVoiceId);
+      if (w) all.push(w);
+    }
+
+    if (scope === 'product' || scope === 'all') {
+      let prodPage = 1;
+      let prodTotalPages = 1;
+      do {
+        const prodRes = this.v28Db.listProducts({
+          companyId: companyIdFilter,
+          status: 'active',
+          page: prodPage,
+          limit: 250,
+        });
+        prodTotalPages = prodRes.totalPages;
+        for (const p of prodRes.items) {
+          const cfg = getCfg('product', p.id);
+          const asset = assetMap.get(`product:${p.id}`) || null;
+          const isChimePlaceholder = Boolean(
+            asset && (asset.provider === 'local-fallback' || asset.modelId.includes('local-fallback'))
+          );
+          const visibleAsset = isChimePlaceholder ? null : asset;
+          const defaultTranscript = this.buildDefaultProductTranscript({
+            name: p.name,
+            price: p.price ?? 0,
+            currency: p.currency,
+            description: p.description,
+          });
+          all.push({
+            entityType: 'product',
+            entityId: p.id,
+            slotKey: visibleAsset?.slotKey || 'intro',
+            entityName: p.name,
+            imageUrl: Array.isArray(p.images) && p.images[0] ? p.images[0] : '',
+            subtitle:
+              p.price && p.price > 0
+                ? `${p.price.toLocaleString('vi-VN')} ${p.currency || 'VND'}`
+                : 'Giá liên hệ',
+            audioMode: cfg.audioMode,
+            preferredProvider: cfg.preferredProvider,
+            configuredModelId: cfg.modelId,
+            configuredVoiceId: cfg.voiceId,
+            configuredSpeed: cfg.speed,
+            configuredStyle: cfg.style,
+            defaultTranscript,
+            transcript: cfg.customTranscript || visibleAsset?.transcript || defaultTranscript,
+            status: this.computeBusinessStatus(asset),
+            sourceType: visibleAsset?.sourceType || null,
+            provider: visibleAsset?.provider || null,
+            modelId: visibleAsset?.modelId || null,
+            voiceId: visibleAsset?.voiceId || null,
+            mimeType: visibleAsset?.mimeType || null,
+            durationSec: visibleAsset?.durationSec || 0,
+            needsUpdate: Boolean(visibleAsset?.needsUpdate),
+            originalFilename: visibleAsset?.originalFilename || '',
+            errorMessage: visibleAsset?.errorMessage || '',
+            audioId: visibleAsset?.audioId || null,
+            audioUrl: visibleAsset?.audioUrl || null,
+            updatedAt: visibleAsset?.updatedAt || cfg.updatedAt || null,
+          });
+        }
+        prodPage++;
+      } while (prodPage <= prodTotalPages);
+    }
+
+    if (scope === 'booth' || scope === 'all') {
+      const booths = this.v28Db.listBooths({
+        companyId: companyIdFilter,
+        includeArchived: false,
+      });
+      for (const b of booths) {
+        const item = this.getAdminAudioItem('booth', b.id, 'welcome', logicalVoiceId);
+        if (item) all.push(item);
+      }
+    }
+
+    return all;
+  }
+
   public listAdminAudioItems(filters?: {
     entityType?: 'product' | 'booth' | 'welcome' | 'all';
     companyId?: string;
+    logicalVoiceId?: RegionalVoiceId;
     status?: AudioBusinessStatus | 'all';
     q?: string;
     page?: number;
@@ -1497,44 +1763,16 @@ export class V28AudioCacheService {
     totalPages: number;
     summary: Record<AudioBusinessStatus, number>;
   } {
-    const scope = filters?.entityType || 'product';
-    const companyIdFilter =
-      filters?.companyId && filters.companyId !== 'all' ? filters.companyId.trim() : undefined;
     const q = (filters?.q || '').trim().toLowerCase();
     const statusFilter = filters?.status || 'all';
     const page = Math.max(1, Number(filters?.page || 1));
     const limit = Math.max(1, Math.min(200, Number(filters?.limit || 25)));
 
-    const all: AdminAudioItemSummary[] = [];
-
-    if (scope === 'welcome' || scope === 'all') {
-      const w = this.getAdminAudioItem('welcome', WELCOME_ENTITY_ID, 'welcome');
-      if (w) all.push(w);
-    }
-
-    if (scope === 'product' || scope === 'all') {
-      const prods = this.v28Db.listProducts({
-        companyId: companyIdFilter,
-        status: 'active',
-        page: 1,
-        limit: 500,
-      }).items;
-      for (const p of prods) {
-        const item = this.getAdminAudioItem('product', p.id, 'intro');
-        if (item) all.push(item);
-      }
-    }
-
-    if (scope === 'booth' || scope === 'all') {
-      const booths = this.v28Db.listBooths({
-        companyId: companyIdFilter,
-        includeArchived: false,
-      });
-      for (const b of booths) {
-        const item = this.getAdminAudioItem('booth', b.id, 'welcome');
-        if (item) all.push(item);
-      }
-    }
+    const all = this.listAllAdminAudioItems({
+      entityType: filters?.entityType,
+      companyId: filters?.companyId,
+      logicalVoiceId: filters?.logicalVoiceId,
+    });
 
     const summary: Record<AudioBusinessStatus, number> = {
       missing: 0,
@@ -1573,7 +1811,7 @@ export class V28AudioCacheService {
    */
   public async getOrPrepareBoothAudioPack(
     booth: ExhibitionBoothPlacementView,
-    options?: { allowLiveSynthesis?: boolean }
+    options?: { allowLiveSynthesis?: boolean; logicalVoiceId?: RegionalVoiceId }
   ): Promise<{
     boothId: string;
     storageDriver: string;
@@ -1633,6 +1871,7 @@ export class V28AudioCacheService {
         slotKey: item.slotKey,
         transcript: item.text,
         allowLiveSynthesis: options?.allowLiveSynthesis,
+        logicalVoiceId: options?.logicalVoiceId,
       });
       // Align returned clip slotKey to the exact booth/slot key expected by FE playback & voiceReadiness
       clips.push({ ...res.asset, slotKey: item.slotKey });
@@ -1641,13 +1880,17 @@ export class V28AudioCacheService {
     }
 
     const buildClipVoiceSignature = (c: AudioAssetRecord): string => {
-      const spd = Number(c.speed ?? 1.0).toFixed(2);
-      const styleHash = crypto
-        .createHash('sha1')
-        .update(`${c.style || ''}|${c.configVersion || 'v1'}`)
-        .digest('hex')
-        .slice(0, 8);
-      return `${c.provider || 'unknown'}|${c.modelId || 'unknown'}|${c.voiceId || 'unknown'}|${spd}|${styleHash}`;
+      const logicalId = inferLogicalVoiceIdFromAsset(c);
+      return buildDualVoiceSignature({
+        logicalVoiceId: logicalId,
+        provider: c.provider || 'unknown',
+        modelId: c.modelId || 'unknown',
+        voiceId: c.voiceId || 'unknown',
+        speed: c.speed,
+        style: c.style,
+        styleHash: c.styleHash,
+        configVersion: c.configVersion,
+      });
     };
 
     const candidateClips = clips.filter(
@@ -1734,15 +1977,16 @@ export class V28AudioCacheService {
   public async getAudioStreamSource(
     audioId: string
   ): Promise<
-    | { kind: 'file'; filePath: string; size: number; mimeType: string }
-    | { kind: 'buffer'; buffer: Buffer; mimeType: string }
+    | { kind: 'file'; filePath: string; size: number; mimeType: string; contentHash: string }
+    | { kind: 'buffer'; buffer: Buffer; mimeType: string; contentHash: string }
     | null
   > {
     const row = this.db
-      .prepare('SELECT storage_key, mime_type FROM audio_assets WHERE audio_id = ?')
-      .get(audioId) as { storage_key: string; mime_type: string } | undefined;
+      .prepare('SELECT storage_key, mime_type, content_hash FROM audio_assets WHERE audio_id = ?')
+      .get(audioId) as { storage_key: string; mime_type: string; content_hash?: string } | undefined;
     if (!row) return null;
     const mimeType = row.mime_type || 'audio/wav';
+    const contentHash = row.content_hash || audioId;
 
     if (this.storage instanceof LocalAudioStorageAdapter) {
       const info = await this.storage.getFileStreamInfo(row.storage_key, mimeType);
@@ -1750,7 +1994,7 @@ export class V28AudioCacheService {
         this.db.prepare(`UPDATE audio_assets SET status = 'failed' WHERE audio_id = ?`).run(audioId);
         return null;
       }
-      return { kind: 'file', filePath: info.filePath, size: info.size, mimeType };
+      return { kind: 'file', filePath: info.filePath, size: info.size, mimeType, contentHash };
     }
 
     const buffer = await this.storage.get(row.storage_key);
@@ -1758,7 +2002,7 @@ export class V28AudioCacheService {
       this.db.prepare(`UPDATE audio_assets SET status = 'failed' WHERE audio_id = ?`).run(audioId);
       return null;
     }
-    return { kind: 'buffer', buffer, mimeType };
+    return { kind: 'buffer', buffer, mimeType, contentHash };
   }
 
   public async getAudioStreamBuffer(audioId: string): Promise<{ buffer: Buffer; mimeType: string } | null> {

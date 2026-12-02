@@ -680,6 +680,12 @@ const loadingPromises: Partial<Record<NpcLodLevel, Promise<CachedNpcMaster>>> = 
 const gltfLoader = new GLTFLoader();
 const _tmpNpcWorldPos = new THREE.Vector3();
 
+export function preloadSharedNpcMaster(lod: NpcLodLevel = 0): Promise<THREE.Group | null> {
+  return loadSharedNpcMaster(lod)
+    .then((m) => m.scene)
+    .catch(() => null);
+}
+
 function loadSharedNpcMaster(lod: NpcLodLevel = 0): Promise<CachedNpcMaster> {
   const existing = cachedMasters[lod];
   if (existing) {
@@ -1011,6 +1017,21 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
       rigBonesRef.current = foundBones;
       return clone;
     }, [master, boothAccentMat]);
+
+    // Dispose cloned Skeleton boneTexture DataTextures on unmount so GPU textures never leak across LOD transitions
+    useEffect(() => {
+      if (!clonedCharacter) return;
+      return () => {
+        const disposed = new Set<THREE.Skeleton>();
+        clonedCharacter.traverse((obj) => {
+          const skel = (obj as THREE.SkinnedMesh).skeleton;
+          if (skel && !disposed.has(skel)) {
+            disposed.add(skel);
+            skel.dispose();
+          }
+        });
+      };
+    }, [clonedCharacter]);
 
     // Initialize AnimationMixer & clip actions when GLB contains embedded animation clips
     useEffect(() => {

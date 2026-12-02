@@ -51,6 +51,8 @@ import {
   resolveSupertonicVoicePreset,
 } from '../services/npcTtsConfig';
 import { npcHybridTtsEngine, shouldAllowHybridPreload } from '../services/npcHybridTtsEngine';
+import { globalVoiceManager } from '../services/globalVoiceManager';
+import { dualVoicePreloadScheduler } from '../services/predictiveAudioScheduler';
 import {
   buildSupertonicStepChunks,
   supertonicTtsAdapter,
@@ -80,6 +82,8 @@ import {
 export interface DynamicExhibitionPageProps {
   onOpenAdmin: () => void;
 }
+
+const ZERO_JOYSTICK_VECTOR = { x: 0, y: 0 };
 
 export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ onOpenAdmin }) => {
   const [world, setWorld] = useState<V28ExhibitionVersionDetail | null>(null);
@@ -359,12 +363,24 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   }, []);
 
   // Recompute 3-Ring Spatial Streaming LOD map with staggered mount queue on movement/camera/focus change
+  const lastLodAnchorRef = useRef<{ x: number; z: number; mode: string; boothId: string | null } | null>(null);
   useEffect(() => {
     if (!world) return;
     const profile = resolveV28GraphicsProfile(graphicsQuality, isMobileViewport);
     const thresholds = profile.streamingThresholds;
     const anchorX = focusedBooth ? focusedBooth.positionX : playerPos.x;
     const anchorZ = focusedBooth ? focusedBooth.positionZ : playerPos.z;
+    const focusId = focusedBooth?.boothId ?? null;
+    const prevAnchor = lastLodAnchorRef.current;
+    if (
+      prevAnchor &&
+      prevAnchor.mode === cameraMode &&
+      prevAnchor.boothId === focusId &&
+      Math.hypot(anchorX - prevAnchor.x, anchorZ - prevAnchor.z) < 2.5
+    ) {
+      return;
+    }
+    lastLodAnchorRef.current = { x: anchorX, z: anchorZ, mode: cameraMode, boothId: focusId };
 
     const tickStreaming = (): boolean => {
       const prev = lodMapRef.current;
@@ -373,7 +389,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         anchorX,
         anchorZ,
         cameraMode,
-        focusedBoothId: focusedBooth?.boothId ?? null,
+        focusedBoothId: focusId,
         prevLodMap: prev,
         thresholds,
         maxPromotionsPerTick: 1,
@@ -398,8 +414,8 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
 
     const didChange = tickStreaming();
     if (!didChange) return;
-    // Follow-up tick to drain staggered mount queue smoothly (2 booths/tick)
-    const timer = window.setTimeout(tickStreaming, 180);
+    // Follow-up tick to drain staggered mount queue smoothly without frame spikes
+    const timer = window.setTimeout(tickStreaming, cameraMode === 'focus' ? 350 : 220);
     return () => window.clearTimeout(timer);
   }, [world, playerPos.x, playerPos.z, cameraMode, focusedBooth, isMobileViewport, graphicsQuality]);
 
@@ -550,11 +566,144 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     };
   }, [loading, world]);
 
+  // Phase 6.1: Non-blocking post-world-ready Dual Voice warm-up (max 2 clips: welcome + nearest booth welcome).
+  // Reuses existing single AudioContext & DualVoicePreloadScheduler, gated by PredictiveResourceGovernor,
+  // so IndexedDB open + first browser MP3 decode happen off the critical click path without blocking 3D init.
+  useEffect(() => {
+    if (loading || !world) return;
+    if (!globalVoiceManager.isDualVoiceStrictMode()) return;
+
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (controller.signal.aborted) return;
+      if (!predictiveResourceGovernor.canRunBackgroundJob().allowed) return;
+
+      const voice = globalVoiceManager.getSelectedVoice();
+      void Promise.all([
+        import('../services/npcAudioFirstService'),
+        import('../services/npcWebAudioPlayer'),
+      ])
+        .then(async ([{ npcAudioFirstService }, { npcWebAudioPlayer }]) => {
+          if (controller.signal.aborted || !predictiveResourceGovernor.canRunBackgroundJob().allowed) {
+            return;
+          }
+          const welcomeResolved = await npcAudioFirstService.tryResolvePreexistingEntityAudio({
+            entityType: 'welcome',
+            entityId: 'welcome',
+            logicalVoiceId: voice,
+            signal: controller.signal,
+          });
+          if (welcomeResolved && !controller.signal.aborted && npcWebAudioPlayer.isSupported()) {
+            await npcWebAudioPlayer.predecodeBlob(welcomeResolved.cacheKey, welcomeResolved.blob, 2);
+          }
+
+          if (controller.signal.aborted || !world.booths || world.booths.length === 0) return;
+          const startX = 0;
+          const startZ = 0;
+          let nearest: V28BoothPlacementView | null = null;
+          let minDist = Infinity;
+          for (const b of world.booths) {
+            const d = Math.hypot(b.positionX - startX, b.positionZ - startZ);
+            if (d < minDist) {
+              minDist = d;
+              nearest = b;
+            }
+          }
+          if (nearest) {
+            dualVoicePreloadScheduler.enqueue({
+              id: `p3:world-ready:${nearest.boothId}:${voice}`,
+              boothId: nearest.boothId,
+              logicalVoiceId: voice,
+              priority: 3,
+              slotKeys: ['welcome'],
+              predecode: true,
+            });
+          }
+        })
+        .catch(() => { });
+    }, 1200);
+
+    return () => {
+      controller.abort();
+      window.clearTimeout(timer);
+    };
+  }, [loading, world]);
+
+  // Phase 6.1: Read-only audio lifecycle telemetry hook for hardware QA & soak verification
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let disposed = false;
+    void Promise.all([
+      import('../services/npcWebAudioPlayer'),
+      import('../services/npcAudioFirstService'),
+      import('../services/persistentAudioCache'),
+    ]).then(([{ npcWebAudioPlayer }, { npcAudioFirstService }, { persistentAudioCache }]) => {
+      if (disposed) return;
+      (window as unknown as Record<string, unknown>).__V28_AUDIO_DEBUG__ = {
+        getSnapshot: () => ({
+          voice: globalVoiceManager.getSnapshot(),
+          player: npcWebAudioPlayer.getDebugState(),
+          playerMemory: npcWebAudioPlayer.getMemoryStats(),
+          audioService: npcAudioFirstService.getMetrics(),
+          preloadScheduler: dualVoicePreloadScheduler.getStats(),
+          idbCache: persistentAudioCache.getStats(),
+        }),
+        services: {
+          globalVoiceManager,
+          npcWebAudioPlayer,
+          npcAudioFirstService,
+          dualVoicePreloadScheduler,
+          persistentAudioCache,
+        },
+      };
+    });
+    return () => {
+      disposed = true;
+    };
+  }, []);
+
   // 2) When visitor focuses a booth, selectively preload that booth's opening consultation audio (cancellable on booth switch, 0 auto-play):
   //    - Supertonic 3 active: pre-synthesizes the opening Greeting chunks so clicking "Nghe tư vấn" / NPC starts with 0ms wait!
   //    - Hybrid mode: preloads manifest-verified WAV chunks.
   useEffect(() => {
     if (!focusedBooth || cameraMode !== 'focus') return;
+    if (globalVoiceManager.isDualVoiceStrictMode()) {
+      const voice = globalVoiceManager.getSelectedVoice();
+      dualVoicePreloadScheduler.enqueue({
+        id: `p1:${focusedBooth.boothId}:${voice}`,
+        boothId: focusedBooth.boothId,
+        logicalVoiceId: voice,
+        priority: 1,
+        slotKeys: ['welcome', 'company_intro'],
+        predecode: true,
+      });
+      // P2: Preload at most 1 nearest adjacent booth welcome greeting
+      if (world?.booths && world.booths.length > 1) {
+        let nearest: V28BoothPlacementView | null = null;
+        let minDist = Infinity;
+        for (const b of world.booths) {
+          if (b.boothId === focusedBooth.boothId) continue;
+          const d = Math.hypot(b.positionX - focusedBooth.positionX, b.positionZ - focusedBooth.positionZ);
+          if (d < minDist) {
+            minDist = d;
+            nearest = b;
+          }
+        }
+        if (nearest) {
+          dualVoicePreloadScheduler.enqueue({
+            id: `p2:${nearest.boothId}:${voice}`,
+            boothId: nearest.boothId,
+            logicalVoiceId: voice,
+            priority: 2,
+            slotKeys: ['welcome'],
+            predecode: true,
+          });
+        }
+      }
+      return () => {
+        dualVoicePreloadScheduler.cancelAll();
+      };
+    }
     if (!shouldAllowHybridPreload().allowed) return;
 
     const controller = new AbortController();
@@ -664,7 +813,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     return () => {
       controller.abort();
     };
-  }, [focusedBooth, cameraMode]);
+  }, [focusedBooth, cameraMode, world]);
 
   // Phase 4: Hydrate server-verified visitor journey on world load & sync across browser tabs
   useEffect(() => {
@@ -1173,6 +1322,51 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setChatAnimState('idle');
   }, [cameraMode, handleExitBoothFocus, npcSession]);
 
+  const handlePlayerMove = useCallback(
+    (pos: V28PlayerState) => {
+      setPlayerPos(pos);
+      sendMove(pos.x, pos.z, pos.rotationY);
+    },
+    [sendMove]
+  );
+
+  const handleClickNpc = useCallback(
+    (booth: V28BoothPlacementView) => {
+      if (cameraMode === 'overview' || cameraMode === 'explore') {
+        previousExteriorModeRef.current = cameraMode;
+      }
+      moveAvatarToBoothIfFar(booth);
+      setFocusedBooth(booth);
+      setSelectedProduct(null);
+      setNpcChatOpen(false);
+      setCameraMode('focus');
+      npcSession.handleNpcClick(booth);
+    },
+    [cameraMode, moveAvatarToBoothIfFar, npcSession]
+  );
+
+  const handleOpenDirectoryMap = useCallback(() => {
+    setDirectoryOpenNonce((n) => n + 1);
+  }, []);
+
+  const handleClickWelcomeGuide = useCallback(() => {
+    setReplayOnboardingNonce((n) => n + 1);
+  }, []);
+
+  const handleFloatingJoystickVisual = useCallback(
+    (visual: { visible: boolean; originX: number; originY: number; knobX: number; knobY: number; magnitude: number }) => {
+      floatingJoystickRef.current?.update(visual);
+    },
+    []
+  );
+
+  const roofBoundsRef = world?.roofBounds;
+  const renderExpoRoof = useCallback(
+    ({ cameraMode: cm, isMobilePortrait: mp }: { cameraMode: V28CameraMode; isMobilePortrait: boolean }) =>
+      roofBoundsRef ? <ParametricExpoRoof roofBounds={roofBoundsRef} cameraMode={cm} isMobilePortrait={mp} /> : null,
+    [roofBoundsRef]
+  );
+
   if (loading) {
     return (
       <div
@@ -1248,7 +1442,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         activeTargetZoneId={guidedTargetZone?.id ?? null}
         teleportNonce={teleportState.nonce}
         teleportPos={teleportState.pos}
-        joystickVector={{ x: 0, y: 0 }}
+        joystickVector={ZERO_JOYSTICK_VECTOR}
         joystickVectorRef={joystickVecRef}
         zoomRequest={zoomRequest}
         isMobilePortrait={isMobilePortrait}
@@ -1266,10 +1460,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         onCameraYawChange={handleCameraYawChange}
         playerName={playerName}
         playerColor={playerColor}
-        onPlayerMove={(pos) => {
-          setPlayerPos(pos);
-          sendMove(pos.x, pos.z, pos.rotationY);
-        }}
+        onPlayerMove={handlePlayerMove}
         onFloorClick={handleFloorClick}
         onClickBoothIndicator={handleAutoWalkToBooth}
         onClickZoneIndicator={handleAutoWalkToZone}
@@ -1280,26 +1471,12 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         visitedBoothIds={visitedBoothIds}
         favoriteBoothIds={favoriteBoothIdSet}
         onToggleFavoriteBooth={handleToggleFavoriteBooth}
-        onClickNpc={(booth) => {
-          if (cameraMode === 'overview' || cameraMode === 'explore') {
-            previousExteriorModeRef.current = cameraMode;
-          }
-          moveAvatarToBoothIfFar(booth);
-          setFocusedBooth(booth);
-          setSelectedProduct(null);
-          setNpcChatOpen(false);
-          setCameraMode('focus');
-          npcSession.handleNpcClick(booth);
-        }}
-        onOpenDirectoryMap={() => setDirectoryOpenNonce((n) => n + 1)}
+        onClickNpc={handleClickNpc}
+        onOpenDirectoryMap={handleOpenDirectoryMap}
         onboardingGuideSignal={onboardingGuideSignal}
-        onClickWelcomeGuide={() => setReplayOnboardingNonce((n) => n + 1)}
-        onFloatingJoystickVisual={(visual) => {
-          floatingJoystickRef.current?.update(visual);
-        }}
-        renderRoof={({ cameraMode: cm, isMobilePortrait: mp }) => (
-          <ParametricExpoRoof roofBounds={world.roofBounds} cameraMode={cm} isMobilePortrait={mp} />
-        )}
+        onClickWelcomeGuide={handleClickWelcomeGuide}
+        onFloatingJoystickVisual={handleFloatingJoystickVisual}
+        renderRoof={renderExpoRoof}
       />
 
       <FloatingJoystickOverlay ref={floatingJoystickRef} />

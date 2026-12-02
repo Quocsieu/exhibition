@@ -23,11 +23,13 @@ function buildAudioVoiceSignature(
   voiceId?: string,
   speed?: number,
   style?: string,
-  configVersion?: string
+  configVersion?: string,
+  logicalVoiceId?: string
 ): string {
   const spd = Number(speed ?? 1.0).toFixed(2);
+  const voicePart = logicalVoiceId ? `|${logicalVoiceId}` : '';
   const stylePart = style || configVersion ? `|${(style || '').trim()}|${configVersion || 'v1'}` : '';
-  return `${provider || 'gemini'}|${modelId || 'unknown'}|${voiceId || 'unknown'}|${spd}${stylePart}`;
+  return `${provider || 'gemini'}|${modelId || 'unknown'}|${voiceId || 'unknown'}|${spd}${voicePart}${stylePart}`;
 }
 import {
   resolveNpcTtsMode,
@@ -42,6 +44,7 @@ import {
 } from '../services/supertonicTtsAdapter';
 import { npcWebAudioPlayer } from '../services/npcWebAudioPlayer';
 import { npcAudioFirstService } from '../services/npcAudioFirstService';
+import { globalVoiceManager } from '../services/globalVoiceManager';
 import {
   buildBoothConsultationSteps,
   buildProductConsultationSteps,
@@ -122,6 +125,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
   consultationModeRef.current = consultationMode;
   const activeProductIdRef = useRef<string | null>(null);
   activeProductIdRef.current = activeProductId;
+  const activeProductObjRef = useRef<V28Product | null>(null);
+  const activeSlotIdRef = useRef<string | undefined>(undefined);
   const activeBoothRef = useRef<V28BoothPlacementView | null>(null);
   const stepsRef = useRef<BoothConsultationStep[]>([]);
   const audioPackRef = useRef<V28BoothAudioPack | null>(null);
@@ -502,6 +507,10 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
                 provider: nextMeta.provider || 'edge',
                 voiceId: nextClip.voiceId,
                 signal: controller.signal,
+              }).then((prefetched) => {
+                if (prefetched && !controller.signal.aborted && npcWebAudioPlayer.isSupported()) {
+                  void npcWebAudioPlayer.predecodeBlob(prefetched.cacheKey, prefetched.blob);
+                }
               });
             } else if (!playOptions?.skipBackendSynth) {
               const nextText = nextStep.naturalSpeechText || nextStep.fallbackText;
@@ -520,9 +529,9 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           // Mode 1 (Audio-First): Admin uploaded / pre-generated / cached real backend audio
           // Plays via Web Audio API (with LRU cache so pause/resume NEVER re-fetches or re-calls TTS!)
           if (!effectiveDirectOnly && isRealBackendSpeechClip(clip) && clip) {
-            const clipMeta = clip as typeof clip & { provider?: string; sourceType?: string };
+            const clipMeta = clip as typeof clip & { provider?: string; sourceType?: string; logicalVoiceId?: string };
             const clipProvider = clipMeta.provider || 'gemini';
-            const clipSig = buildAudioVoiceSignature(clipProvider, clip.modelId, clip.voiceId);
+            const clipSig = buildAudioVoiceSignature(clipProvider, clip.modelId, clip.voiceId, 1.0, undefined, undefined, clipMeta.logicalVoiceId);
             if (!coordinatorRef.current.lockManager.matchesLockedAudioSignature(booth.boothId, clipSig)) {
               // Strict ONE BOOTH - ONE VOICE: reject clip with mismatched voice signature
               if (audioCtx && stepIdx === startCursor.stepIndex) return;
@@ -933,17 +942,43 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       setSessionState('LOADING');
       setAnimState('greet');
 
+      const strictDualVoice = globalVoiceManager.isDualVoiceStrictMode();
+      const selectedVoice = globalVoiceManager.getSelectedVoice();
+      const gvmSession = globalVoiceManager.beginSession({
+        npcId: booth.boothId,
+        boothId: booth.boothId,
+        narrationKey: `booth:${booth.boothId}`,
+      });
+
       // Phase 1.7: 2,000ms Audio TTS deadline + Booth-Level DIRECT_TTS lock
       void coordinatorRef.current.start({
         boothId: booth.boothId,
         runAudioTts: async (audioCtx) => {
-          prepareOpeningDirectChunk(steps, audioCtx.audioPlaybackSignal);
-          const pack = await v28Api.getBoothAudio(booth.boothId);
-          if (!isMountedRef.current || sessionNonceRef.current !== runNonce || audioCtx.sessionSignal.aborted) {
+          if (!strictDualVoice) {
+            prepareOpeningDirectChunk(steps, audioCtx.audioPlaybackSignal);
+          }
+          const pack = await npcAudioFirstService.getBoothAudioCached(
+            booth.boothId,
+            strictDualVoice ? selectedVoice : undefined
+          );
+          if (
+            !isMountedRef.current ||
+            sessionNonceRef.current !== runNonce ||
+            !globalVoiceManager.isCurrentGeneration(gvmSession.generationToken) ||
+            audioCtx.sessionSignal.aborted
+          ) {
             return;
           }
-          // Phase 1.7.4 Case B: If booth audio is missing, stale, or mixed-voice, lock DIRECT_TTS immediately
+          // Phase 1.7.4 Case B: If booth audio is missing, stale, or mixed-voice:
+          // In strict Dual Voice mode, do NOT fall back to DIRECT_TTS (Piper) or another voice.
           if (pack.voiceReadiness && !pack.voiceReadiness.ready) {
+            if (strictDualVoice) {
+              globalVoiceManager.markError(gvmSession.generationToken, `Chưa có audio giọng ${selectedVoice} cho gian hàng này.`);
+              setSessionState('ERROR');
+              setAnimState('idle');
+              setErrorMessage(`Chưa có audio giọng ${selectedVoice === 'vi-north' ? 'Miền Bắc' : 'Miền Nam'} cho gian hàng này.`);
+              return;
+            }
             coordinatorRef.current.lockManager.lockBoothToDirectTts(booth.boothId, 'readiness_not_consistent');
             return;
           }
@@ -952,10 +987,13 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
             return;
           }
           await playFromCursor(booth, steps, pack, { stepIndex: 0, chunkIndex: 0, offsetSec: 0 }, runNonce, {
+            skipBackendSynth: strictDualVoice,
+            allowLegacyFallback: !strictDualVoice,
             hybridAudioCtx: audioCtx,
           });
         },
         runDirectTts: async (directCtx) => {
+          if (strictDualVoice) return;
           if (!isMountedRef.current || sessionNonceRef.current !== runNonce || directCtx.sessionSignal.aborted) {
             return;
           }
@@ -990,6 +1028,14 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
     const booth = activeBoothRef.current;
     const steps = stepsRef.current;
     if (!booth || steps.length === 0) return;
+    if (globalVoiceManager.isDualVoiceStrictMode() && !audioPackRef.current) {
+      if (consultationModeRef.current === 'product' && activeProductObjRef.current) {
+        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', { forceReplay: true });
+      } else {
+        startBoothSession(booth);
+      }
+      return;
+    }
     sessionNonceRef.current += 1;
     const runNonce = sessionNonceRef.current;
     cleanupActiveAudio(false);
@@ -1044,6 +1090,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       isMountedRef.current = false;
       sessionNonceRef.current += 1;
       cleanupActiveAudio(false);
+      globalVoiceManager.stopSession();
     };
   }, [cleanupActiveAudio]);
 
@@ -1116,6 +1163,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
 
       activeBoothRef.current = booth;
       activeProductIdRef.current = resolvedProduct.id;
+      activeProductObjRef.current = resolvedProduct;
+      activeSlotIdRef.current = resolvedSlotId;
       stepsRef.current = steps;
       audioPackRef.current = null;
       pausedCursorRef.current = null;
@@ -1137,15 +1186,34 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
 
       const fetchController = new AbortController();
       abortControllerRef.current = fetchController;
+      const strictDualVoice = globalVoiceManager.isDualVoiceStrictMode();
+      const selectedVoice = globalVoiceManager.getSelectedVoice();
+      const gvmSession = globalVoiceManager.beginSession({
+        npcId: booth.boothId,
+        boothId: booth.boothId,
+        narrationKey: `product:${resolvedProduct.id}`,
+      });
 
       void coordinatorRef.current.start({
         boothId: booth.boothId,
         runAudioTts: async (audioCtx) => {
-          prepareOpeningDirectChunk(steps, audioCtx.audioPlaybackSignal);
+          if (!strictDualVoice) {
+            prepareOpeningDirectChunk(steps, audioCtx.audioPlaybackSignal);
+          }
           const res = await v28Api
-            .getProductConsultation(booth.boothId, resolvedProduct.id, fetchController.signal);
+            .getProductConsultation(
+              booth.boothId,
+              resolvedProduct.id,
+              fetchController.signal,
+              strictDualVoice ? selectedVoice : undefined
+            );
           // Strict stale-response guard: if user clicked another product or closed, drop immediately!
-          if (!isMountedRef.current || sessionNonceRef.current !== runNonce || fetchController.signal.aborted) {
+          if (
+            !isMountedRef.current ||
+            sessionNonceRef.current !== runNonce ||
+            !globalVoiceManager.isCurrentGeneration(gvmSession.generationToken) ||
+            fetchController.signal.aborted
+          ) {
             return;
           }
           const syncedScript = (res.script || '').trim();
@@ -1186,6 +1254,13 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           if (!audioCtx.isAudioAuthorized()) {
             return;
           }
+          if (strictDualVoice && !syntheticPack) {
+            globalVoiceManager.markError(gvmSession.generationToken, `Chưa có audio giọng ${selectedVoice} cho sản phẩm này.`);
+            setSessionState('ERROR');
+            setAnimState('idle');
+            setErrorMessage(`Chưa có audio giọng ${selectedVoice === 'vi-north' ? 'Miền Bắc' : 'Miền Nam'} cho sản phẩm này.`);
+            return;
+          }
           await playFromCursor(
             booth,
             effectiveSteps,
@@ -1194,12 +1269,13 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
             runNonce,
             {
               skipBackendSynth: true,
-              allowLegacyFallback: res.legacyFallbackEnabled !== false,
+              allowLegacyFallback: strictDualVoice ? false : res.legacyFallbackEnabled !== false,
               hybridAudioCtx: audioCtx,
             }
           );
         },
         runDirectTts: async (directCtx) => {
+          if (strictDualVoice) return;
           if (!isMountedRef.current || sessionNonceRef.current !== runNonce || directCtx.sessionSignal.aborted) {
             return;
           }
@@ -1220,6 +1296,33 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
     },
     [cleanupActiveAudio, playFromCursor, prepareOpeningDirectChunk, prewarmDirectTts, resumeSession]
   );
+
+  // Register Global Voice Manager live switch handler (cancels old audio, resets lock, replays from start or prepares if paused)
+  useEffect(() => {
+    return globalVoiceManager.registerSwitchHandler(({ nextVoice, prevState, generationToken }) => {
+      const booth = activeBoothRef.current;
+      if (!booth) return;
+      coordinatorRef.current.lockManager.resetBooth(booth.boothId);
+      if (prevState === 'PAUSED') {
+        sessionNonceRef.current += 1;
+        cleanupActiveAudio(false);
+        audioPackRef.current = null;
+        pausedCursorRef.current = { stepIndex: 0, chunkIndex: 0, offsetSec: 0 };
+        currentCursorRef.current = { stepIndex: 0, chunkIndex: 0, offsetSec: 0 };
+        setSessionState('PAUSED');
+        setAnimState('idle');
+        globalVoiceManager.markPaused(generationToken);
+        // Prepare narration in the new voice without auto-playing until visitor resumes
+        void npcAudioFirstService.getBoothAudioCached(booth.boothId, nextVoice).catch(() => null);
+        return;
+      }
+      if (consultationModeRef.current === 'product' && activeProductObjRef.current) {
+        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', { forceReplay: true });
+      } else {
+        startBoothSession(booth);
+      }
+    });
+  }, [cleanupActiveAudio, startBoothSession, startProductConsultation]);
 
   return {
     sessionState,

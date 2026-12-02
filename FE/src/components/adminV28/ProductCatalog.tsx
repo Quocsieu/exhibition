@@ -3,6 +3,8 @@ import {
   formatV28ProductPrice,
   resolveV28ProductImageUrl,
   v28Api,
+  v28AudioApi,
+  type V28AudioBatchJobStatus,
   type V28BoothSummary,
   type V28Company,
   type V28CompanyMismatchWarning,
@@ -83,6 +85,89 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
     note: string;
     items: EditableDiscoveredProductItem[];
   } | null>(null);
+  const [importAudioEstimate, setImportAudioEstimate] = useState<Awaited<
+    ReturnType<typeof v28Api.estimateWebsiteImportAudio>
+  > | null>(null);
+  const [audioBudgetConfirmed, setAudioBudgetConfirmed] = useState(false);
+  const [activeImportAudioJob, setActiveImportAudioJob] = useState<V28AudioBatchJobStatus | null>(null);
+  const [importRunSummary, setImportRunSummary] = useState<{
+    discovered: number;
+    imported: number;
+    failed: number;
+    narrationPrepared: number;
+  } | null>(null);
+  const [audioActionBusy, setAudioActionBusy] = useState(false);
+
+  // Restore latest dual-voice product batch job across F5 / re-login
+  useEffect(() => {
+    let cancelled = false;
+    v28AudioApi
+      .listBatchJobs(5)
+      .then((res) => {
+        if (cancelled) return;
+        const latestDual = (res.jobs || []).find((j) => j.logicalVoiceId === 'dual');
+        if (latestDual) setActiveImportAudioJob((prev) => prev || latestDual);
+      })
+      .catch(() => {
+        // ignore if unauthenticated
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Poll active dual-voice job while running/queued
+  useEffect(() => {
+    if (!activeImportAudioJob) return;
+    if (activeImportAudioJob.status !== 'running' && activeImportAudioJob.status !== 'queued') return;
+    const timer = window.setInterval(() => {
+      v28AudioApi
+        .getBatchJob(activeImportAudioJob.jobId)
+        .then((res) => setActiveImportAudioJob(res.job))
+        .catch(() => { });
+    }, 1500);
+    return () => window.clearInterval(timer);
+  }, [activeImportAudioJob]);
+
+  // Auto-estimate Dual-Voice audio & cost whenever preview items change
+  useEffect(() => {
+    if (!companyId || !catalogWebsitePreview || catalogWebsitePreview.items.length === 0) {
+      setImportAudioEstimate(null);
+      return;
+    }
+    const chosen = catalogWebsitePreview.items.filter(
+      (it) =>
+        it.selected &&
+        validatePreviewProductItem(it) === null &&
+        (duplicateStrategy === 'update' || !it.alreadyInCatalog)
+    );
+    if (chosen.length === 0) {
+      setImportAudioEstimate(null);
+      return;
+    }
+    let cancelled = false;
+    v28Api
+      .estimateWebsiteImportAudio({
+        companyId,
+        products: chosen.map((it) => ({
+          name: it.name,
+          sku: it.sku,
+          sourceUrl: it.sourceUrl,
+          price: it.priceStatus === 'listed' ? it.price : null,
+          priceStatus: it.priceStatus,
+          description: it.description,
+        })),
+      })
+      .then((est) => {
+        if (!cancelled) setImportAudioEstimate(est);
+      })
+      .catch(() => {
+        if (!cancelled) setImportAudioEstimate(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [companyId, catalogWebsitePreview, duplicateStrategy]);
 
   // Quick slot assignment state
   const [assigningProduct, setAssigningProduct] = useState<V28Product | null>(null);
@@ -260,8 +345,8 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         setCatalogWebsitePreview(null);
         setError(
           disc.discoveryStats?.limitOrErrorReason ||
-            disc.note ||
-            'Không tìm thấy sản phẩm công khai hợp lệ từ URL này.'
+          disc.note ||
+          'Không tìm thấy sản phẩm công khai hợp lệ từ URL này.'
         );
         return;
       }
@@ -310,9 +395,9 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
           discoveryStatus: disc.discoveryStatus,
           discoveryStats: disc.discoveryStats
             ? {
-                ...disc.discoveryStats,
-                pagesScanned: (prev.discoveryStats?.pagesScanned || 0) + disc.discoveryStats.pagesScanned,
-              }
+              ...disc.discoveryStats,
+              pagesScanned: (prev.discoveryStats?.pagesScanned || 0) + disc.discoveryStats.pagesScanned,
+            }
             : prev.discoveryStats,
           checkpoint: disc.checkpoint,
           note: disc.note,
@@ -346,6 +431,8 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         companyId,
         exhibitionId: exhibitionId || undefined,
         duplicateStrategy,
+        autoPrepareAudio: true,
+        audioBudgetConfirmed,
         products: chosen.map((it) => ({
           name: it.name.trim(),
           sku: it.sku.trim(),
@@ -361,10 +448,21 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
           inStock: it.inStock,
         })),
       });
+      setImportRunSummary({
+        discovered: catalogWebsitePreview.items.length,
+        imported: res.createdCount + res.updatedCount,
+        failed: res.failedCount,
+        narrationPrepared: res.audioPipeline?.narrationPrepared ?? res.productIds.length,
+      });
+      if (res.audioPipeline?.job) {
+        setActiveImportAudioJob(res.audioPipeline.job);
+      }
       setNotice(
-        `Đã lưu kho thành công cho "${ownerCompany?.name || companyId}": Tạo mới ${res.createdCount} · Cập nhật ${res.updatedCount} · Bỏ qua (trùng) ${res.skippedCount} · Thất bại ${res.failedCount}.`
+        `Đã lưu kho thành công cho "${ownerCompany?.name || companyId}": Tạo mới ${res.createdCount} · Cập nhật ${res.updatedCount} · Bỏ qua (trùng) ${res.skippedCount} · Thất bại ${res.failedCount}.${res.audioPipeline?.job ? ` Hàng đợi audio Bắc/Nam (${res.audioPipeline.job.jobId}) đã được tự động tạo.` : ''}`
       );
       setCatalogWebsitePreview(null);
+      setImportAudioEstimate(null);
+      setAudioBudgetConfirmed(false);
       setUrlImportInput('');
       setPage(1);
       await loadCatalog();
@@ -500,7 +598,120 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
               onConfirmSave={() => void handleConfirmCommitPreview()}
               onCancel={() => setCatalogWebsitePreview(null)}
               busy={committingPreview}
+              audioEstimate={importAudioEstimate}
+              audioBudgetConfirmed={audioBudgetConfirmed}
+              onChangeAudioBudgetConfirmed={setAudioBudgetConfirmed}
             />
+          </div>
+        )}
+
+        {activeImportAudioJob && (
+          <div
+            data-testid="v28-import-audio-progress"
+            style={{
+              marginTop: 12,
+              padding: '12px 14px',
+              borderRadius: 10,
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+              fontSize: 12.5,
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <strong>
+                🎙️ Tiến độ Audio Tự động ({activeImportAudioJob.jobId}) — Trạng thái:{' '}
+                <span style={{ color: activeImportAudioJob.status === 'completed' ? '#15803d' : activeImportAudioJob.status === 'paused' ? '#b45309' : '#0369a1' }}>
+                  {activeImportAudioJob.status.toUpperCase()}
+                </span>
+              </strong>
+              <span>
+                {activeImportAudioJob.completedItems}/{activeImportAudioJob.totalItems} items (
+                {activeImportAudioJob.totalItems > 0
+                  ? Math.min(100, Math.round((activeImportAudioJob.completedItems / activeImportAudioJob.totalItems) * 100))
+                  : 100}
+                %)
+              </span>
+            </div>
+            {importRunSummary && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12, color: '#334155' }}>
+                <span>SP phát hiện: <strong>{importRunSummary.discovered}</strong></span>
+                <span>Đã import: <strong>{importRunSummary.imported}</strong></span>
+                <span>Thất bại: <strong>{importRunSummary.failed}</strong></span>
+                <span>Narration đã chuẩn bị: <strong>{importRunSummary.narrationPrepared}</strong></span>
+              </div>
+            )}
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 12, fontSize: 12, color: '#334155' }}>
+              <span>Đã tạo thành công: <strong>{activeImportAudioJob.succeededItems}</strong></span>
+              <span>Còn thiếu: <strong>{activeImportAudioJob.pendingItems?.length ?? Math.max(0, activeImportAudioJob.totalItems - activeImportAudioJob.succeededItems)}</strong></span>
+              <span>Bỏ qua (đã READY): <strong>{activeImportAudioJob.skippedItems}</strong></span>
+              <span>Lỗi: <strong>{activeImportAudioJob.failedItems}</strong></span>
+            </div>
+            {activeImportAudioJob.pauseReason && (
+              <div style={{ fontSize: 12, color: '#92400e', background: '#fffbeb', padding: '6px 8px', borderRadius: 6, border: '1px solid #fde68a' }}>
+                {activeImportAudioJob.pauseReason}
+              </div>
+            )}
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+              {(activeImportAudioJob.status === 'running' || activeImportAudioJob.status === 'queued') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={audioActionBusy}
+                  onClick={async () => {
+                    setAudioActionBusy(true);
+                    try {
+                      const res = await v28AudioApi.pauseBatchJob(activeImportAudioJob.jobId);
+                      setActiveImportAudioJob(res.job);
+                    } finally {
+                      setAudioActionBusy(false);
+                    }
+                  }}
+                >
+                  ⏸️ Tạm dừng
+                </button>
+              )}
+              {(activeImportAudioJob.status === 'paused' || activeImportAudioJob.status === 'failed') && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={audioActionBusy}
+                  onClick={async () => {
+                    setAudioActionBusy(true);
+                    try {
+                      const res = await v28AudioApi.resumeBatchJob(activeImportAudioJob.jobId);
+                      setActiveImportAudioJob(res.job);
+                    } catch (e) {
+                      setError((e as Error).message);
+                    } finally {
+                      setAudioActionBusy(false);
+                    }
+                  }}
+                >
+                  ▶️ Tiếp tục
+                </button>
+              )}
+              {(activeImportAudioJob.status === 'running' || activeImportAudioJob.status === 'queued' || activeImportAudioJob.status === 'paused') && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={audioActionBusy}
+                  onClick={async () => {
+                    setAudioActionBusy(true);
+                    try {
+                      const res = await v28AudioApi.cancelBatchJob(activeImportAudioJob.jobId);
+                      setActiveImportAudioJob(res.job);
+                    } finally {
+                      setAudioActionBusy(false);
+                    }
+                  }}
+                >
+                  ⏹️ Hủy job audio (giữ nguyên SP)
+                </button>
+              )}
+            </div>
           </div>
         )}
       </section>

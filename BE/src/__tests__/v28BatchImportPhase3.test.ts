@@ -2,10 +2,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import express from 'express';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { V28CatalogDatabase } from '../database/v28Database.js';
 import { createV28ApiRoutes } from '../routes/v28Routes.js';
 import { issueAdminToken } from '../middleware/adminAuth.js';
+import { V28ProductImageService } from '../services/v28ProductImageService.js';
 
 async function startTestServer(dbPath: string) {
   const db = new V28CatalogDatabase(dbPath);
@@ -20,7 +21,15 @@ async function startTestServer(dbPath: string) {
 }
 
 describe('Phase 3 — Atomic Batch Import & Catalog Pagination >100 SP (Quality Gate 3)', () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it('commits 6, 60, and 120 products atomically, prevents duplicates on retry, supports >100 pagination, and persists across reopen', async () => {
+    vi.spyOn(V28ProductImageService.prototype, 'ingestImageUrl').mockResolvedValue({
+      ok: false,
+      error: 'mocked-offline-for-batch-import-test',
+    });
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'v28-p3-batch-'));
     const dbPath = path.join(tmpDir, 'test.db');
     const { db, server, baseUrl, token } = await startTestServer(dbPath);

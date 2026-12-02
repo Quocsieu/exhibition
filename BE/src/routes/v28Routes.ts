@@ -35,6 +35,11 @@ import {
   type NeutralVoiceProfileId,
   type TtsProviderId,
 } from '../services/v28/tts/ttsTypes.js';
+import {
+  DEFAULT_REGIONAL_VOICE_ID,
+  parseRegionalVoiceId,
+  REGIONAL_VOICE_LIST,
+} from '../services/v28/tts/regionalVoicePresets.js';
 import { V28SupertonicTtsService } from '../services/v28/supertonicTtsService.js';
 import { V28AiConsultantService } from '../services/v28/aiConsultantService.js';
 import { V28VisitorJourneyService } from '../services/v28/visitorJourneyService.js';
@@ -865,8 +870,16 @@ export function createV28ApiRoutes(
     let mirrored = 0;
     let failed = 0;
     try {
-      const productsRes = v28Db.listProducts({ status: 'active', page: 1, limit: 1000 });
-      const candidates = productsRes.items.filter(
+      const allActive: ReturnType<typeof v28Db.listProducts>['items'] = [];
+      let mirrorPage = 1;
+      let mirrorTotalPages = 1;
+      do {
+        const productsRes = v28Db.listProducts({ status: 'active', page: mirrorPage, limit: 250 });
+        mirrorTotalPages = productsRes.totalPages;
+        allActive.push(...productsRes.items);
+        mirrorPage++;
+      } while (mirrorPage <= mirrorTotalPages);
+      const candidates = allActive.filter(
         (p) => Array.isArray(p.images) && p.images[0] && /^https?:\/\//i.test(p.images[0].trim())
       );
       scanned = candidates.length;
@@ -913,6 +926,9 @@ export function createV28ApiRoutes(
       exhibitionId?: string;
       replaceCompanyCatalog?: boolean;
       duplicateStrategy?: 'skip' | 'update';
+      autoPrepareAudio?: boolean;
+      audioBudgetConfirmed?: boolean;
+      audioRequestPacingMs?: number;
       products?: Array<{
         name?: string;
         sku?: string;
@@ -1064,12 +1080,20 @@ export function createV28ApiRoutes(
         // When replacing catalog for a new exhibition import, deactivate all old products from previous websites
         if (replaceCompanyCatalog && productIds.length > 0) {
           const keepIds = new Set(productIds);
-          const currentActive = v28Db.listProducts({
-            companyId,
-            status: 'active',
-            page: 1,
-            limit: 1000,
-          }).items;
+          const currentActive: ReturnType<typeof v28Db.listProducts>['items'] = [];
+          let activePage = 1;
+          let activeTotalPages = 1;
+          do {
+            const pageRes = v28Db.listProducts({
+              companyId,
+              status: 'active',
+              page: activePage,
+              limit: 250,
+            });
+            activeTotalPages = pageRes.totalPages;
+            currentActive.push(...pageRes.items);
+            activePage++;
+          } while (activePage <= activeTotalPages);
           for (const oldProd of currentActive) {
             if (!keepIds.has(oldProd.id)) {
               v28Db.updateProduct(oldProd.id, { status: 'inactive' });
@@ -1077,6 +1101,29 @@ export function createV28ApiRoutes(
           }
         }
       });
+
+      let audioPipeline: {
+        narrationPrepared: number;
+        job: ReturnType<typeof audioBatchManager.getJob>;
+        estimate: ReturnType<typeof audioBatchManager.estimateDualVoiceProducts>;
+      } | null = null;
+      if (body.autoPrepareAudio === true && productIds.length > 0) {
+        const queued = audioBatchManager.enqueueProductDualVoiceBatch({
+          companyId,
+          entityIds: productIds,
+          autoStart: Boolean(body.audioBudgetConfirmed),
+          requestPacingMs:
+            typeof body.audioRequestPacingMs === 'number' && Number.isFinite(body.audioRequestPacingMs)
+              ? body.audioRequestPacingMs
+              : undefined,
+          createdBy: String(res.locals.adminUsername || 'admin'),
+        });
+        audioPipeline = {
+          narrationPrepared: productIds.length,
+          job: queued.job,
+          estimate: queued.estimate,
+        };
+      }
 
       res.status(201).json({
         createdCount,
@@ -1086,6 +1133,7 @@ export function createV28ApiRoutes(
         createdProductIds,
         productIds,
         errors,
+        audioPipeline,
       });
       if (!process.env.VITEST && uniqueExternalPrimaryUrls.length > mirroredPrimaryUrl.size) {
         void mirrorMissingProductImagesInBackground().catch(() => { });
@@ -1845,11 +1893,39 @@ export function createV28ApiRoutes(
     return true;
   };
 
+  // Phase 1 Dual Voice: Read-only regional voice presets (vi-north default, vi-south alternative)
+  router.get('/tts/voices', (_req: Request, res: Response) => {
+    res.json({
+      defaultVoiceId: DEFAULT_REGIONAL_VOICE_ID,
+      voices: REGIONAL_VOICE_LIST.map((v) => ({
+        logicalVoiceId: v.logicalVoiceId,
+        label: v.label,
+        region: v.region,
+        regionLabel: v.regionLabel,
+        gender: v.gender,
+        provider: v.provider,
+        modelId: v.modelId,
+        providerVoiceId: v.providerVoiceId,
+        apiMode: v.apiMode,
+        language: v.language,
+        isDefault: v.isDefault,
+        referenceVersion: v.referenceVersion,
+        styleHash: v.styleHash,
+      })),
+    });
+  });
+
   router.get('/booths/:id/audio', async (req: Request, res: Response) => {
     try {
       const isAdmin = isRequestAuthenticatedAdmin(req);
       if (!isAdmin && !checkAudioGetRateLimit(req.ip || 'anon')) {
         res.status(429).json({ error: 'Quá nhiều yêu cầu tải âm thanh. Vui lòng thử lại sau ít phút.' });
+        return;
+      }
+      const rawVoice = req.query.voice;
+      const parsedVoice = parseRegionalVoiceId(rawVoice);
+      if (rawVoice !== undefined && !parsedVoice.valid) {
+        res.status(400).json({ error: 'Giọng vùng miền không hợp lệ. Chỉ hỗ trợ vi-north hoặc vi-south.' });
         return;
       }
       const boothId = getParam(req.params.id);
@@ -1860,7 +1936,10 @@ export function createV28ApiRoutes(
         return;
       }
       // V28-AUDIT-013: Unauthenticated GET serves ready cache / local fallback without triggering paid live TTS
-      const pack = await audioCacheService.getOrPrepareBoothAudioPack(booth, { allowLiveSynthesis: isAdmin });
+      const pack = await audioCacheService.getOrPrepareBoothAudioPack(booth, {
+        allowLiveSynthesis: isAdmin,
+        logicalVoiceId: parsedVoice.provided ? parsedVoice.logicalVoiceId : undefined,
+      });
       res.json(pack);
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
@@ -1876,10 +1955,16 @@ export function createV28ApiRoutes(
         return;
       }
       const total = source.kind === 'file' ? source.size : source.buffer.length;
+      const etag = `"${source.contentHash}-${total}-${source.mimeType}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
       res.setHeader('Content-Type', source.mimeType);
       res.setHeader('Accept-Ranges', 'bytes');
       res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-      res.setHeader('Cache-Control', 'public, max-age=86400');
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
 
       const sendRange = (start: number, end: number, isPartial: boolean) => {
         const len = end - start + 1;
@@ -2033,16 +2118,29 @@ export function createV28ApiRoutes(
         .replace(/\s+/g, ' ')
         .trim();
 
+      const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : '';
+      let requestedVoiceId: ReturnType<typeof parseRegionalVoiceId>['logicalVoiceId'] | undefined;
+      if (rawVoice) {
+        const parsedVoice = parseRegionalVoiceId(rawVoice);
+        if (!parsedVoice.valid) {
+          res.status(400).json({ error: `Giọng đọc không hợp lệ: "${rawVoice}". Chỉ hỗ trợ vi-north hoặc vi-south.` });
+          return;
+        }
+        requestedVoiceId = parsedVoice.logicalVoiceId;
+      }
+
       // Priority 1: Uploaded / pre-generated / cached valid audio by exact productId (ZERO TTS/AI calls!)
       let resolved = await audioCacheService.resolveAudioFirst({
         entityType: 'product',
         entityId: product.id,
         slotKey: matchedSlot.slotId,
+        logicalVoiceId: requestedVoiceId,
       });
       if (!resolved) {
         resolved = await audioCacheService.resolveAudioFirst({
           entityType: 'product',
           entityId: product.id,
+          logicalVoiceId: requestedVoiceId,
         });
       }
 
@@ -2071,6 +2169,33 @@ export function createV28ApiRoutes(
           source: resolved.source,
           cacheHit: true,
           fallbackUsed: false,
+        });
+        return;
+      }
+
+      // Dual Voice strict isolation: when ?voice= is explicitly requested and missing, never fall back to Priority 2 runtime synth
+      if (requestedVoiceId) {
+        res.json({
+          boothId: booth.boothId,
+          productId: product.id,
+          slotId: matchedSlot.slotId,
+          product: {
+            id: product.id,
+            name: product.name,
+            sku: product.sku,
+            price: product.price,
+            currency: product.currency,
+            inStock: product.inStock,
+            description: product.description,
+            images: product.images,
+            sourceUrl: product.sourceUrl,
+          },
+          script,
+          audio: null,
+          source: null,
+          cacheHit: false,
+          fallbackUsed: false,
+          legacyFallbackEnabled: false,
         });
         return;
       }
@@ -2515,10 +2640,21 @@ export function createV28ApiRoutes(
         res.status(400).json({ error: 'Thiếu entityType hoặc entityId hợp lệ.' });
         return;
       }
+      const rawVoice = typeof req.query.voice === 'string' ? req.query.voice.trim() : '';
+      let requestedVoiceId: ReturnType<typeof parseRegionalVoiceId>['logicalVoiceId'] | undefined;
+      if (rawVoice) {
+        const parsedVoice = parseRegionalVoiceId(rawVoice);
+        if (!parsedVoice.valid) {
+          res.status(400).json({ error: `Giọng đọc không hợp lệ: "${rawVoice}". Chỉ hỗ trợ vi-north hoặc vi-south.` });
+          return;
+        }
+        requestedVoiceId = parsedVoice.logicalVoiceId;
+      }
       const found = await audioCacheService.resolveAudioFirst({
         entityType: entityTypeRaw as 'product' | 'booth' | 'welcome' | 'faq',
         entityId,
         slotKey,
+        logicalVoiceId: requestedVoiceId,
       });
       if (!found) {
         res.json({ found: false, asset: null, source: null });
@@ -2964,6 +3100,7 @@ export function createV28ApiRoutes(
         voiceId?: string;
         speed?: number;
         style?: string;
+        logicalVoiceId?: 'vi-north' | 'vi-south';
       };
       const activeOwner = resolveActiveOwnerCompany();
       let occupiedBoothIds: string[] | undefined;
@@ -3002,7 +3139,9 @@ export function createV28ApiRoutes(
         voiceId?: string;
         speed?: number;
         style?: string;
+        logicalVoiceId?: 'vi-north' | 'vi-south';
         concurrency?: number;
+        requestPacingMs?: number;
         limit?: number;
       };
       const activeOwner = resolveActiveOwnerCompany();
@@ -3030,7 +3169,9 @@ export function createV28ApiRoutes(
         voiceId: body.voiceId,
         speed: body.speed,
         style: body.style,
+        logicalVoiceId: body.logicalVoiceId,
         concurrency: body.concurrency,
+        requestPacingMs: body.requestPacingMs,
         limit: body.limit,
         createdBy: String(res.locals.adminUsername || 'admin'),
       });
@@ -3077,6 +3218,104 @@ export function createV28ApiRoutes(
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
+  });
+
+  router.post('/imports/website/audio-estimate', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        companyId?: string;
+        products?: Array<{
+          name?: string;
+          sku?: string;
+          sourceUrl?: string;
+          price?: number | null;
+          priceStatus?: string;
+          description?: string;
+        }>;
+      };
+      const companyId: string =
+        (typeof body.companyId === 'string' && body.companyId.trim()) ||
+        resolveActiveOwnerCompany()?.companyId ||
+        '';
+      const items = Array.isArray(body.products) ? body.products : [];
+
+      let newProducts = 0;
+      let existingProducts = 0;
+      const existingIds: string[] = [];
+      let newChars = 0;
+      for (const raw of items) {
+        const cleanSku = sanitizePlainText(raw?.sku || '', 80);
+        const cleanUrl = typeof raw?.sourceUrl === 'string' ? raw.sourceUrl.trim() : '';
+        const bySku = cleanSku ? v28Db.findProductByCompanyAndSku(companyId, cleanSku) : null;
+        const byUrl =
+          !bySku && cleanUrl ? categoryService.findDuplicateProductBySourceUrl(companyId, cleanUrl) : null;
+        const existing = bySku || byUrl;
+        if (existing) {
+          existingProducts++;
+          existingIds.push(existing.id);
+        } else {
+          newProducts++;
+          const desc = String(raw?.description || '').trim();
+          const name = String(raw?.name || '').trim();
+          newChars += name.length + desc.slice(0, 320).length + 45;
+        }
+      }
+
+      const existingEst =
+        existingIds.length > 0
+          ? audioBatchManager.estimateDualVoiceProducts({ companyId, entityIds: existingIds })
+          : {
+              northReady: 0,
+              southReady: 0,
+              northMissing: 0,
+              southMissing: 0,
+              totalTargets: 0,
+              totalCharacters: 0,
+            };
+
+      const totalAudioIdentities = items.length * 2;
+      const newAudioNeeded = newProducts * 2;
+      const totalAudioNeeded = newAudioNeeded + existingEst.totalTargets;
+      const totalCharacters = newChars * 2 + existingEst.totalCharacters;
+      const estimatedDurationSec = Math.round((totalCharacters / 15) * 10) / 10;
+      const estimatedTimeSec = Math.round(totalAudioNeeded * 20.7);
+      const estimatedCostUsd = Math.round(totalAudioNeeded * 0.00308 * 10000) / 10000;
+      const ttsSnap = audioCacheService.ttsService.getConfigSnapshot();
+      const geminiConfigured = Boolean(ttsSnap.geminiApiKey && ttsSnap.geminiEnabled);
+
+      res.json({
+        totalProducts: items.length,
+        newProducts,
+        existingProducts,
+        narrationPrepared: items.length,
+        totalAudioIdentities,
+        northReady: existingEst.northReady,
+        southReady: existingEst.southReady,
+        totalAudioNeeded,
+        estimatedRequests: totalAudioNeeded,
+        estimatedDurationSec,
+        estimatedTimeSec,
+        estimatedCostUsd,
+        quotaStatus: {
+          geminiConfigured,
+          tierVerified: false,
+          note: geminiConfigured
+            ? 'API key đã cấu hình; quota/ngân sách thực tế cần Admin xác nhận trước khi chạy tạo audio.'
+            : 'Chưa cấu hình GEMINI_API_KEY; sản phẩm vẫn được lưu và hàng đợi audio sẽ tạm dừng chờ cấu hình.',
+        },
+      });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/admin/audio/batch/:jobId/pause', requireAdminAuth, (req: Request, res: Response) => {
+    const job = audioBatchManager.pauseJob(getParam(req.params.jobId));
+    if (!job) {
+      res.status(404).json({ error: 'Không tìm thấy tác vụ tạo audio hàng loạt.' });
+      return;
+    }
+    res.json({ job });
   });
 
   router.post('/admin/audio/batch/:jobId/cancel', requireAdminAuth, (req: Request, res: Response) => {

@@ -105,6 +105,133 @@ const HIGHLIGHT_OUTLINE_GEOM = new THREE.BoxGeometry(1.32, 1.58, 0.022);
 const HIGHLIGHT_OUTLINE_MAT = new THREE.MeshBasicMaterial({ color: '#facc15', transparent: true, opacity: 0.95 });
 const HIGHLIGHT_TAG_GEOM = new THREE.PlaneGeometry(1.06, 0.26);
 
+const MAX_PRODUCT_CARD_TEX_CACHE = 128;
+interface RefCountedCanvasTex {
+  tex: THREE.CanvasTexture;
+  refs: number;
+}
+const productCardTexCache = new Map<string, RefCountedCanvasTex>();
+
+function evictOldestUnreferenced(cache: Map<string, RefCountedCanvasTex>, maxEntries: number): void {
+  if (cache.size <= maxEntries) return;
+  for (const [k, entry] of cache.entries()) {
+    if (cache.size <= maxEntries) break;
+    if (entry.refs <= 0) {
+      cache.delete(k);
+      entry.tex.dispose();
+    }
+  }
+}
+
+function getCachedProductCardTexture(key: string, createFn: () => THREE.CanvasTexture): THREE.CanvasTexture {
+  const hit = productCardTexCache.get(key);
+  if (hit) {
+    productCardTexCache.delete(key);
+    productCardTexCache.set(key, hit);
+    return hit.tex;
+  }
+  const tex = createFn();
+  productCardTexCache.set(key, { tex, refs: 0 });
+  evictOldestUnreferenced(productCardTexCache, MAX_PRODUCT_CARD_TEX_CACHE);
+  return tex;
+}
+
+function retainProductCardTexture(key: string): void {
+  const entry = productCardTexCache.get(key);
+  if (entry) entry.refs++;
+}
+
+function releaseProductCardTexture(key: string): void {
+  const entry = productCardTexCache.get(key);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  evictOldestUnreferenced(productCardTexCache, MAX_PRODUCT_CARD_TEX_CACHE);
+}
+
+const MAX_SIGN_TEX_CACHE = 64;
+const signTexCache = new Map<string, RefCountedCanvasTex>();
+
+function getCachedSignTexture(key: string, createFn: () => THREE.CanvasTexture): THREE.CanvasTexture {
+  const hit = signTexCache.get(key);
+  if (hit) {
+    signTexCache.delete(key);
+    signTexCache.set(key, hit);
+    return hit.tex;
+  }
+  const tex = createFn();
+  signTexCache.set(key, { tex, refs: 0 });
+  evictOldestUnreferenced(signTexCache, MAX_SIGN_TEX_CACHE);
+  return tex;
+}
+
+function retainSignTexture(key: string): void {
+  const entry = signTexCache.get(key);
+  if (entry) entry.refs++;
+}
+
+function releaseSignTexture(key: string): void {
+  const entry = signTexCache.get(key);
+  if (!entry) return;
+  entry.refs = Math.max(0, entry.refs - 1);
+  evictOldestUnreferenced(signTexCache, MAX_SIGN_TEX_CACHE);
+}
+
+const sharedSlotAccentMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getSharedSlotAccentMaterial(color: string): THREE.MeshStandardMaterial {
+  const key = (color || '#0ea5e9').toLowerCase();
+  const existing = sharedSlotAccentMatCache.get(key);
+  if (existing) return existing;
+  const mat = new THREE.MeshStandardMaterial({ color: key, roughness: 0.36, metalness: 0.22 });
+  sharedSlotAccentMatCache.set(key, mat);
+  return mat;
+}
+
+let cachedWarmupTex: THREE.DataTexture | null = null;
+export function createBoothMaterialWarmupGroup(): THREE.Group {
+  if (!cachedWarmupTex) {
+    cachedWarmupTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1, THREE.RGBAFormat);
+    cachedWarmupTex.needsUpdate = true;
+  }
+  const group = new THREE.Group();
+  group.add(new THREE.Mesh(SLOT_STAND_BASE_GEOM, getSharedSlotAccentMaterial('#0ea5e9')));
+  group.add(new THREE.Mesh(SLOT_CARD_FRAME_GEOM, HIGHLIGHT_OUTLINE_MAT));
+  const m1 = new THREE.MeshBasicMaterial({ map: cachedWarmupTex, toneMapped: false });
+  m1.userData.__v28WarmupTempMat = true;
+  const m2 = new THREE.MeshBasicMaterial({ map: cachedWarmupTex, transparent: true, alphaTest: 0.05, toneMapped: false });
+  m2.userData.__v28WarmupTempMat = true;
+  group.add(new THREE.Mesh(SLOT_CARD_PLANE_GEOM, m1));
+  group.add(new THREE.Mesh(SLOT_CARD_PLANE_GEOM, m2));
+  return group;
+}
+
+export function disposeBoothMaterialWarmupGroup(group: THREE.Group): void {
+  group.traverse((obj) => {
+    const mat = (obj as THREE.Mesh).material as THREE.Material | undefined;
+    if (mat && mat.userData?.__v28WarmupTempMat) {
+      mat.dispose();
+    }
+  });
+  group.clear();
+}
+
+export function getBoothTexCacheStats(): {
+  productCards: number;
+  productCardRefs: number;
+  signs: number;
+  signRefs: number;
+} {
+  let productCardRefs = 0;
+  for (const e of productCardTexCache.values()) productCardRefs += e.refs;
+  let signRefs = 0;
+  for (const e of signTexCache.values()) signRefs += e.refs;
+  return {
+    productCards: productCardTexCache.size,
+    productCardRefs,
+    signs: signTexCache.size,
+    signRefs,
+  };
+}
+
 const signFavTextureCache = new Map<string, THREE.CanvasTexture>();
 function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.CanvasTexture {
   const key = `${isFavorite ? '1' : '0'}_${hovered ? '1' : '0'}`;
@@ -523,62 +650,50 @@ const HighlightPulseDriver: React.FC<{ targetRef: React.RefObject<THREE.Group | 
   return null;
 };
 
-const MAX_PRODUCT_CARD_TEX_CACHE = 72;
-const productCardTextureCache = new Map<string, THREE.CanvasTexture>();
-
-function getOrCreateProductCardTexture(
-  cacheKey: string,
-  params: Parameters<typeof createArchitecturalProductDisplayTexture>[0]
-): THREE.CanvasTexture {
-  const cached = productCardTextureCache.get(cacheKey);
-  if (cached) {
-    // Refresh LRU order
-    productCardTextureCache.delete(cacheKey);
-    productCardTextureCache.set(cacheKey, cached);
-    return cached;
-  }
-  const tex = createArchitecturalProductDisplayTexture(params);
-  productCardTextureCache.set(cacheKey, tex);
-  if (productCardTextureCache.size > MAX_PRODUCT_CARD_TEX_CACHE) {
-    const oldestKey = productCardTextureCache.keys().next().value;
-    if (oldestKey !== undefined) {
-      const oldestTex = productCardTextureCache.get(oldestKey);
-      productCardTextureCache.delete(oldestKey);
-      oldestTex?.dispose();
-    }
-  }
-  return tex;
-}
-
 const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
   ({ spec, product, slotId, brandColor, isHighlighted = false, onSelect }) => {
     const [hovered, setHovered] = useState(false);
     const pulseGroupRef = useRef<THREE.Group>(null);
 
     const accentMat = useMemo(
-      () => new THREE.MeshStandardMaterial({ color: brandColor || '#0ea5e9', roughness: 0.36, metalness: 0.22 }),
+      () => getSharedSlotAccentMaterial(brandColor || '#0ea5e9'),
       [brandColor]
     );
-    useEffect(() => () => accentMat.dispose(), [accentMat]);
 
     const imagesKey = product?.images?.join('|') || '';
-    const cardTexture = useMemo(() => {
+    const cardCacheKey = useMemo(() => {
       if (!product) return null;
       const priceText =
         product.price > 0
           ? formatCurrency(product.price, product.currency || 'VND')
           : 'Liên hệ báo giá';
-      const cacheKey = `${product.id}|${product.name}|${priceText}|${imagesKey}|${brandColor || '#0ea5e9'}|${spec.displayStyle}`;
-      return getOrCreateProductCardTexture(cacheKey, {
-        name: product.name,
-        priceText,
-        imageUrl: product.images?.[0] || '',
-        fallbackImageUrls: (product.images || []).slice(1),
-        accentColor: brandColor || '#0ea5e9',
-        selected: false,
-        style: spec.displayStyle,
-      });
+      return `${product.id}|${product.name}|${priceText}|${imagesKey}|${brandColor || '#0ea5e9'}|${spec.displayStyle}`;
     }, [product, product?.id, product?.name, product?.price, product?.currency, imagesKey, brandColor, spec.displayStyle]);
+
+    const cardTexture = useMemo(() => {
+      if (!product || !cardCacheKey) return null;
+      const priceText =
+        product.price > 0
+          ? formatCurrency(product.price, product.currency || 'VND')
+          : 'Liên hệ báo giá';
+      return getCachedProductCardTexture(cardCacheKey, () =>
+        createArchitecturalProductDisplayTexture({
+          name: product.name,
+          priceText,
+          imageUrl: product.images?.[0] || '',
+          fallbackImageUrls: (product.images || []).slice(1),
+          accentColor: brandColor || '#0ea5e9',
+          selected: false,
+          style: spec.displayStyle,
+        })
+      );
+    }, [cardCacheKey, product, brandColor, spec.displayStyle]);
+
+    useEffect(() => {
+      if (!cardCacheKey) return;
+      retainProductCardTexture(cardCacheKey);
+      return () => releaseProductCardTexture(cardCacheKey);
+    }, [cardCacheKey]);
 
     // Empty slots render nothing so physical GLB counters/podiums/shelves stay clean (V27.5 parity)
     if (!product) return null;
@@ -724,29 +839,34 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       };
     }, [booth.archetypeId, booth.boothId]);
 
-    // Signage canvas texture (created only for Ring 0 & Ring 1; stable across Ring 1 <-> Ring 0 transitions)
+    // Signage canvas texture (created only for Ring 0 & Ring 1; ref-counted against LRU eviction)
     const showSign = lodTier !== 2;
     const boothNumber = Math.max(1, (Number.isFinite(booth.slotIndex) ? booth.slotIndex : 0) + 1);
+    const signKey = !showSign
+      ? null
+      : `${booth.boothId}|${boothNumber}|${booth.boothName}|${booth.companyName}|${booth.zoneCode}|${booth.color}|${booth.archetypeId}|${isVisited ? 1 : 0}|${booth.logoUrl || ''}`;
     const signTexture = useMemo(() => {
-      if (!showSign) return null;
-      return createBoothSignTexture(
-        booth.boothId,
-        boothNumber,
-        booth.boothName,
-        booth.companyName,
-        booth.zoneCode,
-        booth.color,
-        booth.archetypeId,
-        isVisited,
-        booth.logoUrl || ''
+      if (!signKey) return null;
+      return getCachedSignTexture(signKey, () =>
+        createBoothSignTexture(
+          booth.boothId,
+          boothNumber,
+          booth.boothName,
+          booth.companyName,
+          booth.zoneCode,
+          booth.color,
+          booth.archetypeId,
+          isVisited,
+          booth.logoUrl || ''
+        )
       );
-    }, [booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, showSign]);
+    }, [signKey, booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl]);
 
     useEffect(() => {
-      return () => {
-        signTexture?.dispose();
-      };
-    }, [signTexture]);
+      if (!signKey) return;
+      retainSignTexture(signKey);
+      return () => releaseSignTexture(signKey);
+    }, [signKey]);
 
     const favTexture = useMemo(() => {
       if (!showSign) return null;
@@ -773,6 +893,27 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
     const signY = signTheme.signY * instanceScale;
     const favScale = favHovered ? 1.1 : 1;
+
+    // Incremental 2->4->6 slot mount over 2 rAFs when entering lodTier 0 to avoid 6x CanvasTexture spike in 1 frame
+    const [visibleSlotCap, setVisibleSlotCap] = useState<number>(() => (lodTier === 0 ? 2 : 0));
+    useEffect(() => {
+      if (lodTier !== 0) {
+        setVisibleSlotCap(0);
+        return;
+      }
+      setVisibleSlotCap(2);
+      let raf2 = 0;
+      const raf1 = window.requestAnimationFrame(() => {
+        setVisibleSlotCap(4);
+        raf2 = window.requestAnimationFrame(() => {
+          setVisibleSlotCap(6);
+        });
+      });
+      return () => {
+        window.cancelAnimationFrame(raf1);
+        if (raf2) window.cancelAnimationFrame(raf2);
+      };
+    }, [lodTier]);
 
     return (
       <group
@@ -853,9 +994,9 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* 6 Archetype-Aligned Product Display Slots (Mounted in the SAME instanceScale group as GLB so every stand rests flush on its real counter/podium/shelf/niche!) */}
-        {lodTier === 0 && (
+        {lodTier === 0 && visibleSlotCap > 0 && (
           <group scale={[instanceScale, instanceScale, instanceScale]}>
-            {booth.slots.slice(0, 6).map((slot) => {
+            {booth.slots.slice(0, visibleSlotCap).map((slot) => {
               const spec = getV28BoothSlotSpec(booth.archetypeId, slot.slotId);
               const isSlotHighlighted = Boolean(
                 slot.product &&

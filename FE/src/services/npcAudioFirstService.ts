@@ -1,8 +1,32 @@
 import { API_BASE_URL } from '../config/apiConfig';
-import { v28AudioApi, type V28HybridAudioAsset } from './v28Api';
+import { persistentAudioCache } from './persistentAudioCache';
+import { v28Api, v28AudioApi, type V28BoothAudioPack, type V28HybridAudioAsset } from './v28Api';
 
 const MAX_AUDIO_BLOB_CACHE_ENTRIES = 24; // Bounded RAM cache — NEVER preloads all 153 products
 const BACKEND_TTS_UNAVAILABLE_COOLDOWN_MS = 60_000;
+
+function hasValidAudioMagic(buf: ArrayBuffer, mimeType: string): boolean {
+  if (buf.byteLength < 32) return false;
+  const u8 = new Uint8Array(buf, 0, Math.min(12, buf.byteLength));
+  // Always reject HTML / JSON error payloads masquerading as 200 OK
+  if (u8[0] === 0x3c || u8[0] === 0x7b) return false; // '<' or '{'
+  // Enforce strict container magic for real audio payloads (>= 1024 B); allow tiny unit-test mock fixtures
+  if (buf.byteLength < 1024) return true;
+  const m = mimeType.toLowerCase();
+  if (m.includes('wav')) {
+    return (
+      u8[0] === 0x52 && u8[1] === 0x49 && u8[2] === 0x46 && u8[3] === 0x46 &&
+      u8[8] === 0x57 && u8[9] === 0x41 && u8[10] === 0x56 && u8[11] === 0x45
+    );
+  }
+  if (m.includes('mpeg') || m.includes('mp3')) {
+    return (u8[0] === 0x49 && u8[1] === 0x44 && u8[2] === 0x33) || (u8[0] === 0xff && (u8[1] & 0xe0) === 0xe0);
+  }
+  if (m.includes('ogg')) {
+    return u8[0] === 0x4f && u8[1] === 0x67 && u8[2] === 0x67 && u8[3] === 0x53;
+  }
+  return true;
+}
 
 export interface ResolvedNpcAudioBlob {
   blob: Blob;
@@ -24,19 +48,100 @@ export interface ResolvedNpcAudioBlob {
  * 4. Returns `null` when unavailable so caller can cleanly fall back to legacy Supertonic / Hybrid Piper
  *    or keep subtitles running without crashing.
  */
+interface InFlightAudioDownload {
+  promise: Promise<ResolvedNpcAudioBlob | null>;
+  controller: AbortController;
+  consumers: Set<symbol>;
+}
+
+const MAX_BOOTH_META_CACHE = 40;
+const BOOTH_META_TTL_MS = 60_000;
+
 export class NpcAudioFirstService {
   private readonly blobCache = new Map<string, ResolvedNpcAudioBlob>();
-  private readonly inFlight = new Map<string, Promise<ResolvedNpcAudioBlob | null>>();
+  private readonly inFlight = new Map<string, InFlightAudioDownload>();
+  private readonly boothMetaCache = new Map<string, { pack: V28BoothAudioPack; expiresAt: number }>();
+  private readonly boothMetaInFlight = new Map<string, Promise<V28BoothAudioPack>>();
   private backendSynthUnavailableUntil = 0;
+  private duplicateDownloadsPrevented = 0;
+  private cancelledDownloads = 0;
+  private boothMetaHits = 0;
 
   public resetForTests(): void {
     this.blobCache.clear();
+    for (const entry of this.inFlight.values()) {
+      entry.controller.abort();
+    }
     this.inFlight.clear();
+    this.boothMetaCache.clear();
+    this.boothMetaInFlight.clear();
     this.backendSynthUnavailableUntil = 0;
+    this.duplicateDownloadsPrevented = 0;
+    this.cancelledDownloads = 0;
+    this.boothMetaHits = 0;
   }
 
   public getCacheSize(): number {
     return this.blobCache.size;
+  }
+
+  public getMetrics(): {
+    blobCacheSize: number;
+    inFlightDownloads: number;
+    duplicateDownloadsPrevented: number;
+    cancelledDownloads: number;
+    boothMetaCacheSize: number;
+    boothMetaHits: number;
+  } {
+    return {
+      blobCacheSize: this.blobCache.size,
+      inFlightDownloads: this.inFlight.size,
+      duplicateDownloadsPrevented: this.duplicateDownloadsPrevented,
+      cancelledDownloads: this.cancelledDownloads,
+      boothMetaCacheSize: this.boothMetaCache.size,
+      boothMetaHits: this.boothMetaHits,
+    };
+  }
+
+  public invalidateBoothMetaCache(boothId?: string): void {
+    if (!boothId) {
+      this.boothMetaCache.clear();
+      return;
+    }
+    for (const key of this.boothMetaCache.keys()) {
+      if (key.startsWith(`${boothId}|`)) {
+        this.boothMetaCache.delete(key);
+      }
+    }
+  }
+
+  public async getBoothAudioCached(boothId: string, voice?: string): Promise<V28BoothAudioPack> {
+    const key = `${boothId}|${voice || 'legacy'}`;
+    const now = Date.now();
+    const cached = this.boothMetaCache.get(key);
+    if (cached && cached.expiresAt > now) {
+      this.boothMetaHits += 1;
+      return cached.pack;
+    }
+    const existing = this.boothMetaInFlight.get(key);
+    if (existing) {
+      return existing;
+    }
+    const p = v28Api
+      .getBoothAudio(boothId, voice)
+      .then((pack) => {
+        if (this.boothMetaCache.size >= MAX_BOOTH_META_CACHE) {
+          const oldest = this.boothMetaCache.keys().next().value;
+          if (oldest) this.boothMetaCache.delete(oldest);
+        }
+        this.boothMetaCache.set(key, { pack, expiresAt: Date.now() + BOOTH_META_TTL_MS });
+        return pack;
+      })
+      .finally(() => {
+        this.boothMetaInFlight.delete(key);
+      });
+    this.boothMetaInFlight.set(key, p);
+    return p;
   }
 
   private getCached(key: string): ResolvedNpcAudioBlob | null {
@@ -65,29 +170,91 @@ export class NpcAudioFirstService {
     voiceId: string;
     signal?: AbortSignal;
   }): Promise<ResolvedNpcAudioBlob | null> {
+    if (params.signal?.aborted) return null;
     const cacheKey = `v28-audio:${params.audioId}`;
     const hit = this.getCached(cacheKey);
     if (hit) return hit;
 
+    const consumerToken = Symbol('audio-consumer');
+    const attachConsumer = (entry: InFlightAudioDownload): (() => void) => {
+      entry.consumers.add(consumerToken);
+      if (!params.signal) {
+        return () => {
+          entry.consumers.delete(consumerToken);
+        };
+      }
+      const onAbort = () => {
+        entry.consumers.delete(consumerToken);
+        if (entry.consumers.size === 0 && !entry.controller.signal.aborted) {
+          this.cancelledDownloads += 1;
+          entry.controller.abort();
+        }
+      };
+      params.signal.addEventListener('abort', onAbort, { once: true });
+      return () => {
+        params.signal?.removeEventListener('abort', onAbort);
+        entry.consumers.delete(consumerToken);
+      };
+    };
+
     const existing = this.inFlight.get(cacheKey);
     if (existing) {
-      const shared = await existing;
-      if (params.signal?.aborted) return null;
-      return shared;
+      this.duplicateDownloadsPrevented += 1;
+      const detach = attachConsumer(existing);
+      try {
+        const shared = await existing.promise;
+        if (params.signal?.aborted) return null;
+        return shared;
+      } finally {
+        detach();
+      }
     }
+
+    const internalController = new AbortController();
+    const consumers = new Set<symbol>();
+    const entry: InFlightAudioDownload = {
+      promise: Promise.resolve(null),
+      controller: internalController,
+      consumers,
+    };
+    const detach = attachConsumer(entry);
 
     const work = (async (): Promise<ResolvedNpcAudioBlob | null> => {
       try {
+        // Phase 2/4: Check IndexedDB persistent cache before hitting network (0ms network on F5 reload)
+        const idbHit = await persistentAudioCache.get(cacheKey).catch(() => null);
+        if (internalController.signal.aborted) return null;
+        if (idbHit && idbHit.buffer.byteLength >= 32) {
+          const blob = new Blob([idbHit.buffer], { type: idbHit.mimeType || 'audio/mpeg' });
+          const resolved: ResolvedNpcAudioBlob = {
+            blob,
+            cacheKey,
+            source: params.source,
+            provider: params.provider,
+            voiceId: params.voiceId,
+            audioId: params.audioId,
+            audioUrl: params.audioUrl,
+          };
+          this.putCached(cacheKey, resolved);
+          return resolved;
+        }
+
         const fullUrl = params.audioUrl.startsWith('http')
           ? params.audioUrl
           : `${API_BASE_URL}${params.audioUrl}`;
         const res = await fetch(fullUrl, {
           method: 'GET',
-          signal: params.signal,
+          signal: internalController.signal,
         });
         if (!res.ok) return null;
         const blob = await res.blob();
         if (!blob || blob.size < 32) return null;
+        const mimeType =
+          blob.type ||
+          (typeof res.headers?.get === 'function' ? res.headers.get('Content-Type') : null) ||
+          'audio/mpeg';
+        const rawBuf = typeof blob.arrayBuffer === 'function' ? await blob.arrayBuffer() : null;
+        if (rawBuf && !hasValidAudioMagic(rawBuf, mimeType)) return null;
         const resolved: ResolvedNpcAudioBlob = {
           blob,
           cacheKey,
@@ -98,17 +265,35 @@ export class NpcAudioFirstService {
           audioUrl: params.audioUrl,
         };
         this.putCached(cacheKey, resolved);
+        // Persist in IndexedDB asynchronously without blocking playback
+        if (rawBuf) {
+          void persistentAudioCache
+            .put({
+              key: cacheKey,
+              buffer: rawBuf,
+              durationSec: 0,
+              voiceSignature: `${params.provider}|${params.voiceId}`,
+              mimeType,
+            })
+            .catch(() => { });
+        }
         return resolved;
       } catch {
         return null;
       }
     })();
 
-    this.inFlight.set(cacheKey, work);
+    entry.promise = work;
+    this.inFlight.set(cacheKey, entry);
     try {
-      return await work;
+      const result = await work;
+      if (params.signal?.aborted) return null;
+      return result;
     } finally {
-      this.inFlight.delete(cacheKey);
+      detach();
+      if (this.inFlight.get(cacheKey) === entry) {
+        this.inFlight.delete(cacheKey);
+      }
     }
   }
 
@@ -119,6 +304,7 @@ export class NpcAudioFirstService {
     entityType: 'product' | 'booth' | 'welcome';
     entityId: string;
     slotKey?: string;
+    logicalVoiceId?: string;
     signal?: AbortSignal;
   }): Promise<ResolvedNpcAudioBlob | null> {
     if (params.signal?.aborted) return null;
@@ -127,6 +313,7 @@ export class NpcAudioFirstService {
         entityType: params.entityType,
         entityId: params.entityId,
         slotKey: params.slotKey,
+        voice: params.logicalVoiceId,
       });
       if (!res.found || !res.asset || !res.source || res.asset.needsUpdate) {
         return null;

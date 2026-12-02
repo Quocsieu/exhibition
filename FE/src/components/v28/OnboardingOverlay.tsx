@@ -6,6 +6,9 @@ import {
   type V28OnboardingStep,
 } from '../../services/v28OnboardingStateMachine';
 import { piperBrowserTts } from '../../services/hybridTtsAdapter';
+import { globalVoiceManager } from '../../services/globalVoiceManager';
+import { npcAudioFirstService } from '../../services/npcAudioFirstService';
+import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
 import { V28SvgIcon, type V28IconName } from './V28SvgIcon';
 
 export interface OnboardingOverlayProps {
@@ -46,6 +49,9 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
 
   const stopGuideVoice = () => {
     try {
+      if (globalVoiceManager.isDualVoiceStrictMode()) {
+        npcWebAudioPlayer.stop();
+      }
       if (audioRef.current) {
         audioRef.current.pause();
         audioRef.current.src = '';
@@ -120,6 +126,25 @@ export const OnboardingOverlay: React.FC<OnboardingOverlayProps> = ({
     stopGuideVoice();
     void (async () => {
       try {
+        if (globalVoiceManager.isDualVoiceStrictMode()) {
+          if (state.step !== 'welcome') return;
+          npcWebAudioPlayer.unlockFromUserGesture();
+          const voice = globalVoiceManager.getSelectedVoice();
+          const resolved = await npcAudioFirstService.tryResolvePreexistingEntityAudio({
+            entityType: 'welcome',
+            entityId: 'welcome',
+            slotKey: 'welcome',
+            logicalVoiceId: voice,
+            signal: ac.signal,
+          });
+          if (cancelled || !resolved || !npcWebAudioPlayer.isSupported()) return;
+          await npcWebAudioPlayer.playBlob(resolved.cacheKey, resolved.blob, {
+            signal: ac.signal,
+            muted: false,
+            onStartPlayback: () => {},
+          });
+          return;
+        }
         const res = await piperBrowserTts.synthesizeNormalizedChunk({
           normalizedText: body,
           priority: 'low',
