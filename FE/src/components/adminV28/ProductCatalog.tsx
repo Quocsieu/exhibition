@@ -180,9 +180,10 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
       .then((res) => {
         setOwnerStatus(res.state);
         setExhibitionId(res.exhibitionId || '');
-        if (res.state === 'bound' && res.company) {
-          setOwnerCompany(res.company);
-          setCompanyId(res.company.id);
+        const activeComp = res.latestDraftCompany || res.company;
+        if (res.state === 'bound' && activeComp) {
+          setOwnerCompany(activeComp);
+          setCompanyId(activeComp.id);
         } else {
           setOwnerCompany(null);
           setCompanyId('');

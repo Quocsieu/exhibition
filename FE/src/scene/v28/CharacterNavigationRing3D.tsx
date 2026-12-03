@@ -143,9 +143,10 @@ const BoothIndicatorItem: React.FC<{
 
   const quantizedDist = item.distanceM >= 10 ? Math.round(item.distanceM / 5) * 5 : Math.max(1, Math.round(item.distanceM / 2) * 2);
   const accentHex = isActiveTarget ? '#fbbf24' : hovered ? '#7dd3fc' : '#38bdf8';
+  const pillLabel = (item.booth?.category || '').trim() || item.companyName;
   const labelTex = useMemo(
-    () => createPillTexture(item.boothLabel, item.companyName, `${quantizedDist}m`, accentHex, false),
-    [item.boothLabel, item.companyName, quantizedDist, accentHex]
+    () => createPillTexture(item.boothLabel, pillLabel, `${quantizedDist}m`, accentHex, false),
+    [item.boothLabel, pillLabel, quantizedDist, accentHex]
   );
   useEffect(() => () => labelTex.dispose(), [labelTex]);
   useEffect(() => {

@@ -694,9 +694,12 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             position: 'fixed',
             top: isMobileUi ? 'max(10px, env(safe-area-inset-top, 10px))' : 14,
             right: isMobileUi ? 'max(10px, env(safe-area-inset-right, 10px))' : 14,
+            maxWidth: isMobileUi ? 'calc(100vw - 20px)' : undefined,
             zIndex: 28,
             pointerEvents: 'none',
             display: 'flex',
+            flexWrap: isMobileUi ? 'wrap' : 'nowrap',
+            justifyContent: 'flex-end',
             alignItems: 'flex-start',
             gap: isMobileUi ? 6 : 8,
           }}
@@ -1490,7 +1493,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
           style={{
             pointerEvents: 'none',
             position: 'fixed',
-            top: isMobileLandscape ? 10 : 102,
+            top: isMobileLandscape ? 10 : undefined,
+            bottom: isMobileLandscape ? undefined : 76,
             left: isMobileLandscape ? 12 : '50%',
             transform: isMobileLandscape ? 'none' : 'translateX(-50%)',
             zIndex: 20,

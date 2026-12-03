@@ -1,0 +1,12 @@
+# GRAND EXPO V28 — PHASE 13 ISSUE CLOSURE MATRIX
+
+| Issue | Severity | Root Cause | Files Changed | Targeted / Browser Evidence | Status |
+|---|---|---|---|---|---|
+| **UX-01** | P1 | `v28-top-right-hud-cluster` thiếu `flexWrap` & `maxWidth` trên mobile `< 420px`; touch hint `top: 102` đè cổng chào. | `FE/src/components/v28/DynamicWorldHud.tsx` | `390×844`: `draftBadgeLeft: -68 → +58`; `360×800`: `-98 → +28`; `04_after_mobile_390x844.png` | **FIXED** |
+| **UX-02** | P2 | `InteractiveMap2D` không phân biệt gian có `0` SP; watermark `KHU A..H` `fontSize: 7.6` bị ô số che. | `FE/src/components/v28/InteractiveMap2D.tsx` | `occupied: 27, empty: 21, total: 48`; `02_after_2d_map_empty_vs_occupied.png` | **FIXED** |
+| **UX-03** | P2 | `GET /company` & `resolveActiveOwnerCompany` chỉ lấy Published owner; `AudioManagementPanel` lấy job `paused` cũ thay vì job `completed` mới nhất. | `BE/src/routes/v28Routes.ts`, `FE/src/services/v28Api.ts`, `FE/src/pages/AdminV28Page.tsx`, `FE/src/components/adminV28/ProductCatalog.tsx`, `FE/src/components/adminV28/AudioManagementPanel.tsx`, `BE/src/__tests__/v28Phase13UxPolish.test.ts` | `v28Phase13UxPolish.test.ts` PASS; `06_after_admin_products_144.png`, `07_after_admin_audio_completed.png` | **FIXED** |
+| **UX-04** | P2 | `DynamicWorldHud` chủ đích không auto-popup `<OnboardingOverlay>` (`v28HudAndMinimap.test.ts` assert); replay vẫn có trong menu `⋯`. | *(none)* | `v28HudAndMinimap.test.ts` PASS | **EXPECTED_BEHAVIOR** |
+| **UX-05** | P2 | `CharacterNavigationRing3D` hiển thị `item.companyName` thay vì `item.booth.category`. | `FE/src/scene/v28/CharacterNavigationRing3D.tsx` | `01_after_spawn_pills.png` (`D#20 Du lịch`, `H#44 Startup...`) | **FIXED** |
+| **UX-06** | P2 | URL logo `trienlamso.vn/client-assets/images/logo.png` upstream không trả `image/*` nên `logo-proxy` trả `422` và FE fallback monogram `TL` đúng chính sách bảo mật. | *(none)* | `05_booth_focus.png` (`TL` fallback), SSRF/MIME policy preserved | **EXPECTED_BEHAVIOR** |
+| **UX-07** | P3 | Ảnh 6 slot chỉ bắt đầu tải khi `SlotStand` mount lúc teleport vào gian. | `FE/src/pages/DynamicExhibitionPage.tsx` | `warmBoothProductImages` preload 6 ảnh khi navigate/focus; `03_after_booth_focus.png` | **FIXED** |
+| **UX-08** | P3 | Số `10.16s` ở Phase 12 gồm `waitForTimeout(3500)` + video overhead; cold load thực tế đạt `1,886ms` median. | *(none)* | `cold_warm_baseline.json` (5× cold `1,886ms` median, 5× warm `2,008ms` median) | **EXPECTED_BEHAVIOR** |

@@ -173,8 +173,12 @@ describe('Phase 4 — Audio Migration (Export / Dry-Run / Idempotent Import / Ze
     fs.mkdirSync(path.join(dstDir, 'audio'), { recursive: true });
 
     const { db: srcDb, storage: srcStorage } = seedSourceWithDualVoice(srcDir, 4);
-    const exp = await exportGeminiDualVoicePackage({ db: srcDb, storage: srcStorage, outputDir: pkgDir });
-    srcDb.close();
+    let exp: Awaited<ReturnType<typeof exportGeminiDualVoicePackage>>;
+    try {
+      exp = await exportGeminiDualVoicePackage({ db: srcDb, storage: srcStorage, outputDir: pkgDir });
+    } finally {
+      srcDb.close();
+    }
 
     // Verify 8 Gemini MP3 exported (legacy WAV excluded)
     expect(exp.exportedCount).toBe(8);
@@ -286,14 +290,17 @@ describe('Phase 4 — Audio Migration (Export / Dry-Run / Idempotent Import / Ze
 
     // Simulated Backend restart: reopen DB & storage -> still 8/8 READY, 0 TTS calls
     const reopenedDb = new V28CatalogDatabase(path.join(dstDir, 'dest.db'));
-    const reopenedCache = new V28AudioCacheService(reopenedDb, new LocalAudioStorageAdapter(path.join(dstDir, 'audio')), ttsSvc);
-    const reopenedApproval = new V28VoiceApprovalService(reopenedDb, reopenedCache);
-    const reopenedBatch = new V28AudioBatchManager(reopenedDb, reopenedCache, reopenedApproval);
-    const estAfterRestart = reopenedBatch.estimateDualVoiceProducts({ companyId: dstComp.id });
-    expect(estAfterRestart.northReady).toBe(4);
-    expect(estAfterRestart.southReady).toBe(4);
-    expect(estAfterRestart.totalTargets).toBe(0);
-    reopenedDb.close();
+    try {
+      const reopenedCache = new V28AudioCacheService(reopenedDb, new LocalAudioStorageAdapter(path.join(dstDir, 'audio')), ttsSvc);
+      const reopenedApproval = new V28VoiceApprovalService(reopenedDb, reopenedCache);
+      const reopenedBatch = new V28AudioBatchManager(reopenedDb, reopenedCache, reopenedApproval);
+      const estAfterRestart = reopenedBatch.estimateDualVoiceProducts({ companyId: dstComp.id });
+      expect(estAfterRestart.northReady).toBe(4);
+      expect(estAfterRestart.southReady).toBe(4);
+      expect(estAfterRestart.totalTargets).toBe(0);
+    } finally {
+      reopenedDb.close();
+    }
 
     expect(geminiSpy).toHaveBeenCalledTimes(0);
   });
@@ -302,11 +309,15 @@ describe('Phase 4 — Audio Migration (Export / Dry-Run / Idempotent Import / Ze
     const srcDir = path.join(tmpRoot, 'neg_src');
     const pkgDir = path.join(tmpRoot, 'neg_pkg');
     const { db: srcDb, storage: srcStorage } = seedSourceWithDualVoice(srcDir, 1);
-    const exp = await exportGeminiDualVoicePackage({ db: srcDb, storage: srcStorage, outputDir: pkgDir });
-    srcDb.close();
+    try {
+      await exportGeminiDualVoicePackage({ db: srcDb, storage: srcStorage, outputDir: pkgDir });
+    } finally {
+      srcDb.close();
+    }
 
     const negDb = new V28CatalogDatabase(path.join(tmpRoot, 'neg_dst.db'));
-    const compA = negDb.createCompany({ name: 'Owner A', status: 'active' });
+    try {
+      const compA = negDb.createCompany({ name: 'Owner A', status: 'active' });
     const compB = negDb.createCompany({ name: 'Owner B', status: 'active' });
     const storage = new LocalAudioStorageAdapter(path.join(tmpRoot, 'neg_audio'));
 
@@ -324,11 +335,34 @@ describe('Phase 4 — Audio Migration (Export / Dry-Run / Idempotent Import / Ze
     travManifest.items[0].relativePath = '../secret.mp3';
     const symTarget = path.join(tmpRoot, 'sym_target.mp3');
     fs.writeFileSync(symTarget, mp3Fixture);
-    fs.unlinkSync(path.join(travPkg, travManifest.items[1].relativePath));
-    fs.symlinkSync(symTarget, path.join(travPkg, travManifest.items[1].relativePath));
+    const symLinkPath = path.join(travPkg, travManifest.items[1].relativePath);
+    const resolvedSymLinkPath = path.resolve(symLinkPath);
+    let lstatSpy: ReturnType<typeof vi.spyOn> | null = null;
+    try {
+      fs.unlinkSync(symLinkPath);
+      fs.symlinkSync(symTarget, symLinkPath);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== 'EPERM') {
+        throw err;
+      }
+      // Windows non-admin lacks SeCreateSymbolicLinkPrivilege for file symlinks:
+      // keep a regular file and simulate symlink metadata on lstatSync to verify security logic.
+      fs.writeFileSync(symLinkPath, mp3Fixture);
+      const realLstatSync = fs.lstatSync.bind(fs);
+      lstatSpy = vi.spyOn(fs, 'lstatSync').mockImplementation((p: fs.PathLike, opts?: fs.StatOptions) => {
+        if (path.resolve(String(p)) === resolvedSymLinkPath) {
+          return { isSymbolicLink: () => true } as fs.Stats;
+        }
+        return realLstatSync(p, opts as never) as fs.Stats;
+      });
+    }
     fs.writeFileSync(path.join(travPkg, 'manifest.json'), JSON.stringify(travManifest));
-    const travDry = await dryRunImportAudioPackage({ db: negDb, storage, packageDir: travPkg });
-    expect(travDry.counts.INVALID_AUDIO).toBe(2);
+    try {
+      const travDry = await dryRunImportAudioPackage({ db: negDb, storage, packageDir: travPkg });
+      expect(travDry.counts.INVALID_AUDIO).toBe(2);
+    } finally {
+      lstatSpy?.mockRestore();
+    }
 
     // 3. Checksum mismatch & corrupt MP3
     const chkPkg = path.join(tmpRoot, 'chk_pkg');
@@ -467,7 +501,8 @@ describe('Phase 4 — Audio Migration (Export / Dry-Run / Idempotent Import / Ze
     const healed = await tiered.get('test_blob.mp3');
     expect(healed?.equals(mp3Fixture)).toBe(true);
     expect(fs.existsSync(path.join(tieredDir, 'test_blob.mp3'))).toBe(true);
-
-    negDb.close();
+    } finally {
+      negDb.close();
+    }
   });
 });

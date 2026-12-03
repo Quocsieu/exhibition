@@ -91,10 +91,11 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
       } else {
         setWorldLoadError(true);
       }
-      if (ownerRes?.company) {
-        setSelectedCompanyId(ownerRes.company.id);
-        setBoundOwnerName(ownerRes.company.name);
-        setBoundOwnerLogoUrl(ownerRes.company.logoUrl || worldRes?.world?.ownerCompany?.logoUrl || '');
+      if (ownerRes?.latestDraftCompany || ownerRes?.company) {
+        const workingCompany = ownerRes.latestDraftCompany || ownerRes.company!;
+        setSelectedCompanyId(workingCompany.id);
+        setBoundOwnerName(workingCompany.name);
+        setBoundOwnerLogoUrl(workingCompany.logoUrl || worldRes?.world?.ownerCompany?.logoUrl || '');
         setLogoLoadFailed(false);
       } else if (worldRes?.world?.ownerCompany) {
         setBoundOwnerName(worldRes.world.ownerCompany.name || '');

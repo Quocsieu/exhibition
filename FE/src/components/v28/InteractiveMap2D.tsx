@@ -966,10 +966,10 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   y={zr.cy}
                   textAnchor="middle"
                   dominantBaseline="middle"
-                  fontSize={7.6}
+                  fontSize={4.6}
                   fontWeight="900"
-                  letterSpacing="0.3"
-                  fill={activeZone ? '#7dd3fc' : '#94a3b8'}
+                  letterSpacing="0.15"
+                  fill={activeZone ? '#7dd3fc' : 'rgba(148, 163, 184, 0.72)'}
                   pointerEvents="none"
                 >
                   KHU {z.code}
@@ -985,6 +985,8 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
             const isSelected = selectedBoothId === booth.boothId;
             const isHovered = hoveredBoothId === booth.boothId;
             const isFilteredIn = filteredBoothIdSet.has(booth.boothId);
+            const productCount = booth.slots.filter((s) => Boolean(s.product)).length;
+            const isEmptyBooth = productCount === 0;
             const styleSpec = resolveMapBoothVisualStyle({
               isVisited,
               isSelected,
@@ -999,10 +1001,11 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                 key={booth.boothId}
                 role="button"
                 tabIndex={0}
-                aria-label={`Gian #${boothNumber} - ${booth.companyName || booth.boothName} - ${isVisited ? 'Đã tham quan' : 'Chưa tham quan'}${isFavorite ? ' - Yêu thích' : ''} - Nhấn để đi tới`}
+                aria-label={`Gian #${boothNumber} - ${booth.companyName || booth.boothName}${isEmptyBooth ? ' - Gian trống' : ` - ${productCount} sản phẩm`} - ${isVisited ? 'Đã tham quan' : 'Chưa tham quan'}${isFavorite ? ' - Yêu thích' : ''} - Nhấn để đi tới`}
                 data-testid={`v28-map-booth-${boothNumber}`}
                 data-booth-id={booth.boothId}
                 data-booth-number={boothNumber}
+                data-empty={isEmptyBooth ? 'true' : 'false'}
                 data-visited={isVisited ? 'true' : 'false'}
                 data-favorite={isFavorite ? 'true' : 'false'}
                 data-selected={isSelected ? 'true' : 'false'}
@@ -1041,10 +1044,11 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   width={footprint.width}
                   height={footprint.height}
                   rx={0.95}
-                  fill={styleSpec.fill}
-                  fillOpacity={styleSpec.fillOpacity}
-                  stroke={styleSpec.stroke}
+                  fill={isEmptyBooth && !isSelected ? '#0f172a' : styleSpec.fill}
+                  fillOpacity={isEmptyBooth && !isSelected ? 0.32 : styleSpec.fillOpacity}
+                  stroke={isEmptyBooth && !isSelected ? '#475569' : styleSpec.stroke}
                   strokeWidth={styleSpec.strokeWidth}
+                  strokeDasharray={isEmptyBooth && !isSelected ? '1.1 0.9' : undefined}
                 />
                 <text
                   x={footprint.cx}
@@ -1053,7 +1057,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   dominantBaseline="central"
                   fontSize={labelFontSize}
                   fontWeight="900"
-                  fill={styleSpec.textFill}
+                  fill={isEmptyBooth && !isSelected ? '#64748b' : styleSpec.textFill}
                   paintOrder={styleSpec.textStroke === 'none' ? undefined : 'stroke'}
                   stroke={styleSpec.textStroke === 'none' ? undefined : styleSpec.textStroke}
                   strokeWidth={styleSpec.textStroke === 'none' ? undefined : labelFontSize * 0.16}

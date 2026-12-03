@@ -1,6 +1,12 @@
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import {
+  globalOriginRateLimiter,
+  OriginRateLimitError,
+  parseRetryAfterSec,
+  type OriginRateLimiter,
+} from './originRateLimiter.js';
+import {
   type CreateProductInput,
   type ExtractedProductDraft,
   CreateProductInputSchema,
@@ -30,27 +36,31 @@ export class ExternalFetchError extends Error {
   readonly code: ExternalFetchErrorCode;
   readonly statusCode?: number;
   readonly bytesRead?: number;
+  readonly retryAfterSec?: number | null;
 
   constructor(
     message: string,
     code: ExternalFetchErrorCode,
-    opts?: { statusCode?: number; bytesRead?: number }
+    opts?: { statusCode?: number; bytesRead?: number; retryAfterSec?: number | null }
   ) {
     super(message);
     this.name = 'ExternalFetchError';
     this.code = code;
     this.statusCode = opts?.statusCode;
     this.bytesRead = opts?.bytesRead;
+    this.retryAfterSec = opts?.retryAfterSec ?? null;
   }
 }
 
 export interface CrawlBudget {
   totalBytesRead: number;
   maxTotalBytes: number;
+  outboundRequests?: number;
+  maxOutboundRequests?: number;
 }
 
-export function createCrawlBudget(maxTotalBytes = MAX_TOTAL_CRAWL_BYTES): CrawlBudget {
-  return { totalBytesRead: 0, maxTotalBytes };
+export function createCrawlBudget(maxTotalBytes = MAX_TOTAL_CRAWL_BYTES, maxOutboundRequests?: number): CrawlBudget {
+  return { totalBytesRead: 0, maxTotalBytes, outboundRequests: 0, maxOutboundRequests };
 }
 
 function looksLikeCaptchaOrBotChallenge(html: string): boolean {
@@ -60,8 +70,12 @@ function looksLikeCaptchaOrBotChallenge(html: string): boolean {
     sample.includes('challenges.cloudflare.com/turnstile') ||
     sample.includes('just a moment...') ||
     sample.includes('checking your browser before accessing') ||
+    sample.includes('checking if the site connection is secure') ||
     sample.includes('verify you are human') ||
-    sample.includes('g-recaptcha') && sample.includes('captcha') && sample.length < 15_000
+    sample.includes('/__mbws_challenge/verify') ||
+    sample.includes('đang kiểm tra kết nối an toàn') ||
+    sample.includes('xác minh bạn là con người') ||
+    (sample.includes('g-recaptcha') && sample.includes('captcha') && sample.length < 15_000)
   );
 }
 
@@ -253,6 +267,8 @@ export async function fetchExternalText(
     allowedContentTypes?: string[];
     checkCaptcha?: boolean;
     resourceLabel?: string;
+    rateLimiter?: OriginRateLimiter;
+    signal?: AbortSignal;
   }
 ): Promise<{
   text: string;
@@ -265,19 +281,49 @@ export async function fetchExternalText(
   const resourceLabel = options?.resourceLabel || 'trang web';
   const accept = options?.accept || 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5';
   const allowedContentTypes = options?.allowedContentTypes ?? ['text/html', 'application/xhtml+xml'];
+  const rateLimiter = options?.rateLimiter ?? globalOriginRateLimiter;
 
   let currentUrl = initialUrl;
 
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+    if (
+      budget &&
+      typeof budget.maxOutboundRequests === 'number' &&
+      budget.maxOutboundRequests > 0 &&
+      (budget.outboundRequests ?? 0) >= budget.maxOutboundRequests
+    ) {
+      throw new ExternalFetchError(
+        `Đã chạm giới hạn số lượt gửi request (${budget.maxOutboundRequests}) cho phiên quét này.`,
+        'TOTAL_BUDGET_LIMIT'
+      );
+    }
+
     const { url: validatedUrl, pinnedIp, pinnedFamily } = await validateExternalUrlSafetyWithIp(currentUrl);
+    let releasePermit: (() => void) | null = null;
+    try {
+      releasePermit = await rateLimiter.acquire(validatedUrl.origin, options?.signal);
+    } catch (rlErr) {
+      if (rlErr instanceof OriginRateLimitError) {
+        throw new ExternalFetchError(rlErr.message, rlErr.code, {
+          statusCode: rlErr.statusCode,
+          retryAfterSec: rlErr.retryAfterSec,
+        });
+      }
+      throw rlErr;
+    }
+    if (budget) {
+      budget.outboundRequests = (budget.outboundRequests ?? 0) + 1;
+    }
     const pinned = await createPinnedDispatcher(pinnedIp, pinnedFamily);
 
     let response: Response;
     try {
+      const timeoutSig = AbortSignal.timeout(FETCH_TIMEOUT_MS);
+      const combinedSig = options?.signal ? AbortSignal.any([options.signal, timeoutSig]) : timeoutSig;
       const fetchOpts: RequestInit & { dispatcher?: unknown } = {
         method: 'GET',
         redirect: 'manual',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal: combinedSig,
         headers: {
           'User-Agent': 'VirtualExpo25D-ProductImporter/1.0 (+https://example.com)',
           Accept: accept,
@@ -289,6 +335,7 @@ export async function fetchExternalText(
       response = await fetch(validatedUrl.toString(), fetchOpts);
     } catch (err) {
       await pinned.close();
+      releasePermit();
       const e = err as Error;
       if (e?.name === 'TimeoutError' || e?.name === 'AbortError' || /timeout|aborted/i.test(e?.message || '')) {
         throw new ExternalFetchError(
@@ -301,6 +348,8 @@ export async function fetchExternalText(
       // Close pinned agent after response headers are received (stream keeps socket alive until done)
       void pinned.close();
     }
+
+    try {
 
     if (response.status >= 300 && response.status < 400) {
       const location = response.headers.get('location');
@@ -327,11 +376,12 @@ export async function fetchExternalText(
     }
 
     if (response.status === 429) {
-      throw new ExternalFetchError(
-        'Website nguồn giới hạn tần suất truy cập (HTTP 429 Too Many Requests). Vui lòng thử lại sau ít phút hoặc dùng Excel.',
-        'HTTP_429',
-        { statusCode: 429 }
-      );
+      const rawRetry = response.headers.get('retry-after')?.trim() || null;
+      const retryAfterSec = parseRetryAfterSec(rawRetry);
+      const retryNote = rawRetry ? ` (Retry-After: ${rawRetry})` : '';
+      const msg = `Website nguồn giới hạn tần suất truy cập (HTTP 429 Too Many Requests)${retryNote}. Vui lòng thử lại sau ít phút hoặc dùng Excel.`;
+      rateLimiter.markBlocked(validatedUrl.origin, 'HTTP_429', msg, retryAfterSec);
+      throw new ExternalFetchError(msg, 'HTTP_429', { statusCode: 429, retryAfterSec });
     }
 
     if (!response.ok) {
@@ -426,14 +476,16 @@ export async function fetchExternalText(
 
     const text = new TextDecoder('utf-8').decode(combined);
     if (options?.checkCaptcha !== false && looksLikeCaptchaOrBotChallenge(text)) {
-      throw new ExternalFetchError(
-        'Website nguồn đang bật cơ chế chống bot / CAPTCHA nên không thể trích xuất tự động. Vui lòng nhập URL sản phẩm cụ thể hoặc dùng Excel.',
-        'CAPTCHA_BLOCKED',
-        { bytesRead: totalBytes }
-      );
+      const msg =
+        'Website nguồn đang bật cơ chế chống bot / CAPTCHA nên không thể trích xuất tự động. Vui lòng nhập URL sản phẩm cụ thể hoặc dùng Excel.';
+      rateLimiter.markBlocked(validatedUrl.origin, 'CAPTCHA_BLOCKED', msg, null);
+      throw new ExternalFetchError(msg, 'CAPTCHA_BLOCKED', { bytesRead: totalBytes });
     }
 
     return { text, finalUrl: validatedUrl.toString(), bytesRead: totalBytes, contentType };
+    } finally {
+      releasePermit();
+    }
   }
 
   throw new ExternalFetchError('Không thể tải nội dung từ URL.', 'HTTP_ERROR');
@@ -441,7 +493,7 @@ export async function fetchExternalText(
 
 export async function fetchExternalProductHtml(
   initialUrl: string,
-  options?: { maxBytes?: number; budget?: CrawlBudget }
+  options?: { maxBytes?: number; budget?: CrawlBudget; rateLimiter?: OriginRateLimiter; signal?: AbortSignal }
 ): Promise<{
   html: string;
   finalUrl: string;
@@ -454,6 +506,8 @@ export async function fetchExternalProductHtml(
     allowedContentTypes: ['text/html', 'application/xhtml+xml'],
     checkCaptcha: true,
     resourceLabel: 'trang web',
+    rateLimiter: options?.rateLimiter,
+    signal: options?.signal,
   });
   return { html: res.text, finalUrl: res.finalUrl, bytesRead: res.bytesRead };
 }

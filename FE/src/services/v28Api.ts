@@ -273,6 +273,10 @@ export interface V28OwnerCompanyState {
   exhibitionName: string | null;
   company: (V28Company & { boothCount: number; productCount: number }) | null;
   currentPublishedOwnerId: string | null;
+  latestDraftVersionId?: string | null;
+  latestDraftVersionNumber?: number | null;
+  latestDraftOwnerCompanyId?: string | null;
+  latestDraftCompany?: (V28Company & { boothCount: number; productCount: number }) | null;
   candidateCompanies: Array<V28Company & { boothCount: number; productCount: number }>;
 }
 
@@ -818,6 +822,7 @@ export const v28Api = {
           | 'DISCOVERY_COMPLETE'
           | 'SOURCE_EXHAUSTED'
           | 'RESOURCE_LIMIT'
+          | 'RATE_LIMITED'
           | 'ACCESS_BLOCKED'
           | 'NETWORK_ERROR';
         pagesScanned: number;

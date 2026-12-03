@@ -153,11 +153,16 @@ export const AudioManagementPanel: React.FC<AudioManagementPanelProps> = () => {
         setVoiceProfiles(provRes.voiceProfiles);
       }
 
-      const latestOpenJob = (batchRes.jobs || []).find(
-        (j) => j.status === 'running' || j.status === 'queued' || j.status === 'paused'
-      );
-      if (latestOpenJob) {
-        setActiveBatchJob((prev) => prev || latestOpenJob);
+      const jobs = batchRes.jobs || [];
+      const runningJob = jobs.find((j) => j.status === 'running' || j.status === 'queued');
+      const newestJob = jobs[0];
+      const chosenJob =
+        runningJob ||
+        (newestJob && (newestJob.status === 'paused' || newestJob.status === 'completed') ? newestJob : null);
+      if (chosenJob) {
+        setActiveBatchJob((prev) =>
+          prev && (prev.status === 'running' || prev.status === 'queued') ? prev : chosenJob
+        );
       }
 
       setNpcTargetCounts({

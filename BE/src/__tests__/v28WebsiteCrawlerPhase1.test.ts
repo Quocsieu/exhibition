@@ -4,6 +4,7 @@ import {
   validateTargetCount,
 } from '../services/v28WebsiteCrawlerService.js';
 import { validateExternalUrlSafety, ExternalFetchError } from '../integrations/productAdapter.js';
+import { OriginRateLimiter } from '../integrations/originRateLimiter.js';
 
 function makeProductHtml(id: number, opts?: { name?: string; sku?: string; price?: number; img?: string }) {
   const name = opts?.name ?? `Nông Sản Đặc Sản #${id}`;
@@ -50,7 +51,8 @@ function createMockSite(routes: Record<string, string>) {
     if (!text) throw new ExternalFetchError(`404 ${url}`, 'HTTP_ERROR', { statusCode: 404 });
     return { text, finalUrl: url, bytesRead: Buffer.byteLength(text, 'utf8'), contentType: 'application/xml' };
   };
-  return { fetchHtml, fetchText, fetchedUrls };
+  const rateLimiter = new OriginRateLimiter({ maxRequestsPerWindow: 500, minSpacingMs: 0, maxConcurrency: 2 });
+  return { fetchHtml, fetchText, fetchedUrls, rateLimiter };
 }
 
 describe('Phase 1 — Target-Based Website Crawler (Quality Gate 1)', () => {

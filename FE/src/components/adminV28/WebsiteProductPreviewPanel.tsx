@@ -291,7 +291,12 @@ export const WebsiteProductPreviewPanel: React.FC<WebsiteProductPreviewPanelProp
     );
   };
 
-  const statusInfo = STATUS_META[discoveryStatus] || STATUS_META.DISCOVERY_COMPLETE;
+  const normalizedStatus = String(discoveryStatus || 'DISCOVERY_COMPLETE').toUpperCase();
+  const mappedStatus: V28WebsiteDiscoveryStatus =
+    normalizedStatus === 'COMPLETE'
+      ? 'DISCOVERY_COMPLETE'
+      : (normalizedStatus in STATUS_META ? (normalizedStatus as V28WebsiteDiscoveryStatus) : 'DISCOVERY_COMPLETE');
+  const statusInfo = STATUS_META[mappedStatus];
   const canConfirmPrimary =
     !busy &&
     counts.selectedInvalid === 0 &&

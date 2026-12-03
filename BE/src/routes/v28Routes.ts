@@ -180,12 +180,48 @@ export function createV28ApiRoutes(
       activeCompanies[0]?.id ||
       null;
     const ownerCompany = activeCompanies.find((c) => c.id === ownerId) || activeCompanies[0] || null;
+    let latestDraftVersionId: string | null = null;
+    let latestDraftVersionNumber: number | null = null;
+    let latestDraftOwnerCompanyId: string | null = null;
+    if (activeWorld?.exhibitionId) {
+      try {
+        const draftRow = v28Db
+          .getConnection()
+          .prepare(
+            `SELECT id, version_number, layout_config_json FROM exhibition_versions WHERE exhibition_id = ? AND status = 'draft' ORDER BY version_number DESC LIMIT 1`
+          )
+          .get(activeWorld.exhibitionId) as { id: string; version_number: number; layout_config_json: string } | undefined;
+        if (draftRow) {
+          latestDraftVersionId = draftRow.id;
+          latestDraftVersionNumber = draftRow.version_number;
+          try {
+            const parsed = JSON.parse(draftRow.layout_config_json || '{}') as { ownerCompanyId?: string };
+            if (typeof parsed.ownerCompanyId === 'string' && parsed.ownerCompanyId.trim()) {
+              latestDraftOwnerCompanyId = parsed.ownerCompanyId.trim();
+            }
+          } catch {
+            // ignore
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+    const latestDraftCompany = latestDraftOwnerCompanyId
+      ? activeCompanies.find((c) => c.id === latestDraftOwnerCompanyId) || null
+      : null;
     res.json({
       state: ownerCompany ? 'bound' : 'empty',
       exhibitionId: activeWorld?.exhibitionId || requestedExhId || null,
       exhibitionName: activeWorld?.exhibitionName || null,
       company: ownerCompany ? { ...ownerCompany, boothCount: ownerCompany.boothCount ?? 0, productCount: ownerCompany.productCount ?? 0 } : null,
       currentPublishedOwnerId: ownerCompany?.id || null,
+      latestDraftVersionId,
+      latestDraftVersionNumber,
+      latestDraftOwnerCompanyId,
+      latestDraftCompany: latestDraftCompany
+        ? { ...latestDraftCompany, boothCount: latestDraftCompany.boothCount ?? 0, productCount: latestDraftCompany.productCount ?? 0 }
+        : null,
       candidateCompanies: activeCompanies.map((c) => ({
         ...c,
         boothCount: c.boothCount ?? 0,
@@ -935,12 +971,17 @@ export function createV28ApiRoutes(
       const contactPriceCount = discovered.length - listedPriceCount;
 
       const hasPending = crawlRes.checkpoint.hasMore || crawlRes.coverageReport.pendingPagesCount > 0;
+      const isRateOrWafBlocked =
+        crawlRes.coverageReport.stopReason === 'RATE_LIMITED' ||
+        crawlRes.coverageReport.stopReason === 'ACCESS_BLOCKED';
       const discoveryStatus =
-        discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
-          ? 'empty'
-          : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
-            ? 'partial'
-            : 'complete';
+        isRateOrWafBlocked && discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
+          ? 'blocked'
+          : discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
+            ? 'empty'
+            : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT' || isRateOrWafBlocked
+              ? 'partial'
+              : 'complete';
 
       res.json({
         siteUrl: crawlRes.siteUrl,
@@ -949,6 +990,11 @@ export function createV28ApiRoutes(
         discoveryStatus,
         discoveryStats: {
           pagesScanned: crawlRes.pagesScanned,
+          pagesAttempted: crawlRes.coverageReport.pagesAttempted,
+          pagesSucceeded: crawlRes.coverageReport.pagesSucceeded,
+          pagesFailed: crawlRes.coverageReport.pagesFailed,
+          outboundRequests: crawlRes.coverageReport.outboundRequests,
+          retryAfterSec: crawlRes.coverageReport.retryAfterSec,
           productUrlsDiscovered: crawlRes.coverageReport.productUrlsDiscovered,
           extractedValidCount: discovered.length,
           failedExtractionCount: crawlRes.coverageReport.failedExtractionCount,
@@ -965,7 +1011,7 @@ export function createV28ApiRoutes(
           limitOrErrorReason:
             discovered.length === 0 && crawlRes.urlAccounting.validUniqueProducts === 0
               ? crawlRes.note
-              : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT'
+              : hasPending || crawlRes.coverageReport.stopReason === 'RESOURCE_LIMIT' || isRateOrWafBlocked
                 ? crawlRes.note
                 : null,
         },
@@ -2932,11 +2978,29 @@ export function createV28ApiRoutes(
     }
   });
 
-  // Helper: resolve active published exhibition's owner company so Admin Audio Management never mixes legacy demo companies
+  // Helper: resolve active business owner (prefers latest Draft owner if present, else active Published owner)
   const resolveActiveOwnerCompany = (): { companyId?: string; companyName?: string } => {
     try {
       const activeWorld = exhibitionService.getActiveExhibitionWorld();
+      let draftOwnerId: string | undefined;
+      try {
+        const draftRow = v28Db
+          .getConnection()
+          .prepare(
+            `SELECT layout_config_json FROM exhibition_versions WHERE exhibition_id = ? AND status = 'draft' ORDER BY version_number DESC LIMIT 1`
+          )
+          .get(activeWorld.exhibitionId) as { layout_config_json: string } | undefined;
+        if (draftRow?.layout_config_json) {
+          const parsed = JSON.parse(draftRow.layout_config_json) as { ownerCompanyId?: string };
+          if (typeof parsed.ownerCompanyId === 'string' && parsed.ownerCompanyId.trim()) {
+            draftOwnerId = parsed.ownerCompanyId.trim();
+          }
+        }
+      } catch {
+        // ignore
+      }
       const ownerId =
+        draftOwnerId ||
         activeWorld.ownerCompanyId ||
         activeWorld.booths.find((b) => b.companyId)?.companyId ||
         undefined;

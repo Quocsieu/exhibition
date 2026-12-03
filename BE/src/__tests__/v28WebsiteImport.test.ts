@@ -187,15 +187,25 @@ describe('V28 Website Product Import — Security, Streaming Limits & Extraction
       code: 'HTTP_403',
     });
 
-    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(new Response('Too Many Requests', { status: 429 }));
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response('Too Many Requests', { status: 429, headers: { 'Retry-After': '120' } })
+    );
     await expect(fetchExternalProductHtml('https://rate.example.com/')).rejects.toMatchObject({
       code: 'HTTP_429',
+      message: expect.stringContaining('Retry-After: 120'),
     });
 
     vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
       makeStreamResponse('<html><head><title>Just a moment...</title></head><body>cf-browser-verification Verify you are human</body></html>')
     );
     await expect(fetchExternalProductHtml('https://captcha.example.com/')).rejects.toMatchObject({
+      code: 'CAPTCHA_BLOCKED',
+    });
+
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      makeStreamResponse('<html><head><title>Đang kiểm tra kết nối an toàn — trienlamso.vn</title></head><body><span>Xác minh bạn là con người</span><script>fetch("/__mbws_challenge/verify")</script></body></html>')
+    );
+    await expect(fetchExternalProductHtml('https://mbws-challenge.example.com/')).rejects.toMatchObject({
       code: 'CAPTCHA_BLOCKED',
     });
 

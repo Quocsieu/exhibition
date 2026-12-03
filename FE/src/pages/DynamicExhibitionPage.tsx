@@ -192,14 +192,30 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     [npcSession]
   );
 
+  const warmedImageUrlsRef = useRef<Set<string>>(new Set());
+  const warmBoothProductImages = useCallback((booth: V28BoothPlacementView) => {
+    if (typeof Image === 'undefined') return;
+    for (const slot of booth.slots || []) {
+      const url = slot.product?.images?.[0]?.trim();
+      if (!url || warmedImageUrlsRef.current.has(url)) continue;
+      if (warmedImageUrlsRef.current.size > 120) warmedImageUrlsRef.current.clear();
+      warmedImageUrlsRef.current.add(url);
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.src = url;
+    }
+  }, []);
+
   const handleStartGuideToBooth = useCallback(
     (booth: V28BoothPlacementView) => {
+      warmBoothProductImages(booth);
       const tx = booth.approachPoint?.x ?? booth.positionX;
       const tz = booth.approachPoint?.z ?? booth.positionZ;
       const lookRot = Math.atan2(booth.positionX - tx, booth.positionZ - tz);
       teleportExploreToPoint(tx, tz, lookRot);
     },
-    [teleportExploreToPoint]
+    [teleportExploreToPoint, warmBoothProductImages]
   );
 
   // Reset similar-booths dismissal when switching booths or starting a new consultation
@@ -1145,6 +1161,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   }, [cameraMode, sendTeleport, npcSession]);
 
   const handleFocusBooth = useCallback((booth: V28BoothPlacementView) => {
+    warmBoothProductImages(booth);
     if (cameraMode === 'overview' || cameraMode === 'explore') {
       previousExteriorModeRef.current = cameraMode;
     }
@@ -1156,7 +1173,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setSelectedProduct(null);
     setNpcChatOpen(false);
     setCameraMode('focus');
-  }, [cameraMode, npcSession, moveAvatarToBoothIfFar]);
+  }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages]);
 
   const handleSelectProduct = useCallback(
     (booth: V28BoothPlacementView, product: V28Product, slotId: string) => {

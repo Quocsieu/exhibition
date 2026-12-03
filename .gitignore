@@ -12,6 +12,7 @@ BE/data/*.db-*
 BE/data/v28_audio/
 BE/data/product-images/
 BE/data/.admin_token_secret
+BE/data/.crawler_origin_state.json
 .env
 .env.*
 FE/.env

@@ -1,5 +1,10 @@
 import { randomBytes } from 'node:crypto';
 import {
+  globalOriginRateLimiter,
+  OriginRateLimitError,
+  type OriginRateLimiter,
+} from '../integrations/originRateLimiter.js';
+import {
   createCrawlBudget,
   ExternalFetchError,
   extractBreadcrumbCategoryFromHtml,
@@ -19,7 +24,7 @@ export const DEFAULT_TARGET_PRODUCTS = 15;
 export const MAX_CRAWL_PAGES_CAP = 300;
 export const MAX_TARGET_CRAWL_BYTES = 36_000_000; // 36 MB safe decompressed total budget
 export const MAX_CRAWL_DURATION_MS = 50_000; // 50s safe wall-clock budget (leaves 10s margin inside Render 60s HTTP timeout)
-const DETAIL_FETCH_CONCURRENCY = 8;
+const DETAIL_FETCH_CONCURRENCY = 2;
 const MAX_ACTIVE_CHECKPOINTS = 50;
 const CHECKPOINT_TTL_MS = 15 * 60 * 1000; // 15 minutes
 
@@ -28,6 +33,7 @@ export type CrawlStopReason =
   | 'DISCOVERY_COMPLETE'
   | 'SOURCE_EXHAUSTED'
   | 'RESOURCE_LIMIT'
+  | 'RATE_LIMITED'
   | 'ACCESS_BLOCKED'
   | 'NETWORK_ERROR';
 
@@ -94,6 +100,7 @@ function pruneExpiredCheckpoints(now = Date.now()): void {
 
 export function clearCrawlCheckpointsForTests(): void {
   crawlCheckpointStore.clear();
+  globalOriginRateLimiter.resetForTests();
 }
 
 export interface DiscoveredWebsiteProduct {
@@ -115,6 +122,11 @@ export interface WebsiteCrawlCoverageReport {
   shortfall: number;
   stopReason: CrawlStopReason;
   pagesScanned: number;
+  pagesAttempted: number;
+  pagesSucceeded: number;
+  pagesFailed: number;
+  outboundRequests: number;
+  retryAfterSec: number | null;
   maxPagesBudget: number;
   productUrlsDiscovered: number;
   extractedValidCount: number;
@@ -127,14 +139,14 @@ export interface WebsiteCrawlCoverageReport {
   errorCount: number;
   totalBytesRead: number;
   stopReasons: string[];
-  coverageStatus: 'DISCOVERY_COMPLETE' | 'TARGET_REACHED' | 'PARTIAL' | 'EMPTY';
+  coverageStatus: 'DISCOVERY_COMPLETE' | 'TARGET_REACHED' | 'PARTIAL' | 'BLOCKED' | 'EMPTY';
   fullCatalogVerified: boolean;
 }
 
 export interface WebsiteCrawlDeps {
   fetchHtml?: (
     url: string,
-    opts?: { budget?: CrawlBudget }
+    opts?: { budget?: CrawlBudget; rateLimiter?: OriginRateLimiter; signal?: AbortSignal }
   ) => Promise<{ html: string; finalUrl: string; bytesRead?: number }>;
   fetchText?: (
     url: string,
@@ -143,6 +155,8 @@ export interface WebsiteCrawlDeps {
   findDuplicateByUrl?: (url: string) => boolean;
   sanitizePlainText?: (raw: string, maxLen: number) => string;
   maxDurationMs?: number;
+  rateLimiter?: OriginRateLimiter;
+  signal?: AbortSignal;
 }
 
 export interface WebsiteCrawlOptions {
@@ -151,6 +165,7 @@ export interface WebsiteCrawlOptions {
   targetCount?: number;
   maxPages?: number;
   maxTotalBytes?: number;
+  maxOutboundRequests?: number;
   checkpointToken?: string;
 }
 
@@ -291,14 +306,98 @@ export async function crawlWebsiteForProducts(
   const maxDurationMs = deps?.maxDurationMs ?? MAX_CRAWL_DURATION_MS;
   const startedAt = Date.now();
 
-  const fetchHtml = deps?.fetchHtml ?? fetchExternalProductHtml;
-  const fetchText = deps?.fetchText ?? fetchExternalText;
+  const rateLimiter = deps?.rateLimiter ?? globalOriginRateLimiter;
+  const signal = deps?.signal;
+  const budget = createCrawlBudget(maxTotalBytes, options.maxOutboundRequests);
+
+  const fetchHtml: typeof fetchExternalProductHtml = async (targetUrl, opts) => {
+    if (!deps?.fetchHtml) {
+      return fetchExternalProductHtml(targetUrl, { ...opts, rateLimiter, signal });
+    }
+    const targetOrigin = new URL(targetUrl).origin;
+    let releasePermit: (() => void) | null = null;
+    if (
+      typeof budget.maxOutboundRequests === 'number' &&
+      budget.maxOutboundRequests > 0 &&
+      (budget.outboundRequests ?? 0) >= budget.maxOutboundRequests
+    ) {
+      throw new ExternalFetchError(
+        `Đã chạm giới hạn số lượt gửi request (${budget.maxOutboundRequests}).`,
+        'TOTAL_BUDGET_LIMIT'
+      );
+    }
+    try {
+      releasePermit = await rateLimiter.acquire(targetOrigin, signal);
+    } catch (rlErr) {
+      if (rlErr instanceof OriginRateLimitError) {
+        throw new ExternalFetchError(rlErr.message, rlErr.code, {
+          statusCode: rlErr.statusCode,
+          retryAfterSec: rlErr.retryAfterSec,
+        });
+      }
+      throw rlErr;
+    }
+    budget.outboundRequests = (budget.outboundRequests ?? 0) + 1;
+    try {
+      const r = await deps.fetchHtml(targetUrl, { ...opts, rateLimiter, signal });
+      return { html: r.html, finalUrl: r.finalUrl, bytesRead: r.bytesRead ?? 0 };
+    } catch (err) {
+      if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
+        rateLimiter.markBlocked(targetOrigin, err.code, err.message, err.retryAfterSec ?? null);
+      }
+      throw err;
+    } finally {
+      releasePermit();
+    }
+  };
+
+  const fetchText: typeof fetchExternalText = async (targetUrl, opts) => {
+    if (!deps?.fetchText) {
+      return fetchExternalText(targetUrl, { ...opts, rateLimiter, signal });
+    }
+    const targetOrigin = new URL(targetUrl).origin;
+    let releasePermit: (() => void) | null = null;
+    if (
+      typeof budget.maxOutboundRequests === 'number' &&
+      budget.maxOutboundRequests > 0 &&
+      (budget.outboundRequests ?? 0) >= budget.maxOutboundRequests
+    ) {
+      throw new ExternalFetchError(
+        `Đã chạm giới hạn số lượt gửi request (${budget.maxOutboundRequests}).`,
+        'TOTAL_BUDGET_LIMIT'
+      );
+    }
+    try {
+      releasePermit = await rateLimiter.acquire(targetOrigin, signal);
+    } catch (rlErr) {
+      if (rlErr instanceof OriginRateLimitError) {
+        throw new ExternalFetchError(rlErr.message, rlErr.code, {
+          statusCode: rlErr.statusCode,
+          retryAfterSec: rlErr.retryAfterSec,
+        });
+      }
+      throw rlErr;
+    }
+    budget.outboundRequests = (budget.outboundRequests ?? 0) + 1;
+    try {
+      return await deps.fetchText(targetUrl, { ...opts, rateLimiter, signal });
+    } catch (err) {
+      if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
+        rateLimiter.markBlocked(targetOrigin, err.code, err.message, err.retryAfterSec ?? null);
+      }
+      throw err;
+    } finally {
+      releasePermit();
+    }
+  };
+
   const findDup = deps?.findDuplicateByUrl ?? (() => false);
   const sanitize = deps?.sanitizePlainText ?? defaultSanitizePlainText;
 
-  const budget = createCrawlBudget(maxTotalBytes);
   const stopReasons: string[] = [];
-  let pagesScanned = 0;
+  let pagesAttempted = 0;
+  let pagesSucceeded = 0;
+  let pagesFailed = 0;
   let pageErrors = 0;
   let blockedErrors = 0;
   let networkErrors = 0;
@@ -308,6 +407,9 @@ export async function crawlWebsiteForProducts(
   let duplicateProductCount = 0;
   let inCrawlDuplicatesSkipped = 0;
   let hitResourceLimit = false;
+  let circuitBreakerCode: 'HTTP_429' | 'CAPTCHA_BLOCKED' | null = null;
+  let circuitBreakerRetryAfterSec: number | null = null;
+  const blockedOrDeferredUrls: string[] = [];
   const failedUrls: Array<{ url: string; reason: string; code: string }> = [];
 
   const isOverDeadline = () => Date.now() - startedAt >= maxDurationMs;
@@ -499,16 +601,16 @@ export async function crawlWebsiteForProducts(
   const discoverProductLinksFromSitemap = async (origin: string, limit: number): Promise<string[]> => {
     const found: string[] = [];
     const sitemapUrls: string[] = [];
-    try {
-      const robots = await fetchText(`${origin}/robots.txt`, {
-        maxBytes: 200_000,
-        budget,
-        accept: 'text/plain,*/*;q=0.5',
-        allowedContentTypes: ['text/plain', 'text/html'],
-        checkCaptcha: false,
-        resourceLabel: 'robots.txt',
-      });
-      for (const line of robots.text.split(/\r?\n/)) {
+    const cachedRobots = rateLimiter.getCachedRobots(origin);
+    if (cachedRobots) {
+      if (cachedRobots.disallowAll) {
+        throw new ExternalFetchError(
+          'Website nguồn không cho phép thu thập tự động theo robots.txt (Disallow: /).',
+          'HTTP_403',
+          { statusCode: 403 }
+        );
+      }
+      for (const line of cachedRobots.text.split(/\r?\n/)) {
         const sm = /^sitemap:\s*(https?:\/\/\S+)/i.exec(line.trim());
         if (sm && sm[1]) {
           try {
@@ -517,7 +619,39 @@ export async function crawlWebsiteForProducts(
           } catch {}
         }
       }
-    } catch {}
+    } else {
+      try {
+        const robots = await fetchText(`${origin}/robots.txt`, {
+          maxBytes: 200_000,
+          budget,
+          accept: 'text/plain,*/*;q=0.5',
+          allowedContentTypes: ['text/plain', 'text/html'],
+          checkCaptcha: false,
+          resourceLabel: 'robots.txt',
+        });
+        const parsedRobots = rateLimiter.setCachedRobots(origin, robots.text);
+        if (parsedRobots.disallowAll) {
+          throw new ExternalFetchError(
+            'Website nguồn không cho phép thu thập tự động theo robots.txt (Disallow: /).',
+            'HTTP_403',
+            { statusCode: 403 }
+          );
+        }
+        for (const line of robots.text.split(/\r?\n/)) {
+          const sm = /^sitemap:\s*(https?:\/\/\S+)/i.exec(line.trim());
+          if (sm && sm[1]) {
+            try {
+              const smUrl = new URL(sm[1]);
+              if (smUrl.origin === origin) sitemapUrls.push(smUrl.toString());
+            } catch {}
+          }
+        }
+      } catch (err) {
+        if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED' || err.code === 'HTTP_403')) {
+          throw err;
+        }
+      }
+    }
     if (sitemapUrls.length === 0) {
       sitemapUrls.push(`${origin}/sitemap.xml`);
     }
@@ -525,15 +659,20 @@ export async function crawlWebsiteForProducts(
     const inspectXml = async (xmlUrl: string, depth: number) => {
       if (found.length >= limit || depth > 2 || isOverDeadline()) return;
       try {
-        const xmlRes = await fetchText(xmlUrl, {
-          maxBytes: MAX_SITEMAP_BYTES,
-          budget,
-          accept: 'application/xml,text/xml,*/*;q=0.5',
-          allowedContentTypes: ['xml', 'text/plain'],
-          checkCaptcha: false,
-          resourceLabel: 'sitemap XML',
-        });
-        const locs = [...xmlRes.text.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].trim());
+        let xmlText = rateLimiter.getCachedSitemap(xmlUrl);
+        if (xmlText === null) {
+          const xmlRes = await fetchText(xmlUrl, {
+            maxBytes: MAX_SITEMAP_BYTES,
+            budget,
+            accept: 'application/xml,text/xml,*/*;q=0.5',
+            allowedContentTypes: ['xml', 'text/plain'],
+            checkCaptcha: false,
+            resourceLabel: 'sitemap XML',
+          });
+          xmlText = xmlRes.text;
+          rateLimiter.setCachedSitemap(xmlUrl, xmlText);
+        }
+        const locs = [...xmlText.matchAll(/<loc>\s*([^<\s]+)\s*<\/loc>/gi)].map((m) => m[1].trim());
         const childSitemaps = locs.filter((u) => /\.xml(\?|$)/i.test(u));
         if (childSitemaps.length > 0) {
           const preferred = childSitemaps.filter((u) => /product|san-pham/i.test(u));
@@ -606,7 +745,8 @@ export async function crawlWebsiteForProducts(
       const rootRes = await fetchHtml(finalUrl, { budget });
       rootHtml = rootRes.html;
       finalUrl = rootRes.finalUrl;
-      pagesScanned = 1;
+      pagesAttempted = 1;
+      pagesSucceeded = 1;
     } catch (rootErr) {
       if (rootErr instanceof ExternalFetchError && rootErr.code === 'SIZE_LIMIT') {
         rootOversizedFallback = true;
@@ -649,7 +789,7 @@ export async function crawlWebsiteForProducts(
       candidateLinks.length + discovered.length < targetCount + 10 &&
       paginationIdx < paginationLinks.length
     ) {
-      if (pagesScanned >= maxPages) {
+      if (pagesAttempted >= maxPages) {
         hitResourceLimit = true;
         stopReasons.push(`max_pages_limit:${maxPages}`);
         break;
@@ -665,17 +805,24 @@ export async function crawlWebsiteForProducts(
         break;
       }
       const nextPageUrl = paginationLinks[paginationIdx++];
+      pagesAttempted++;
       try {
         const pageRes = await fetchHtml(nextPageUrl, { budget });
-        pagesScanned++;
+        pagesSucceeded++;
         extractInlineJsonLdProducts(pageRes.html, pageRes.finalUrl, rootOrigin);
         if (discovered.length < targetCount) {
           collectLinksFromHtml(pageRes.html, pageRes.finalUrl, rootOrigin, maxCollectLinks);
         }
       } catch (err) {
+        pagesFailed++;
         pageErrors++;
         if (err instanceof ExternalFetchError && (err.code === 'HTTP_403' || err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
           blockedErrors++;
+          if (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED') {
+            circuitBreakerCode = err.code;
+            circuitBreakerRetryAfterSec = err.retryAfterSec ?? null;
+            break;
+          }
         } else {
           networkErrors++;
         }
@@ -683,10 +830,10 @@ export async function crawlWebsiteForProducts(
     }
 
     // 3. Expand category pages if we still don't have enough candidate URLs to reach targetCount
-    if (discovered.length < targetCount && candidateLinks.length + discovered.length < targetCount && categoryLinks.length > 0) {
+    if (!circuitBreakerCode && discovered.length < targetCount && candidateLinks.length + discovered.length < targetCount && categoryLinks.length > 0) {
       for (const catUrl of categoryLinks.slice(0, maxCategoryLinks)) {
         if (discovered.length >= targetCount || candidateLinks.length + discovered.length >= targetCount + 10) break;
-        if (pagesScanned >= maxPages - 1) {
+        if (pagesAttempted >= maxPages - 1) {
           hitResourceLimit = true;
           stopReasons.push(`max_pages_limit:${maxPages}`);
           break;
@@ -695,38 +842,65 @@ export async function crawlWebsiteForProducts(
           hitResourceLimit = true;
           break;
         }
+        pagesAttempted++;
         try {
           const catRes = await fetchHtml(catUrl, { budget });
-          pagesScanned++;
+          pagesSucceeded++;
           extractInlineJsonLdProducts(catRes.html, catRes.finalUrl, rootOrigin);
           if (discovered.length < targetCount) {
             collectLinksFromHtml(catRes.html, catRes.finalUrl, rootOrigin, maxCollectLinks);
           }
-        } catch {
+        } catch (err) {
+          pagesFailed++;
           pageErrors++;
+          if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
+            blockedErrors++;
+            circuitBreakerCode = err.code;
+            circuitBreakerRetryAfterSec = err.retryAfterSec ?? null;
+            break;
+          }
         }
       }
     }
 
     // 4. Sitemap fallback if still short of targetCount
-    if (discovered.length < targetCount && candidateLinks.length + discovered.length < targetCount && !hitResourceLimit) {
+    if (!circuitBreakerCode && discovered.length < targetCount && candidateLinks.length + discovered.length < targetCount && !hitResourceLimit) {
       const needed = Math.max(targetCount * 2 - candidateLinks.length, targetCount);
-      const sitemapProducts = await discoverProductLinksFromSitemap(rootOrigin, needed);
-      for (const smLink of sitemapProducts) {
-        if (candidateLinks.length >= maxCollectLinks) break;
-        candidateLinks.push(smLink);
+      try {
+        const sitemapProducts = await discoverProductLinksFromSitemap(rootOrigin, needed);
+        for (const smLink of sitemapProducts) {
+          if (candidateLinks.length >= maxCollectLinks) break;
+          candidateLinks.push(smLink);
+        }
+      } catch (err) {
+        if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
+          blockedErrors++;
+          circuitBreakerCode = err.code;
+          circuitBreakerRetryAfterSec = err.retryAfterSec ?? null;
+        } else if (err instanceof ExternalFetchError && err.code === 'HTTP_403') {
+          throw err;
+        }
       }
     }
   }
 
-  // 5. Fetch candidate product detail pages with bounded concurrency (5x faster on Render cross-region latency)
+  // 5. Fetch candidate product detail pages with bounded concurrency (<= 2 per origin + shared rate limiter)
   let processedCandidates = 0;
   let nextIdx = 0;
   for (let idx = 0; idx < candidateLinks.length; ) {
-    if (discovered.length >= targetCount) break;
-    if (pagesScanned >= maxPages) {
+    if (circuitBreakerCode || discovered.length >= targetCount) break;
+    if (pagesAttempted >= maxPages) {
       hitResourceLimit = true;
       stopReasons.push(`max_pages_limit:${maxPages}`);
+      break;
+    }
+    if (
+      typeof budget.maxOutboundRequests === 'number' &&
+      budget.maxOutboundRequests > 0 &&
+      (budget.outboundRequests ?? 0) >= budget.maxOutboundRequests
+    ) {
+      hitResourceLimit = true;
+      stopReasons.push(`outbound_request_limit:${budget.maxOutboundRequests}`);
       break;
     }
     if (budget.totalBytesRead >= budget.maxTotalBytes) {
@@ -741,12 +915,11 @@ export async function crawlWebsiteForProducts(
     }
 
     const remainingTarget = targetCount - discovered.length;
-    const remainingPages = maxPages - pagesScanned;
+    const remainingPages = maxPages - pagesAttempted;
     const waveSize = Math.max(1, Math.min(DETAIL_FETCH_CONCURRENCY, remainingTarget, remainingPages));
     const wave = candidateLinks.slice(idx, idx + waveSize);
     idx += wave.length;
     nextIdx = idx;
-    processedCandidates += wave.length;
 
     const results = await Promise.allSettled(
       wave.map((link) => fetchHtml(link, { budget }))
@@ -755,10 +928,11 @@ export async function crawlWebsiteForProducts(
     for (let wi = 0; wi < results.length; wi++) {
       const r = results[wi];
       const requestedLink = wave[wi];
-      if (discovered.length >= targetCount) break;
       if (r.status === 'fulfilled') {
+        processedCandidates++;
+        pagesAttempted++;
+        pagesSucceeded++;
         const sub = r.value;
-        pagesScanned++;
         applySellerDetection(sub.html, sub.finalUrl);
         const subDraft = extractProductFromHtml(sub.html, sub.finalUrl);
         const subCat = extractBreadcrumbCategoryFromHtml(sub.html, subDraft.name);
@@ -780,7 +954,15 @@ export async function crawlWebsiteForProducts(
         } else {
           nonProductPages++;
         }
+        if (discovered.length >= targetCount) {
+          for (let rem = wi + 1; rem < wave.length; rem++) {
+            blockedOrDeferredUrls.push(wave[rem]);
+          }
+          break;
+        }
       } else {
+        pagesAttempted++;
+        pagesFailed++;
         pageErrors++;
         const err = r.reason;
         const code = err instanceof ExternalFetchError ? err.code : 'NETWORK_ERROR';
@@ -793,6 +975,32 @@ export async function crawlWebsiteForProducts(
         if (failedUrls.length < 50) {
           failedUrls.push({ url: requestedLink, reason: reason.slice(0, 160), code });
         }
+        if (err instanceof ExternalFetchError && (err.code === 'HTTP_429' || err.code === 'CAPTCHA_BLOCKED')) {
+          circuitBreakerCode = err.code;
+          circuitBreakerRetryAfterSec = err.retryAfterSec ?? null;
+          stopReasons.push(err.code);
+          // Preserve this blocked URL AND all remaining wave items (including un-processed fulfilled/rejected after it)
+          blockedOrDeferredUrls.push(requestedLink);
+          for (let rem = wi + 1; rem < wave.length; rem++) {
+            const remRes = results[rem];
+            if (remRes.status !== 'fulfilled') {
+              blockedOrDeferredUrls.push(wave[rem]);
+            }
+          }
+          break;
+        }
+        if (err instanceof ExternalFetchError && err.code === 'TOTAL_BUDGET_LIMIT') {
+          hitResourceLimit = true;
+          stopReasons.push('TOTAL_BUDGET_LIMIT');
+          blockedOrDeferredUrls.push(requestedLink);
+          for (let rem = wi + 1; rem < wave.length; rem++) {
+            if (results[rem].status !== 'fulfilled') {
+              blockedOrDeferredUrls.push(wave[rem]);
+            }
+          }
+          break;
+        }
+        processedCandidates++;
       }
     }
   }
@@ -821,7 +1029,15 @@ export async function crawlWebsiteForProducts(
   const pendingProductUrls =
     discovered.length >= targetCount
       ? []
-      : candidateLinks.slice(nextIdx).filter((u) => !seenUrls.has(normalizeDiscoveryUrl(u)));
+      : Array.from(
+          new Set(
+            [...blockedOrDeferredUrls, ...candidateLinks.slice(nextIdx)].filter(
+              (u) => !seenUrls.has(normalizeDiscoveryUrl(u))
+            )
+          )
+        );
+  const pagesScanned = pagesAttempted;
+  const outboundRequests = budget.outboundRequests ?? pagesAttempted;
 
   const totalDiscoveredUrls = activeCheckpoint
     ? activeCheckpoint.totalDiscoveredUrls
@@ -883,10 +1099,14 @@ export async function crawlWebsiteForProducts(
     };
   }
 
-  // Classify exact semantic stopReason (never mark DISCOVERY_COMPLETE when pending URLs remain!)
+  // Classify exact semantic stopReason (never mark DISCOVERY_COMPLETE when pending URLs or circuit breaker remain!)
   const effectiveMode = activeCheckpoint?.discoveryMode ?? discoveryMode;
   let stopReason: CrawlStopReason;
-  if (discovered.length >= targetCount) {
+  if (circuitBreakerCode === 'HTTP_429') {
+    stopReason = 'RATE_LIMITED';
+  } else if (circuitBreakerCode === 'CAPTCHA_BLOCKED') {
+    stopReason = 'ACCESS_BLOCKED';
+  } else if (discovered.length >= targetCount) {
     stopReason = 'TARGET_REACHED';
   } else if (hitResourceLimit || pendingProductUrls.length > 0) {
     stopReason = 'RESOURCE_LIMIT';
@@ -905,26 +1125,30 @@ export async function crawlWebsiteForProducts(
   const newCount = discovered.length - duplicateCount;
   const uniqueStopReasons = Array.from(new Set([...stopReasons, stopReason]));
   const fullCatalogVerified =
+    !circuitBreakerCode &&
     pendingProductUrls.length === 0 &&
     !hitResourceLimit &&
     (stopReason === 'DISCOVERY_COMPLETE' || (effectiveMode === 'full' && cumulativeValidUnique > 0));
 
   const coverageStatus: WebsiteCrawlCoverageReport['coverageStatus'] =
-    pendingProductUrls.length > 0 || hitResourceLimit
-      ? 'PARTIAL'
-      : stopReason === 'DISCOVERY_COMPLETE'
-        ? 'DISCOVERY_COMPLETE'
-        : discovered.length >= targetCount
-          ? 'TARGET_REACHED'
-          : cumulativeValidUnique > 0
-            ? 'PARTIAL'
-            : 'EMPTY';
+    circuitBreakerCode && discovered.length === 0
+      ? 'BLOCKED'
+      : pendingProductUrls.length > 0 || hitResourceLimit || Boolean(circuitBreakerCode)
+        ? 'PARTIAL'
+        : stopReason === 'DISCOVERY_COMPLETE'
+          ? 'DISCOVERY_COMPLETE'
+          : discovered.length >= targetCount
+            ? 'TARGET_REACHED'
+            : cumulativeValidUnique > 0
+              ? 'PARTIAL'
+              : 'EMPTY';
 
   const reasonLabelMap: Record<CrawlStopReason, string> = {
     TARGET_REACHED: `Đã đạt đủ mục tiêu ${discovered.length}/${targetCount} SP`,
     DISCOVERY_COMPLETE: `Hoàn tất quét 100% danh mục (${cumulativeValidUnique} SP hợp lệ / ${totalDiscoveredUrls} URL)`,
     SOURCE_EXHAUSTED: `Website chỉ có ${discovered.length}/${targetCount} SP hợp lệ (thiếu ${shortfall} SP)`,
     RESOURCE_LIMIT: `Dừng tạm tại ${cumulativeValidUnique}/${totalDiscoveredUrls || targetCount} SP do chạm giới hạn tài nguyên crawl an toàn (còn ${pendingProductUrls.length} URL chờ quét tiếp)`,
+    RATE_LIMITED: `Website nguồn giới hạn tần suất (HTTP 429)${circuitBreakerRetryAfterSec !== null ? ` · Retry-After: ${circuitBreakerRetryAfterSec}s` : ''} (còn ${pendingProductUrls.length} URL được giữ trong checkpoint)`,
     ACCESS_BLOCKED: `Bị website nguồn chặn truy cập (403/429/CAPTCHA)`,
     NETWORK_ERROR: `Lỗi kết nối mạng / timeout khi quét website`,
   };
@@ -940,6 +1164,11 @@ export async function crawlWebsiteForProducts(
       shortfall,
       stopReason,
       pagesScanned,
+      pagesAttempted,
+      pagesSucceeded,
+      pagesFailed,
+      outboundRequests,
+      retryAfterSec: circuitBreakerRetryAfterSec,
       maxPagesBudget: maxPages,
       productUrlsDiscovered: totalDiscoveredUrls,
       extractedValidCount: discovered.length,

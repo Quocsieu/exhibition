@@ -512,7 +512,10 @@ export class V28AudioBatchManager {
     const settledTargetIndices = new Set<number>();
     const errors: BatchJobErrorItem[] = [];
     const isTestEnv = Boolean(process.env.VITEST);
-    const maxTransientRetries = 2;
+    const maxTransientRetries =
+      process.env.TTS_BATCH_MAX_RETRIES !== undefined && Number.isFinite(Number(process.env.TTS_BATCH_MAX_RETRIES))
+        ? Math.max(0, Math.floor(Number(process.env.TTS_BATCH_MAX_RETRIES)))
+        : 2;
     const pacingMs =
       params.requestPacingMs && params.requestPacingMs > 0
         ? params.requestPacingMs
@@ -779,8 +782,8 @@ export class V28AudioBatchManager {
 
     const approvedRow = existing.approvalId
       ? (this.db
-          .prepare(`SELECT * FROM audio_voice_approvals WHERE approval_id = ? AND status = 'approved'`)
-          .get(existing.approvalId) as Record<string, unknown> | undefined)
+        .prepare(`SELECT * FROM audio_voice_approvals WHERE approval_id = ? AND status = 'approved'`)
+        .get(existing.approvalId) as Record<string, unknown> | undefined)
       : undefined;
     if (!approvedRow) {
       const err = new Error(
@@ -820,9 +823,9 @@ export class V28AudioBatchManager {
 
     const effectiveEntityType =
       existing.entityType === 'product' ||
-      existing.entityType === 'booth' ||
-      existing.entityType === 'welcome' ||
-      existing.entityType === 'all'
+        existing.entityType === 'booth' ||
+        existing.entityType === 'welcome' ||
+        existing.entityType === 'all'
         ? existing.entityType
         : 'all';
 
@@ -835,27 +838,27 @@ export class V28AudioBatchManager {
 
     const estimate = isDualVoiceJob
       ? this.estimateDualVoiceProducts({
-          companyId: options?.companyId || existing.companyId || undefined,
-          limit: effectiveLimit,
-          providerOverride: approvedProvider,
-          modelId: approvedModelId,
-          voiceId: approvedVoiceId,
-          speed: approvedSpeed,
-          style: approvedStyle,
-        })
+        companyId: options?.companyId || existing.companyId || undefined,
+        limit: effectiveLimit,
+        providerOverride: approvedProvider,
+        modelId: approvedModelId,
+        voiceId: approvedVoiceId,
+        speed: approvedSpeed,
+        style: approvedStyle,
+      })
       : this.estimateBatch({
-          entityType: effectiveEntityType,
-          companyId: options?.companyId || existing.companyId || undefined,
-          occupiedBoothIds: options?.occupiedBoothIds,
-          includeNeedsUpdate: true,
-          limit: effectiveLimit,
-          providerOverride: approvedProvider,
-          modelId: approvedModelId,
-          voiceId: approvedVoiceId,
-          speed: approvedSpeed,
-          style: approvedStyle,
-          logicalVoiceId: persistedLogicalVoiceId,
-        });
+        entityType: effectiveEntityType,
+        companyId: options?.companyId || existing.companyId || undefined,
+        occupiedBoothIds: options?.occupiedBoothIds,
+        includeNeedsUpdate: true,
+        limit: effectiveLimit,
+        providerOverride: approvedProvider,
+        modelId: approvedModelId,
+        voiceId: approvedVoiceId,
+        speed: approvedSpeed,
+        style: approvedStyle,
+        logicalVoiceId: persistedLogicalVoiceId,
+      });
 
     const cfg = this.audioCacheService.ttsService.getConfigSnapshot();
     const concurrency =

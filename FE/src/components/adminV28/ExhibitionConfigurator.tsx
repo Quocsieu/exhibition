@@ -96,6 +96,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
         | 'DISCOVERY_COMPLETE'
         | 'SOURCE_EXHAUSTED'
         | 'RESOURCE_LIMIT'
+        | 'RATE_LIMITED'
         | 'ACCESS_BLOCKED'
         | 'NETWORK_ERROR';
       pagesScanned: number;
