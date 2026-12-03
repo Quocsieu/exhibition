@@ -798,7 +798,7 @@ export function extractProductFromHtml(html: string, sourceUrl: string): Extract
 
   if (images.length === 0) {
     // Phase 2: Safe fallback extraction from HTML <img> (supports lazy-load data-src/data-original/srcset, excludes logos/banners/icons)
-    const NON_PRODUCT_IMG_RE = /(logo|icon|favicon|avatar|sprite|badge|banner|payment|visa|mastercard|zalo|facebook|messenger|youtube|tiktok|placeholder|loading|spinner|blank\.gif|1x1)/i;
+    const NON_PRODUCT_IMG_RE = /(logo|icon|favicon|avatar|sprite|badge|banner|payment|visa|mastercard|zalo|facebook|messenger|youtube|tiktok|(?<!content)placeholder|loading|spinner|blank\.gif|1x1)/i;
     const imgTags = html.matchAll(/<img\s+([^>]+)>/gi);
     for (const im of imgTags) {
       if (images.length >= 4) break;
@@ -821,6 +821,43 @@ export function extractProductFromHtml(html: string, sourceUrl: string): Extract
       if (resolved && !images.includes(resolved)) {
         images.push(resolved);
       }
+    }
+  }
+
+  // Phase 2B: ASP.NET WebForms / semantic Vietnamese product detail fallback
+  if (!name) {
+    const aspNameMatch =
+      /<(?:span|h1|h2|h3|div)[^>]+id=["'][^"']*(?:lblTenSanPham|lblProductName|lblTenSP|lblTitle|lblName)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|h1|h2|h3|div)>/i.exec(
+        html
+      );
+    if (aspNameMatch?.[1]) {
+      name = decodeHtmlEntities(aspNameMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
+    }
+  }
+  if (price === 0) {
+    const aspPriceMatch =
+      /<(?:span|div|p)[^>]+id=["'][^"']*(?:lblGia|lblGiaBan|lblPrice)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div|p)>/i.exec(
+        html
+      );
+    if (aspPriceMatch?.[1]) {
+      const rawPriceText = aspPriceMatch[1].replace(/<[^>]+>/g, ' ').trim();
+      const digits = rawPriceText.replace(/[^\d]/g, '');
+      const parsedNum = Number(digits);
+      if (Number.isFinite(parsedNum) && parsedNum > 0) {
+        price = parsedNum;
+      }
+      if (/vnd|vnđ|đ/i.test(rawPriceText)) {
+        currency = 'VND';
+      }
+    }
+  }
+  if (!description) {
+    const aspDescMatch =
+      /<(?:span|div)[^>]+id=["'][^"']*(?:lblnoidung|lblMoTa|lblDescription)[^"']*["'][^>]*>([\s\S]*?)<\/(?:span|div)>/i.exec(
+        html
+      );
+    if (aspDescMatch?.[1]) {
+      description = decodeHtmlEntities(aspDescMatch[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim());
     }
   }
 

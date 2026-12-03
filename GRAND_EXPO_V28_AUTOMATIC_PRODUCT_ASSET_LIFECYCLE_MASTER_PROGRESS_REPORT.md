@@ -1,0 +1,23 @@
+# GRAND EXPO V28 — AUTOMATIC PRODUCT ASSET LIFECYCLE
+# MASTER PROGRESS REPORT (PHASE 1 – A4)
+
+| Phase | Mô tả | Trạng thái | Quality Gate | Báo cáo chi tiết |
+|---|---|---|---|---|
+| Phase 0 | Deep Audit & Architecture Design (Revised D1 + Quota 300) | DONE | PASS | [Phase 0 Report](file:///e:/Lập%20trình/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_0_AUDIT_REPORT.md) |
+| Phase 1 | Quota 300, Persistent Outbox `product_asset_jobs` & Durability | DONE | PASS (`G1.01–G1.22`) | [Phase 1 Report](file:///e:/Lập%20trình/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_1_REPORT.md) |
+| Phase 2 | Image Download, `sharp` WebP Optimization & Image Worker | DONE | PASS (`G2.01–G2.22`) | [Phase 2 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_2_REPORT.md) |
+| Phase 3 | Dual-Voice Audio Worker (`vi-north` + `vi-south`) | DONE | PASS (`G3.01–G3.22`) | [Phase 3 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_3_REPORT.md) |
+| Phase 4 | Crash Recovery, Lease Reclamation & AI Accounting | DONE | PASS (`G4.01–G4.26`) | [Phase 4 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_4_REPORT.md) |
+| Phase 5 | Dedup, Stale Job Guard & Published Isolation | DONE | PASS (`G5.01–G5.26`) | [Phase 5 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_5_REPORT.md) |
+| Phase 6 | Admin Progress Tracking & UX | DONE | PASS (`G6.01–G6.18`) | [Phase 6 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_6_REPORT.md) |
+| Phase 7 | Publish Readiness & Visitor Safety | DONE | PASS (`G7.01–G7.22`) | [Phase 7 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_7_REPORT.md) |
+| Phase 8 | Storage, Durability & Portability | DONE | PASS (`G8.01–G8.20`, Linux live container noted) | [Phase 8 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_8_REPORT.md) |
+| Phase 9 | End-to-End Business Acceptance | DONE | PASS (`G9.01–G9.18`) | [Phase 9 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_PHASE_9_REPORT.md) |
+| A1 & Preflight | Real PostgreSQL 16 (TCP), Linux Node 22 + sharp + ffmpeg, Chrome E2E Mutation, 300-product Capacity, Outbox Guard | DONE | `A1_PASS` + `PREFLIGHT_PASS` | [Real Canary Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_REAL_CANARY_REPORT.md) |
+| A2 | Real Automatic Asset Canary (`http://nongsanviet.pro/`, 3 products, 12/14 TTS attempts, PG BYTEA + HTTP + ffmpeg) | DONE | `A2_PASS` | [Real Canary Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_REAL_CANARY_REPORT.md) |
+| A3 | Real Lifecycle Acceptance (Duplicate skip, Content update, Image WebP update, Reallocation, Restart recovery, Publish & Chrome E2E) | DONE | `A3_PASS` (`14/14` locked) | [Real Canary Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_REAL_CANARY_REPORT.md) |
+| **A4** | **Human Acceptance (Visitor & Admin Canary Verification)** | **DONE** | **`A4_PASS` (User Confirmed)** | [Real Canary Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_REAL_CANARY_REPORT.md) |
+| **Pre-release** | **Asset Reconciliation (Image, Audio, Canary Isolation)** | **DONE** | **`PASS` (`P.01–P.07`)** | [A5 Report](file:///e:/Lập%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_A5_REPORT.md) |
+| **A5** | **Final Regression (363/363 tests), Security Audit & Release Prep** | **DONE** | **`A5_PASS` (`A5.01–A5.12`)** | [A5 Report](file:///e:/Lập%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_A5_REPORT.md) |
+| **A6** | **Production Backup & Migration (456 files, SHA-256 & Restore Verified)** | **DONE** | **`A6_PASS` (`A6.01–A6.10`)** | [A6 Report](file:///e:/L%E1%BA%ADp%20tr%C3%ACnh/MatBaoWS/exhibition-github/GRAND_EXPO_V28_AUTOMATIC_PRODUCT_ASSET_LIFECYCLE_A6_REPORT.md) |
+| **A7** | **Backend Deployment (Render)** | **IN_PROGRESS** | — | — |

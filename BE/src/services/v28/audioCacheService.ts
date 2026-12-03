@@ -1406,8 +1406,8 @@ export class V28AudioCacheService {
     const rows = (
       logicalVoiceId
         ? this.db
-            .prepare(
-              `SELECT * FROM audio_assets
+          .prepare(
+            `SELECT * FROM audio_assets
                WHERE entity_type = ? AND entity_id = ? AND logical_voice_id = ? AND is_active = 1
                ORDER BY
                  CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
@@ -1415,11 +1415,11 @@ export class V28AudioCacheService {
                  CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
                  updated_at DESC, rowid DESC
                LIMIT 5`
-            )
-            .all(entityType, entityId, logicalVoiceId)
+          )
+          .all(entityType, entityId, logicalVoiceId)
         : this.db
-            .prepare(
-              `SELECT * FROM audio_assets
+          .prepare(
+            `SELECT * FROM audio_assets
                WHERE entity_type = ? AND entity_id = ? AND is_active = 1
                ORDER BY
                  CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
@@ -1427,8 +1427,8 @@ export class V28AudioCacheService {
                  CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
                  updated_at DESC, rowid DESC
                LIMIT 5`
-            )
-            .all(entityType, entityId)
+          )
+          .all(entityType, entityId)
     ) as Array<Record<string, unknown>>;
 
     if (rows.length === 0) return null;
@@ -1635,27 +1635,27 @@ export class V28AudioCacheService {
     const assetRows = (
       logicalVoiceId
         ? this.db
-            .prepare(
-              `SELECT * FROM audio_assets
+          .prepare(
+            `SELECT * FROM audio_assets
                WHERE logical_voice_id = ? AND is_active = 1
                ORDER BY
                  CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
                  CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
                  CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
                  updated_at DESC, rowid DESC`
-            )
-            .all(logicalVoiceId)
+          )
+          .all(logicalVoiceId)
         : this.db
-            .prepare(
-              `SELECT * FROM audio_assets
+          .prepare(
+            `SELECT * FROM audio_assets
                WHERE is_active = 1
                ORDER BY
                  CASE WHEN source_type = 'uploaded' THEN 0 ELSE 1 END,
                  CASE WHEN model_id NOT LIKE '%local-fallback%' AND provider != 'local-fallback' THEN 0 ELSE 1 END,
                  CASE WHEN status = 'ready' THEN 0 ELSE 1 END,
                  updated_at DESC, rowid DESC`
-            )
-            .all()
+          )
+          .all()
     ) as Array<Record<string, unknown>>;
 
     for (const row of assetRows) {
@@ -2007,7 +2007,7 @@ export class V28AudioCacheService {
     };
   }
 
-  public async syncVersionAudioIncremental(version: ExhibitionVersionDetail, limitBooths = 20): Promise<{
+  public async syncVersionAudioIncremental(version: ExhibitionVersionDetail, limitBooths = 10_000): Promise<{
     boothsProcessed: number;
     cacheHits: number;
     generatedCount: number;
@@ -2315,6 +2315,11 @@ export class V28AudioCacheService {
                         JOIN exhibition_versions v ON v.id = s.version_id
                         WHERE s.product_id IS NOT NULL AND v.status IN ('published', 'draft')
                       )
+                      OR a.entity_id IN (
+                        SELECT DISTINCT product_id
+                        FROM product_asset_jobs
+                        WHERE status IN ('pending', 'processing')
+                      )
                     )
                   )
                   OR (
@@ -2391,6 +2396,11 @@ export class V28AudioCacheService {
     } finally {
       this.pruneInFlight = null;
     }
+  }
+
+  public async verifyAssetBlobExists(storageKey: string): Promise<boolean> {
+    if (!storageKey) return false;
+    return this.storage.exists(storageKey).catch(() => false);
   }
 }
 

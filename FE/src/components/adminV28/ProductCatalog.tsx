@@ -20,6 +20,7 @@ import {
   WebsiteProductPreviewPanel,
   type EditableDiscoveredProductItem,
 } from './WebsiteProductPreviewPanel';
+import { AssetLifecycleProgressCard } from './AssetLifecycleProgressCard';
 
 export interface ProductCatalogProps {
   initialCompanyId?: string;
@@ -88,7 +89,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
   const [importAudioEstimate, setImportAudioEstimate] = useState<Awaited<
     ReturnType<typeof v28Api.estimateWebsiteImportAudio>
   > | null>(null);
-  const [audioBudgetConfirmed, setAudioBudgetConfirmed] = useState(false);
+  const [assetProgressRefreshSignal, setAssetProgressRefreshSignal] = useState(0);
   const [activeImportAudioJob, setActiveImportAudioJob] = useState<V28AudioBatchJobStatus | null>(null);
   const [importRunSummary, setImportRunSummary] = useState<{
     discovered: number;
@@ -433,7 +434,6 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         exhibitionId: exhibitionId || undefined,
         duplicateStrategy,
         autoPrepareAudio: true,
-        audioBudgetConfirmed,
         products: chosen.map((it) => ({
           name: it.name.trim(),
           sku: it.sku.trim(),
@@ -463,7 +463,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
       );
       setCatalogWebsitePreview(null);
       setImportAudioEstimate(null);
-      setAudioBudgetConfirmed(false);
+      setAssetProgressRefreshSignal((s) => s + 1);
       setUrlImportInput('');
       setPage(1);
       await loadCatalog();
@@ -600,11 +600,14 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
               onCancel={() => setCatalogWebsitePreview(null)}
               busy={committingPreview}
               audioEstimate={importAudioEstimate}
-              audioBudgetConfirmed={audioBudgetConfirmed}
-              onChangeAudioBudgetConfirmed={setAudioBudgetConfirmed}
             />
           </div>
         )}
+
+        <AssetLifecycleProgressCard
+          companyId={companyId}
+          refreshSignal={assetProgressRefreshSignal}
+        />
 
         {activeImportAudioJob && (
           <div

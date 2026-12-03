@@ -990,7 +990,63 @@ export const v28Api = {
       `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/empty-booths/remove`,
       { method: 'POST', body: JSON.stringify(input) }
     ),
+
+  // Phase 6: Automatic Asset Lifecycle Progress & Retry
+  getCompanyAssetProgress: (companyId: string) =>
+    v28Request<{ progress: V28CompanyAssetProgressSnapshot }>(
+      `/companies/${encodeURIComponent(companyId)}/asset-progress`
+    ),
+  retryFailedCompanyAssets: (
+    companyId: string,
+    payload?: { productIds?: string[]; assetTypes?: Array<'image' | 'audio_north' | 'audio_south'> }
+  ) =>
+    v28Request<{ retriedCount: number; progress: V28CompanyAssetProgressSnapshot }>(
+      `/companies/${encodeURIComponent(companyId)}/asset-progress/retry`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
 };
+
+export interface V28AssetProgressStatusBreakdown {
+  pending: number;
+  processing: number;
+  retryWait: number;
+  ready: number;
+  failed: number;
+  paused: number;
+  cancelled: number;
+  superseded: number;
+}
+
+export interface V28CompanyAssetProgressSnapshot {
+  companyId: string;
+  maxProducts: number;
+  activeProducts: number;
+  remainingQuota: number;
+  unallocatedOverflowCount: number;
+  overall: V28AssetProgressStatusBreakdown;
+  byAssetType: Record<'image' | 'audio_north' | 'audio_south', V28AssetProgressStatusBreakdown>;
+  productCounts: {
+    totalActive: number;
+    ready: number;
+    processing: number;
+    failed: number;
+  };
+  errors: Array<{
+    jobId: string;
+    productId: string;
+    productName: string;
+    assetType: 'image' | 'audio_north' | 'audio_south';
+    status: 'failed' | 'paused';
+    errorCode: string;
+    errorMessage: string;
+    attemptCount: number;
+    maxAttempts: number;
+    updatedAt: string;
+  }>;
+}
 
 export interface V28Category {
   id: string;
@@ -1640,7 +1696,63 @@ export const v28RewardApi = {
       `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/empty-booths/remove`,
       { method: 'POST', body: JSON.stringify(input) }
     ),
+
+  // Phase 6: Automatic Asset Lifecycle Progress & Retry
+  getCompanyAssetProgress: (companyId: string) =>
+    v28Request<{ progress: V28CompanyAssetProgressSnapshot }>(
+      `/companies/${encodeURIComponent(companyId)}/asset-progress`
+    ),
+  retryFailedCompanyAssets: (
+    companyId: string,
+    payload?: { productIds?: string[]; assetTypes?: Array<'image' | 'audio_north' | 'audio_south'> }
+  ) =>
+    v28Request<{ retriedCount: number; progress: V28CompanyAssetProgressSnapshot }>(
+      `/companies/${encodeURIComponent(companyId)}/asset-progress/retry`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
 };
+
+export interface V28AssetProgressStatusBreakdown {
+  pending: number;
+  processing: number;
+  retryWait: number;
+  ready: number;
+  failed: number;
+  paused: number;
+  cancelled: number;
+  superseded: number;
+}
+
+export interface V28CompanyAssetProgressSnapshot {
+  companyId: string;
+  maxProducts: number;
+  activeProducts: number;
+  remainingQuota: number;
+  unallocatedOverflowCount: number;
+  overall: V28AssetProgressStatusBreakdown;
+  byAssetType: Record<'image' | 'audio_north' | 'audio_south', V28AssetProgressStatusBreakdown>;
+  productCounts: {
+    totalActive: number;
+    ready: number;
+    processing: number;
+    failed: number;
+  };
+  errors: Array<{
+    jobId: string;
+    productId: string;
+    productName: string;
+    assetType: 'image' | 'audio_north' | 'audio_south';
+    status: 'failed' | 'paused';
+    errorCode: string;
+    errorMessage: string;
+    attemptCount: number;
+    maxAttempts: number;
+    updatedAt: string;
+  }>;
+}
 
 
 // ============================================================================

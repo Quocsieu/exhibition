@@ -874,19 +874,8 @@ export const WebsiteProductPreviewPanel: React.FC<WebsiteProductPreviewPanelProp
             <span>Chi phí dự kiến: <strong>~${audioEstimate.estimatedCostUsd.toFixed(4)} USD</strong></span>
           </div>
           <div style={{ fontSize: 11.5, color: audioEstimate.quotaStatus.geminiConfigured ? '#0369a1' : '#b45309' }}>
-            Quota: {audioEstimate.quotaStatus.note}
+            Hệ thống sẽ tự động tải/tối ưu ảnh WebP và tạo audio Miền Bắc/Miền Nam sau khi lưu sản phẩm (không cần xác nhận chi phí).
           </div>
-          {onChangeAudioBudgetConfirmed && (
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontWeight: 700, cursor: 'pointer' }}>
-              <input
-                type="checkbox"
-                data-testid="v28-import-audio-budget-checkbox"
-                checked={audioBudgetConfirmed}
-                onChange={(e) => onChangeAudioBudgetConfirmed(e.target.checked)}
-              />
-              <span>Xác nhận ngân sách & tự động chạy tạo audio Bắc/Nam ngay sau khi lưu sản phẩm (nếu bỏ chọn, hệ thống vẫn lưu sản phẩm + chuẩn bị hàng đợi ở trạng thái chờ)</span>
-            </label>
-          )}
         </div>
       )}
 

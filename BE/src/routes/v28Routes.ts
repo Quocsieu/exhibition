@@ -8,7 +8,18 @@ import {
   isRequestAuthenticatedAdmin,
   getDemoAccountCredentials,
 } from '../middleware/adminAuth.js';
-import type { V28CatalogDatabase } from '../database/v28Database.js';
+import {
+  MAX_PRODUCTS_PER_COMPANY,
+  type V28CatalogDatabase,
+} from '../database/v28Database.js';
+import {
+  V28ProductAssetLifecycleService,
+  isAutoAssetWorkerEnabled,
+} from '../services/v28ProductAssetLifecycleService.js';
+import { V28ImageAssetWorker } from '../services/v28ImageAssetWorker.js';
+import { V28DualVoiceAudioWorker } from '../services/v28DualVoiceAudioWorker.js';
+import { V28AssetLifecycleCoordinator } from '../services/v28AssetLifecycleCoordinator.js';
+import { V28PublishReadinessService } from '../services/v28PublishReadinessService.js';
 import { V28ExcelImportService, MAX_EXCEL_FILE_BYTES } from '../services/v28ExcelImportService.js';
 import {
   CreateCompanyInputSchema,
@@ -128,6 +139,21 @@ export function createV28ApiRoutes(
   );
   const voiceApprovalService = new V28VoiceApprovalService(v28Db, audioCacheService);
   const audioBatchManager = new V28AudioBatchManager(v28Db, audioCacheService, voiceApprovalService);
+  const assetLifecycleService = new V28ProductAssetLifecycleService(v28Db);
+  const assetCoordinator = new V28AssetLifecycleCoordinator(
+    v28Db,
+    new V28ImageAssetWorker(v28Db, productImageService),
+    new V28DualVoiceAudioWorker(v28Db, audioCacheService)
+  );
+  if (isAutoAssetWorkerEnabled() && !process.env.VITEST) {
+    assetCoordinator.recoverInterruptedJobsOnStartup();
+    assetCoordinator.notifyNewWork();
+  }
+  const publishReadinessService = new V28PublishReadinessService(
+    v28Db,
+    exhibitionService,
+    audioCacheService
+  );
   const router = Router();
   // Phase 5 Hardening: Strict 512kb default for V28 routes; 8mb on /imports/excel/preview, 15mb on /admin/audio/upload
   const excelUploadJsonParser = express.json({ limit: '8mb' });
@@ -370,6 +396,52 @@ export function createV28ApiRoutes(
     res.json({ company });
   });
 
+  // Phase 6: Authenticated, owner-isolated Asset Lifecycle Progress & Retry API
+  router.get('/companies/:companyId/asset-progress', requireAdminAuth, (req: Request, res: Response) => {
+    const companyId = getParam(req.params.companyId);
+    const company = v28Db.getCompanyById(companyId);
+    if (!company) {
+      res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
+      return;
+    }
+    const progress = assetLifecycleService.getCompanyAssetProgress(companyId);
+    res.json({ progress });
+  });
+
+  router.post('/companies/:companyId/asset-progress/retry', requireAdminAuth, (req: Request, res: Response) => {
+    const companyId = getParam(req.params.companyId);
+    const company = v28Db.getCompanyById(companyId);
+    if (!company) {
+      res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      productIds?: unknown;
+      assetTypes?: unknown;
+    };
+    const productIds = Array.isArray(body.productIds)
+      ? body.productIds.filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+      : undefined;
+    const validTypes = new Set(['image', 'audio_north', 'audio_south']);
+    const assetTypes = Array.isArray(body.assetTypes)
+      ? body.assetTypes.filter((x): x is 'image' | 'audio_north' | 'audio_south' =>
+          typeof x === 'string' && validTypes.has(x)
+        )
+      : undefined;
+    try {
+      const isKilled = process.env.AUTO_ASSET_KILL_SWITCH === 'true';
+      const result = assetLifecycleService.retryFailedCompanyAssets(companyId, {
+        productIds,
+        assetTypes,
+        isKilled,
+      });
+      if (result.retriedCount > 0) assetCoordinator.notifyNewWork();
+      res.json({ ...result, progress: assetLifecycleService.getCompanyAssetProgress(companyId) });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
   router.post('/companies', requireAdminAuth, (req: Request, res: Response) => {
     const parsed = CreateCompanyInputSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -435,8 +507,16 @@ export function createV28ApiRoutes(
       return;
     }
     try {
-      const product = v28Db.createProduct(parsed.data);
-      res.status(201).json({ product });
+      const result = v28Db.runInTransaction(() => {
+        const product = v28Db.createProduct(parsed.data);
+        const jobs = assetLifecycleService.enqueueIntentsForProductChange({
+          product,
+          prevProduct: null,
+        });
+        return { product, assetJobsQueued: jobs.length };
+      });
+      if (result.assetJobsQueued > 0) assetCoordinator.notifyNewWork();
+      res.status(201).json(result);
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -449,12 +529,21 @@ export function createV28ApiRoutes(
       return;
     }
     try {
-      const prevProduct = v28Db.getProductById(getParam(req.params.id));
-      const product = v28Db.updateProduct(getParam(req.params.id), parsed.data);
-      if (!product) {
+      const txResult = v28Db.runInTransaction(() => {
+        const prevProduct = v28Db.getProductById(getParam(req.params.id));
+        const product = v28Db.updateProduct(getParam(req.params.id), parsed.data);
+        if (!product) return null;
+        const jobs = assetLifecycleService.enqueueIntentsForProductChange({
+          product,
+          prevProduct,
+        });
+        return { prevProduct, product, assetJobsQueued: jobs.length };
+      });
+      if (!txResult) {
         res.status(404).json({ error: 'Không tìm thấy sản phẩm.' });
         return;
       }
+      const { prevProduct, product, assetJobsQueued } = txResult;
       invalidatePublishedWorldCache();
       // Mark linked product audio as needs_update when speech-relevant fields change (NEVER auto-delete manual recordings)
       const speechChanged =
@@ -466,7 +555,8 @@ export function createV28ApiRoutes(
       if (speechChanged) {
         audioCacheService.markEntityAudioNeedsUpdate('product', product.id);
       }
-      res.json({ product });
+      if (assetJobsQueued > 0) assetCoordinator.notifyNewWork();
+      res.json({ product, assetJobsQueued });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -831,23 +921,30 @@ export function createV28ApiRoutes(
         return;
       }
 
-      const product = v28Db.createProduct({
-        companyId: parsed.data.companyId,
-        boothId: parsed.data.boothId || null,
-        name: draft.name,
-        sku: draft.sku || '',
-        price: draft.price || 0,
-        currency: draft.currency || 'VND',
-        description: draft.description || '',
-        images: draft.images || [],
-        videoUrl: draft.videoUrl || '',
-        modelUrl: '',
-        sourceUrl: draft.sourceUrl || parsed.data.url,
-        contactUrl: '',
-        inStock: draft.inStock ?? true,
-        status: 'active',
+      const txResult = v28Db.runInTransaction(() => {
+        const product = v28Db.createProduct({
+          companyId: parsed.data.companyId,
+          boothId: parsed.data.boothId || null,
+          name: draft.name,
+          sku: draft.sku || '',
+          price: draft.price || 0,
+          currency: draft.currency || 'VND',
+          description: draft.description || '',
+          images: draft.images || [],
+          videoUrl: draft.videoUrl || '',
+          modelUrl: '',
+          sourceUrl: draft.sourceUrl || parsed.data.url,
+          contactUrl: '',
+          inStock: draft.inStock ?? true,
+          status: 'active',
+        });
+        const jobs = assetLifecycleService.enqueueIntentsForProductChange({
+          product,
+          prevProduct: null,
+        });
+        return { product, assetJobsQueued: jobs.length };
       });
-      res.status(201).json({ draft, product, saved: true });
+      res.status(201).json({ draft, product: txResult.product, assetJobsQueued: txResult.assetJobsQueued, saved: true });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -909,12 +1006,17 @@ export function createV28ApiRoutes(
       return;
     }
 
+    const remainingQuota = company
+      ? v28Db.getRemainingProductQuota(company.id)
+      : MAX_PRODUCTS_PER_COMPANY;
+    const effectiveCrawlTarget = remainingQuota > 0 ? Math.min(targetCount, remainingQuota) : targetCount;
+
     try {
       const crawlRes = await crawlWebsiteForProducts(
         {
           url: body.url || '',
           discoveryMode,
-          targetCount,
+          targetCount: effectiveCrawlTarget,
           maxPages: body.maxPages,
           checkpointToken: body.checkpointToken,
         },
@@ -1241,7 +1343,9 @@ export function createV28ApiRoutes(
       await Promise.allSettled(
         wave.map(async (url) => {
           try {
-            const ingested = await productImageService.ingestImageUrl(url);
+            const ingested = await productImageService.ingestImageUrl(url, undefined, {
+              optimizeToWebp: true,
+            });
             if (ingested.ok && ingested.storedUrl) {
               mirroredPrimaryUrl.set(url, ingested.storedUrl);
             }
@@ -1255,24 +1359,21 @@ export function createV28ApiRoutes(
     let createdCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
+    let skippedCapacityCount = 0;
     let failedCount = 0;
+    let assetJobsQueued = 0;
     const createdProductIds: string[] = [];
     const productIds: string[] = [];
     const errors: Array<{ index: number; name?: string; reason: string }> = [];
 
     try {
       v28Db.runInTransaction(() => {
-        for (let i = 0; i < items.length; i++) {
-          const raw = items[i];
+        const prepared = items.map((raw, i) => {
           const cleanName = sanitizePlainText(raw?.name || '', 180);
-          if (cleanName.length < 2) {
-            failedCount++;
-            errors.push({ index: i, name: raw?.name, reason: 'Tên sản phẩm quá ngắn (<2 ký tự).' });
-            continue;
-          }
           const cleanSku = sanitizePlainText(raw?.sku || '', 80);
           const cleanSourceUrl = typeof raw?.sourceUrl === 'string' ? raw.sourceUrl.trim() : '';
-          const cleanPrice = typeof raw?.price === 'number' && Number.isFinite(raw.price) && raw.price >= 0 ? raw.price : 0;
+          const cleanPrice =
+            typeof raw?.price === 'number' && Number.isFinite(raw.price) && raw.price >= 0 ? raw.price : 0;
           const cleanCurrency = (raw?.currency || 'VND').trim().toUpperCase().slice(0, 10) || 'VND';
           const cleanDesc = sanitizePlainText(raw?.description || '', 2000);
           const rawImages = Array.isArray(raw?.images)
@@ -1281,16 +1382,83 @@ export function createV28ApiRoutes(
           const cleanImages = rawImages.map((u, idx) =>
             idx === 0 ? mirroredPrimaryUrl.get(u.trim()) || u.trim() : u.trim()
           );
-
-          // Stable duplicate lookup: SKU -> Source URL -> Exact Name within company
           const existingBySku = cleanSku ? v28Db.findProductByCompanyAndSku(companyId, cleanSku) : null;
-          const existingByUrl = !existingBySku && cleanSourceUrl
-            ? categoryService.findDuplicateProductBySourceUrl(companyId, cleanSourceUrl)
-            : null;
-          const existing = existingBySku || existingByUrl;
+          const existingByUrl =
+            !existingBySku && cleanSourceUrl
+              ? categoryService.findDuplicateProductBySourceUrl(companyId, cleanSourceUrl)
+              : null;
+          return {
+            i,
+            raw,
+            cleanName,
+            cleanSku,
+            cleanSourceUrl,
+            cleanPrice,
+            cleanCurrency,
+            cleanDesc,
+            cleanImages,
+            existing: existingBySku || existingByUrl,
+          };
+        });
+
+        // If replacing catalog, deactivate old products NOT in the incoming valid batch first so replacement up to 300 succeeds cleanly
+        if (replaceCompanyCatalog && prepared.some((p) => p.cleanName.length >= 2)) {
+          const retainedIds = new Set(prepared.filter((p) => p.existing).map((p) => p.existing!.id));
+          let activePage = 1;
+          let activeTotalPages = 1;
+          const toDeactivate: string[] = [];
+          do {
+            const pageRes = v28Db.listProducts({
+              companyId,
+              status: 'active',
+              page: activePage,
+              limit: 250,
+            });
+            activeTotalPages = pageRes.totalPages;
+            for (const oldProd of pageRes.items) {
+              if (!retainedIds.has(oldProd.id)) {
+                toDeactivate.push(oldProd.id);
+              }
+            }
+            activePage++;
+          } while (activePage <= activeTotalPages);
+          for (const oldId of toDeactivate) {
+            const prevOld = v28Db.getProductById(oldId);
+            const deactivated = v28Db.updateProduct(oldId, { status: 'inactive' });
+            if (deactivated) {
+              assetLifecycleService.enqueueIntentsForProductChange({
+                product: deactivated,
+                prevProduct: prevOld,
+              });
+            }
+          }
+        }
+
+        let remainingQuota = v28Db.getRemainingProductQuota(companyId);
+
+        for (const item of prepared) {
+          const { i, raw, cleanName, cleanSku, cleanSourceUrl, cleanPrice, cleanCurrency, cleanDesc, cleanImages, existing } =
+            item;
+          if (cleanName.length < 2) {
+            failedCount++;
+            errors.push({ index: i, name: raw?.name, reason: 'Tên sản phẩm quá ngắn (<2 ký tự).' });
+            continue;
+          }
 
           if (existing) {
+            const existingFull = v28Db.getProductById(existing.id);
             if (strategy === 'update') {
+              const needsQuotaForReactivation = existingFull ? existingFull.status !== 'active' : false;
+              if (needsQuotaForReactivation && remainingQuota <= 0) {
+                skippedCapacityCount++;
+                skippedCount++;
+                errors.push({
+                  index: i,
+                  name: cleanName,
+                  reason: `skippedCapacity: Đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
+                });
+                continue;
+              }
               const patch: Record<string, unknown> = {
                 name: cleanName,
                 price: cleanPrice,
@@ -1301,7 +1469,15 @@ export function createV28ApiRoutes(
               if (cleanImages.length > 0) patch.images = cleanImages;
               if (cleanSourceUrl) patch.sourceUrl = cleanSourceUrl;
               if (typeof raw?.inStock === 'boolean') patch.inStock = raw.inStock;
-              v28Db.updateProduct(existing.id, patch);
+              const updated = v28Db.updateProduct(existing.id, patch);
+              if (updated) {
+                if (needsQuotaForReactivation) remainingQuota = Math.max(0, remainingQuota - 1);
+                const jobs = assetLifecycleService.enqueueIntentsForProductChange({
+                  product: updated,
+                  prevProduct: existingFull,
+                });
+                assetJobsQueued += jobs.length;
+              }
               updatedCount++;
               productIds.push(existing.id);
             } else {
@@ -1315,6 +1491,17 @@ export function createV28ApiRoutes(
               skippedCount++;
               productIds.push(existing.id);
             }
+            continue;
+          }
+
+          if (remainingQuota <= 0) {
+            skippedCapacityCount++;
+            skippedCount++;
+            errors.push({
+              index: i,
+              name: cleanName,
+              reason: `skippedCapacity: Đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
+            });
             continue;
           }
 
@@ -1334,33 +1521,15 @@ export function createV28ApiRoutes(
             inStock: raw?.inStock ?? true,
             status: 'active',
           });
+          remainingQuota = Math.max(0, remainingQuota - 1);
+          const jobs = assetLifecycleService.enqueueIntentsForProductChange({
+            product: created,
+            prevProduct: null,
+          });
+          assetJobsQueued += jobs.length;
           createdCount++;
           createdProductIds.push(created.id);
           productIds.push(created.id);
-        }
-
-        // When replacing catalog for a new exhibition import, deactivate all old products from previous websites
-        if (replaceCompanyCatalog && productIds.length > 0) {
-          const keepIds = new Set(productIds);
-          const currentActive: ReturnType<typeof v28Db.listProducts>['items'] = [];
-          let activePage = 1;
-          let activeTotalPages = 1;
-          do {
-            const pageRes = v28Db.listProducts({
-              companyId,
-              status: 'active',
-              page: activePage,
-              limit: 250,
-            });
-            activeTotalPages = pageRes.totalPages;
-            currentActive.push(...pageRes.items);
-            activePage++;
-          } while (activePage <= activeTotalPages);
-          for (const oldProd of currentActive) {
-            if (!keepIds.has(oldProd.id)) {
-              v28Db.updateProduct(oldProd.id, { status: 'inactive' });
-            }
-          }
         }
       });
 
@@ -1387,14 +1556,23 @@ export function createV28ApiRoutes(
         };
       }
 
+      const activeCount = v28Db.countActiveProductsByCompany(companyId);
+      if (assetJobsQueued > 0) assetCoordinator.notifyNewWork();
       res.status(201).json({
         createdCount,
         updatedCount,
         skippedCount,
+        skippedCapacityCount,
         failedCount,
         createdProductIds,
         productIds,
         errors,
+        assetJobsQueued,
+        quota: {
+          max: MAX_PRODUCTS_PER_COMPANY,
+          activeCount,
+          remaining: Math.max(0, MAX_PRODUCTS_PER_COMPANY - activeCount),
+        },
         audioPipeline,
       });
       if (!process.env.VITEST && uniqueExternalPrimaryUrls.length > mirroredPrimaryUrl.size) {
@@ -1909,20 +2087,64 @@ export function createV28ApiRoutes(
     }
   });
 
-  router.post(
-    '/exhibitions/:id/versions/:versionId/publish',
+  router.get(
+    '/exhibitions/:id/versions/:versionId/readiness',
     requireAdminAuth,
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
-        const version = exhibitionService.publishVersion(
+        const readiness = await publishReadinessService.evaluateDraftReadiness(
           getParam(req.params.id),
           getParam(req.params.versionId)
         );
+        res.json({ readiness });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/exhibitions/:id/versions/:versionId/publish',
+    requireAdminAuth,
+    async (req: Request, res: Response) => {
+      try {
+        const exhibitionId = getParam(req.params.id);
+        const versionId = getParam(req.params.versionId);
+        const enforceReadiness =
+          req.query.enforceReadiness === 'true' ||
+          (req.body as { enforceReadiness?: boolean } | undefined)?.enforceReadiness === true;
+
+        const detail = exhibitionService.getVersionDetail(versionId, { includeHidden: true });
+        const hasLifecycleJobs =
+          detail?.ownerCompanyId &&
+          Number(
+            (
+              v28Db.rawDb
+                .prepare('SELECT COUNT(*) as c FROM product_asset_jobs WHERE company_id = ?')
+                .get(detail.ownerCompanyId) as { c: number } | undefined
+            )?.c || 0
+          ) > 0;
+
+        let readinessReport: Awaited<ReturnType<typeof publishReadinessService.evaluateDraftReadiness>> | null =
+          null;
+        if (enforceReadiness || hasLifecycleJobs) {
+          readinessReport = await publishReadinessService.evaluateDraftReadiness(exhibitionId, versionId);
+          if (!readinessReport.ready) {
+            res.status(409).json({
+              error: readinessReport.blockers[0]?.message || 'Bản nháp chưa đủ điều kiện Publish.',
+              code: 'PUBLISH_NOT_READY',
+              readiness: readinessReport,
+            });
+            return;
+          }
+        }
+
+        const version = exhibitionService.publishVersion(exhibitionId, versionId);
         invalidatePublishedWorldCache();
         onLayoutPublished?.(version);
-        // Incremental non-blocking audio cache check/warm on publish (reuses unchanged content hashes)
-        void audioCacheService.syncVersionAudioIncremental(version, 20).catch(() => { });
-        res.json({ version });
+        // Incremental non-blocking audio cache check/warm on publish (reuses unchanged content hashes, no hardcoded 20 limit)
+        void audioCacheService.syncVersionAudioIncremental(version).catch(() => { });
+        res.json({ version, readiness: readinessReport });
       } catch (err) {
         res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
       }
@@ -1978,7 +2200,7 @@ export function createV28ApiRoutes(
   router.post(
     '/exhibitions/:id/save-and-publish',
     requireAdminAuth,
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       try {
         const exhibitionId = getParam(req.params.id);
         const body = (req.body || {}) as { versionId?: string };
@@ -2013,13 +2235,39 @@ export function createV28ApiRoutes(
         }
         const refreshedBeforePublish =
           exhibitionService.getVersionDetail(targetVersionId, { includeHidden: true }) || currentDetail;
+        const enforceReadiness =
+          req.query.enforceReadiness === 'true' ||
+          (req.body as { enforceReadiness?: boolean } | undefined)?.enforceReadiness === true;
+        const hasLifecycleJobs =
+          refreshedBeforePublish.ownerCompanyId &&
+          Number(
+            (
+              v28Db.rawDb
+                .prepare('SELECT COUNT(*) as c FROM product_asset_jobs WHERE company_id = ?')
+                .get(refreshedBeforePublish.ownerCompanyId) as { c: number } | undefined
+            )?.c || 0
+          ) > 0;
+        if (refreshedBeforePublish.status !== 'published' && (enforceReadiness || hasLifecycleJobs)) {
+          const readinessReport = await publishReadinessService.evaluateDraftReadiness(
+            exhibitionId,
+            targetVersionId
+          );
+          if (!readinessReport.ready) {
+            res.status(409).json({
+              error: readinessReport.blockers[0]?.message || 'Bản nháp chưa đủ điều kiện Publish.',
+              code: 'PUBLISH_NOT_READY',
+              readiness: readinessReport,
+            });
+            return;
+          }
+        }
         const version =
           refreshedBeforePublish.status === 'published'
             ? refreshedBeforePublish
             : exhibitionService.publishVersion(exhibitionId, targetVersionId);
         invalidatePublishedWorldCache();
         onLayoutPublished?.(version);
-        void audioCacheService.syncVersionAudioIncremental(version, 20).catch(() => { });
+        void audioCacheService.syncVersionAudioIncremental(version).catch(() => { });
         if (!process.env.VITEST) {
           void mirrorMissingProductImagesInBackground().catch(() => { });
         }

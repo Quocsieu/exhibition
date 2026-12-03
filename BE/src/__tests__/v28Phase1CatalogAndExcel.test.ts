@@ -494,11 +494,11 @@ describe('V28 PHASE 1 — Migration, Company Management, Independent Product Cat
         failedCount: number;
       };
     };
-    expect(rep500.createdCount).toBe(400);
+    expect(rep500.createdCount).toBe(100);
     expect(rep500.updatedCount).toBe(50);
-    expect(rep500.skippedCount).toBe(25);
+    expect(rep500.skippedCount).toBe(325);
     expect(rep500.failedCount).toBe(25);
-    expect(v28Db.listProducts({ companyId: company.id }).total).toBe(600);
+    expect(v28Db.listProducts({ companyId: company.id }).total).toBe(300);
 
     // CSV error report download
     const csvRes = await fetch(`${baseUrl}/api/v28/imports/${rep500.jobId}/report?format=csv`, {

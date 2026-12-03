@@ -217,9 +217,11 @@ describe('Grand Expo V28 — Phase 4 Audio Storage Integrity & Prune Protection'
       expect(await storage.exists(sharedKey)).toBe(true);
 
       // 5. Scale fixture: 1000 & 2000 active dual-voice assets with maxAssets=500 -> 0 valid assets deleted
+      const scaleCo1 = v28Db.createCompany({ name: 'Scale Co 1', slug: 'scale-co-1' });
+      const scaleCo2 = v28Db.createCompany({ name: 'Scale Co 2', slug: 'scale-co-2' });
       for (let k = 0; k < 400; k++) {
         const p = v28Db.createProduct({
-          companyId: company.id,
+          companyId: k < 200 ? scaleCo1.id : scaleCo2.id,
           name: `Scale ${k}`,
           price: 5000,
           currency: 'VND',
@@ -242,9 +244,12 @@ describe('Grand Expo V28 — Phase 4 Audio Storage Integrity & Prune Protection'
       expect(scale1k.exceededMaxAssets).toBe(true);
       expect(scale1k.protectedCount).toBeGreaterThanOrEqual(1000);
 
+      const scaleCo3 = v28Db.createCompany({ name: 'Scale Co 3', slug: 'scale-co-3' });
+      const scaleCo4 = v28Db.createCompany({ name: 'Scale Co 4', slug: 'scale-co-4' });
+      const scaleCo5 = v28Db.createCompany({ name: 'Scale Co 5', slug: 'scale-co-5' });
       for (let k = 400; k < 900; k++) {
         const p = v28Db.createProduct({
-          companyId: company.id,
+          companyId: k < 600 ? scaleCo3.id : k < 800 ? scaleCo4.id : scaleCo5.id,
           name: `Scale ${k}`,
           price: 5000,
           currency: 'VND',

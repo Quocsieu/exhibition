@@ -228,6 +228,7 @@ export interface ImportJobReport {
   createdCount: number;
   updatedCount: number;
   skippedCount: number;
+  skippedCapacityCount?: number;
   failedCount: number;
   durationMs: number;
   errors: Array<{ rowNumber: number; sku?: string; reason: string }>;

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import sharp from 'sharp';
 import {
   ExternalFetchError,
   validateExternalUrlSafetyWithIp,
@@ -16,8 +17,90 @@ import {
 export { SAFE_STORED_IMAGE_FILENAME_RE } from './v28ProductImageStorage.js';
 
 export const MAX_PRODUCT_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB max per image
+export const MAX_IMAGE_INPUT_PIXELS = 50_000_000; // Decompression bomb guard (~7071x7071 max)
+export const TARGET_WEBP_MAX_DIMENSION = 1024;
+export const TARGET_WEBP_QUALITY = 85;
 const IMAGE_FETCH_TIMEOUT_MS = 10_000;
 const MAX_IMAGE_REDIRECTS = 3;
+
+export interface OptimizeWebpResult {
+  ok: boolean;
+  buffer?: Buffer;
+  width?: number;
+  height?: number;
+  hasAlpha?: boolean;
+  errorCode?: string;
+  errorMessage?: string;
+}
+
+/**
+ * Optimizes a validated JPG/PNG/WebP buffer into WebP (max 1024x1024, withoutEnlargement, quality 85, preserves alpha).
+ * Protects against decompression bombs via limitInputPixels.
+ */
+export async function optimizeImageBufferToWebP(buf: Buffer): Promise<OptimizeWebpResult> {
+  try {
+    const meta = await sharp(buf, {
+      limitInputPixels: MAX_IMAGE_INPUT_PIXELS,
+      failOn: 'error',
+    }).metadata();
+    if (!meta.width || !meta.height) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_IMAGE',
+        errorMessage: 'Không đọc được kích thước ảnh hợp lệ.',
+      };
+    }
+    if (meta.width * meta.height > MAX_IMAGE_INPUT_PIXELS) {
+      return {
+        ok: false,
+        errorCode: 'DECOMPRESSION_BOMB',
+        errorMessage: `Ảnh vượt quá giới hạn pixel cho phép (${meta.width}x${meta.height}).`,
+      };
+    }
+
+    const { data, info } = await sharp(buf, {
+      limitInputPixels: MAX_IMAGE_INPUT_PIXELS,
+      failOn: 'error',
+    })
+      .rotate()
+      .resize({
+        width: TARGET_WEBP_MAX_DIMENSION,
+        height: TARGET_WEBP_MAX_DIMENSION,
+        fit: 'inside',
+        withoutEnlargement: true,
+      })
+      .webp({
+        quality: TARGET_WEBP_QUALITY,
+        alphaQuality: 100,
+      })
+      .toBuffer({ resolveWithObject: true });
+
+    const outMeta = await sharp(data, { failOn: 'error' }).metadata();
+    if (outMeta.format !== 'webp' || !outMeta.width || !outMeta.height) {
+      return {
+        ok: false,
+        errorCode: 'OPTIMIZATION_FAILED',
+        errorMessage: 'Không xác minh được định dạng WebP sau khi tối ưu.',
+      };
+    }
+
+    return {
+      ok: true,
+      buffer: data,
+      width: info.width,
+      height: info.height,
+      hasAlpha: Boolean(outMeta.hasAlpha),
+    };
+  } catch (err) {
+    const msg = (err as Error)?.message || 'Lỗi xử lý ảnh';
+    const isBomb = /pixel limit|exceeds|decompression/i.test(msg);
+    return {
+      ok: false,
+      errorCode: isBomb ? 'DECOMPRESSION_BOMB' : 'OPTIMIZATION_FAILED',
+      errorMessage: msg,
+    };
+  }
+}
 
 export type AllowedImageExt = 'jpg' | 'png' | 'webp';
 
@@ -145,7 +228,8 @@ export class V28ProductImageService {
 
   public async ingestImageUrl(
     rawUrl: string,
-    deps?: ImageFetchDeps
+    deps?: ImageFetchDeps,
+    opts?: { optimizeToWebp?: boolean }
   ): Promise<IngestedImageResult> {
     const trimmed = String(rawUrl || '').trim();
     if (!trimmed) {
@@ -275,24 +359,52 @@ export class V28ProductImageService {
         };
       }
 
-      const fullSha256 = crypto.createHash('sha256').update(buf).digest('hex');
-      const filename = `${fullSha256.slice(0, 16)}.${detected.ext}`;
+      let finalBuf: Buffer<ArrayBufferLike> = buf;
+      let finalExt = detected.ext;
+      let finalMime = detected.mime;
+      if (opts?.optimizeToWebp) {
+        const optimized = await optimizeImageBufferToWebP(buf);
+        if (!optimized.ok || !optimized.buffer) {
+          return {
+            ok: false,
+            sourceUrl: trimmed,
+            errorCode: optimized.errorCode || 'OPTIMIZATION_FAILED',
+            errorMessage: optimized.errorMessage || 'Không thể tối ưu ảnh sang WebP.',
+          };
+        }
+        finalBuf = Buffer.from(optimized.buffer);
+        finalExt = 'webp';
+        finalMime = 'image/webp';
+      }
+
+      const fullSha256 = crypto.createHash('sha256').update(finalBuf).digest('hex');
+      const filename = `${fullSha256.slice(0, 16)}.${finalExt}`;
 
       try {
         const putRes = await this.store.put({
           filename,
-          mimeType: detected.mime,
-          data: buf,
-          bytes: buf.length,
+          mimeType: finalMime,
+          data: Buffer.from(finalBuf),
+          bytes: finalBuf.length,
           sha256: fullSha256,
           sourceUrl: trimmed,
         });
+        // Readback verification before reporting success
+        const readback = await this.store.get(filename);
+        if (!readback || readback.data.byteLength === 0) {
+          return {
+            ok: false,
+            sourceUrl: trimmed,
+            errorCode: 'STORAGE_READBACK_FAILED',
+            errorMessage: 'Không thể đọc lại ảnh sau khi ghi vào kho lưu trữ.',
+          };
+        }
         return {
           ok: true,
           storedUrl: `/api/v28/product-images/${filename}`,
           filename,
-          mimeType: detected.mime,
-          bytes: buf.length,
+          mimeType: finalMime,
+          bytes: finalBuf.length,
           deduplicated: putRes.deduplicated,
           sourceUrl: trimmed,
         };

@@ -22,6 +22,8 @@ import {
   slugifyCompanyName,
 } from '../schemas/v28Schemas.js';
 
+export const MAX_PRODUCTS_PER_COMPANY = 300;
+
 export interface V28BoothRecord extends Booth {
   companyId: string | null;
   status: BoothLifecycleStatus;
@@ -694,6 +696,37 @@ export class V28CatalogDatabase {
         approved_at TEXT NOT NULL DEFAULT '',
         created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
+
+      -- Phase 1 (Automatic Product Asset Lifecycle): Persistent Outbox Table
+      CREATE TABLE IF NOT EXISTS product_asset_jobs (
+        id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        asset_type TEXT NOT NULL CHECK(asset_type IN ('image', 'audio_north', 'audio_south')),
+        status TEXT NOT NULL DEFAULT 'pending' CHECK(status IN ('pending', 'processing', 'ready', 'failed', 'paused', 'cancelled')),
+        content_hash TEXT NOT NULL,
+        source_url TEXT NOT NULL DEFAULT '',
+        target_key TEXT NOT NULL DEFAULT '',
+        priority INTEGER NOT NULL DEFAULT 100,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        max_attempts INTEGER NOT NULL DEFAULT 3,
+        next_retry_at TEXT,
+        lease_owner TEXT,
+        lease_expires_at TEXT,
+        last_error_code TEXT,
+        last_error_message TEXT,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        completed_at TEXT
+      );
+      CREATE INDEX IF NOT EXISTS idx_product_asset_jobs_claim
+        ON product_asset_jobs(status, next_retry_at, priority, created_at);
+      CREATE INDEX IF NOT EXISTS idx_product_asset_jobs_product
+        ON product_asset_jobs(product_id, asset_type, status);
+      CREATE INDEX IF NOT EXISTS idx_product_asset_jobs_company
+        ON product_asset_jobs(company_id, status);
+      CREATE INDEX IF NOT EXISTS idx_product_asset_jobs_lease
+        ON product_asset_jobs(status, lease_expires_at);
     `);
 
     // Phase 1.1 & 7B.3 additive columns on audio_batch_jobs for pause_reason, approval_id, voice context, recovery & quota metadata
@@ -1413,10 +1446,42 @@ export class V28CatalogDatabase {
     return row ? this.mapProduct(row) : null;
   }
 
+  get rawDb(): DatabaseSync {
+    return this.db;
+  }
+
+  countActiveProductsByCompany(companyId: string): number {
+    const row = this.db
+      .prepare("SELECT COUNT(*) as total FROM products WHERE company_id = ? AND status = 'active'")
+      .get(companyId) as { total: number } | undefined;
+    return Number(row?.total || 0);
+  }
+
+  getRemainingProductQuota(companyId: string): number {
+    return Math.max(0, MAX_PRODUCTS_PER_COMPANY - this.countActiveProductsByCompany(companyId));
+  }
+
+  assertProductQuotaAvailable(companyId: string, additionalActive = 1): void {
+    if (additionalActive <= 0) return;
+    const current = this.countActiveProductsByCompany(companyId);
+    if (current + additionalActive > MAX_PRODUCTS_PER_COMPANY) {
+      const err = new Error(
+        `Doanh nghiệp đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động (hiện có ${current}/${MAX_PRODUCTS_PER_COMPANY}).`
+      ) as Error & { statusCode?: number; code?: string };
+      err.statusCode = 409;
+      err.code = 'PRODUCT_QUOTA_EXCEEDED';
+      throw err;
+    }
+  }
+
   createProduct(input: CreateV28ProductInput): V28Product {
     const company = this.getCompanyById(input.companyId);
     if (!company) {
       throw new Error(`Doanh nghiệp '${input.companyId}' không tồn tại.`);
+    }
+    const nextStatus = input.status || 'active';
+    if (nextStatus === 'active') {
+      this.assertProductQuotaAvailable(input.companyId, 1);
     }
     if (input.boothId) {
       const booth = this.getBoothById(input.boothId);
@@ -1481,6 +1546,11 @@ export class V28CatalogDatabase {
         err.statusCode = 403;
         throw err;
       }
+    }
+
+    const nextStatus = patch.status ?? current.status;
+    if (current.status !== 'active' && nextStatus === 'active') {
+      this.assertProductQuotaAvailable(current.companyId, 1);
     }
 
     const nextSku = patch.sku !== undefined ? patch.sku.trim() : current.sku;

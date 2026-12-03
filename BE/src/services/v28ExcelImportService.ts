@@ -1,6 +1,10 @@
 import crypto from 'node:crypto';
 import ExcelJS from 'exceljs';
-import type { V28CatalogDatabase } from '../database/v28Database.js';
+import {
+  MAX_PRODUCTS_PER_COMPANY,
+  type V28CatalogDatabase,
+} from '../database/v28Database.js';
+import { V28ProductAssetLifecycleService } from './v28ProductAssetLifecycleService.js';
 import {
   ExcelProductRowSchema,
   type ExcelDuplicateStrategy,
@@ -467,11 +471,18 @@ export class V28ExcelImportService {
     let createdCount = 0;
     let updatedCount = 0;
     let skippedCount = 0;
+    let skippedCapacityCount = 0;
     let failedCount = 0;
     const committedProductIds: string[] = [];
     const errors: Array<{ rowNumber: number; sku?: string; reason: string }> = [];
+    const lifecycleService = new V28ProductAssetLifecycleService(this.db);
 
     this.db.runInTransaction(() => {
+      let remainingQuota = Math.max(
+        0,
+        MAX_PRODUCTS_PER_COMPANY - this.db.countActiveProductsByCompany(companyId)
+      );
+
       for (const row of job.rows) {
         if (options.simulateFailureAtRow && row.rowNumber === options.simulateFailureAtRow) {
           throw new Error(`Simulated transaction failure at row ${row.rowNumber}`);
@@ -506,7 +517,7 @@ export class V28ExcelImportService {
             continue;
           }
           if (options.duplicateStrategy === 'update') {
-            this.db.updateProduct(liveExisting.id, {
+            const updatedProd = this.db.updateProduct(liveExisting.id, {
               name: row.data.name,
               price: row.data.price,
               currency: row.data.currency,
@@ -516,6 +527,12 @@ export class V28ExcelImportService {
               contactUrl: row.data.contactUrl || liveExisting.contactUrl,
               inStock: row.data.inStock,
             });
+            if (updatedProd) {
+              lifecycleService.enqueueIntentsForProductChange({
+                product: updatedProd,
+                prevProduct: liveExisting,
+              });
+            }
             updatedCount++;
             committedProductIds.push(liveExisting.id);
             continue;
@@ -526,6 +543,17 @@ export class V28ExcelImportService {
             rowNumber: row.rowNumber,
             sku: row.data.sku,
             reason: `Không thể tạo mới: mã SKU '${row.data.sku}' đã tồn tại (vi phạm unique SKU theo doanh nghiệp).`,
+          });
+          continue;
+        }
+
+        if (remainingQuota <= 0) {
+          skippedCapacityCount++;
+          skippedCount++;
+          errors.push({
+            rowNumber: row.rowNumber,
+            sku: row.data.sku,
+            reason: `Bỏ qua (skippedCapacity): doanh nghiệp đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
           });
           continue;
         }
@@ -545,6 +573,11 @@ export class V28ExcelImportService {
           contactUrl: row.data.contactUrl || '',
           inStock: row.data.inStock ?? true,
           status: 'active',
+        });
+        remainingQuota = Math.max(0, remainingQuota - 1);
+        lifecycleService.enqueueIntentsForProductChange({
+          product: createdProd,
+          prevProduct: null,
         });
         createdCount++;
         committedProductIds.push(createdProd.id);
@@ -571,7 +604,7 @@ export class V28ExcelImportService {
 
     job.committed = true;
     const saved = this.db.getImportJobReport(jobId)!;
-    return { ...saved, productIds: committedProductIds };
+    return { ...saved, productIds: committedProductIds, skippedCapacityCount };
   }
 
   formatErrorsCsv(report: ImportJobReport): string {

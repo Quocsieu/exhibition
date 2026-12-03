@@ -36,21 +36,25 @@ function seedProductsBulk(v28Db: V28CatalogDatabase, count: number): { companyId
     slug: `scale-test-${count}`,
   });
   const productIds: string[] = [];
+  const insertStmt = db.prepare(
+    `INSERT INTO products (
+      id, company_id, booth_id, name, price, currency, description, images_json,
+      video_url, model_url, source_url, contact_url, sku, in_stock, status, created_at, updated_at
+    ) VALUES (?, ?, NULL, ?, ?, 'VND', ?, '[]', '', '', ?, '', ?, 1, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+  );
   v28Db.runInTransaction(() => {
     for (let i = 1; i <= count; i++) {
-      const created = v28Db.createProduct({
-        boothId: null,
-        companyId: company.id,
-        name: `Sản phẩm Scale #${i}`,
-        price: 100_000 + i * 1000,
-        currency: 'VND',
-        description: `Mô tả sản phẩm quy mô lớn số ${i} chưa gán gian hàng.`,
-        sourceUrl: `https://mock-expo.local/sp/${i}`,
-        sku: `SKU-${String(i).padStart(4, '0')}`,
-        inStock: true,
-        status: 'active',
-      });
-      productIds.push(created.id);
+      const id = `prod-scale-${count}-${i}`;
+      insertStmt.run(
+        id,
+        company.id,
+        `Sản phẩm Scale #${i}`,
+        100_000 + i * 1000,
+        `Mô tả sản phẩm quy mô lớn số ${i} chưa gán gian hàng.`,
+        `https://mock-expo.local/sp/${i}`,
+        `SKU-${String(i).padStart(4, '0')}`
+      );
+      productIds.push(id);
     }
   });
   return { companyId: company.id, productIds };
