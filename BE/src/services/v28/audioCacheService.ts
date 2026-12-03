@@ -429,6 +429,7 @@ export class V28AudioCacheService {
   public readonly storage: AudioStorageAdapter;
   public readonly ttsService: MultiProviderTtsService;
   private readonly inFlight = new Map<string, Promise<{ asset: AudioAssetRecord; cacheHit: boolean }>>();
+  private pruneInFlight: Promise<{ deletedCount: number; protectedCount: number; exceededMaxAssets: boolean }> | null = null;
   public readonly metrics = {
     cacheHits: 0,
     cacheMisses: 0,
@@ -2257,36 +2258,139 @@ export class V28AudioCacheService {
     return this.getOrPrepareBoothAudioPack(booth);
   }
 
-  public async pruneStaleAudioCache(maxAssets = 500): Promise<{ deletedCount: number }> {
-    const staleRows = this.db
-      .prepare(
-        `SELECT a.audio_id, a.storage_key
-         FROM audio_assets a
-         WHERE a.source_type != 'uploaded'
-           AND a.audio_id NOT IN (
-             SELECT latest.audio_id FROM (
-               SELECT audio_id, ROW_NUMBER() OVER (
-                 PARTITION BY entity_type, entity_id, slot_key
-                 ORDER BY updated_at DESC, created_at DESC, rowid DESC
-               ) AS rn
-               FROM audio_assets
-               WHERE status = 'ready' AND is_active = 1
-             ) latest
-             WHERE latest.rn = 1
-           )
-         ORDER BY a.created_at ASC`
-      )
-      .all() as Array<{ audio_id: string; storage_key: string }>;
-
-    const totalRow = this.db.prepare('SELECT COUNT(*) as cnt FROM audio_assets').get() as { cnt: number };
-    const excess = Math.max(0, Number(totalRow.cnt) - maxAssets);
-    const toDelete = staleRows.slice(0, excess);
-
-    for (const row of toDelete) {
-      await this.deleteAdminAudio(row.audio_id);
+  /**
+   * Safely prunes only genuinely obsolete/orphan audio rows and NEVER deletes:
+   * - Any `uploaded` or in-flight `generating` audio
+   * - Any `ready` & `is_active = 1` audio partitioned by `(entity_type, entity_id, slot_key, logical_voice_id)`
+   * - Any `ready` & `is_active = 1` audio belonging to active products/companies/booths or referenced by Published/Draft versions
+   * - Any storage blob whose `storage_key` is still referenced by a protected row
+   * If protected assets exceed `maxAssets`, allows exceeding the soft cap rather than deleting valid audio.
+   */
+  public async pruneStaleAudioCache(
+    maxAssets = 500
+  ): Promise<{ deletedCount: number; protectedCount: number; exceededMaxAssets: boolean }> {
+    if (this.pruneInFlight) {
+      return this.pruneInFlight;
     }
 
-    return { deletedCount: toDelete.length };
+    const work = (async () => {
+      const protectedRows = this.db
+        .prepare(
+          `SELECT DISTINCT a.audio_id, a.storage_key
+           FROM audio_assets a
+           WHERE a.source_type = 'uploaded'
+              OR a.status = 'generating'
+              OR a.audio_id IN (
+                SELECT latest.audio_id FROM (
+                  SELECT audio_id, ROW_NUMBER() OVER (
+                    PARTITION BY entity_type, entity_id, slot_key, COALESCE(logical_voice_id, '')
+                    ORDER BY updated_at DESC, created_at DESC, rowid DESC
+                  ) AS rn
+                  FROM audio_assets
+                  WHERE status = 'ready' AND is_active = 1
+                ) latest
+                WHERE latest.rn = 1
+              )
+              OR (
+                a.status = 'ready'
+                AND a.audio_id IN (
+                  SELECT latest_ref.audio_id FROM (
+                    SELECT audio_id, ROW_NUMBER() OVER (
+                      PARTITION BY entity_type, entity_id, slot_key, COALESCE(logical_voice_id, '')
+                      ORDER BY is_active DESC, updated_at DESC, created_at DESC, rowid DESC
+                    ) AS rn
+                    FROM audio_assets
+                    WHERE status = 'ready'
+                  ) latest_ref
+                  WHERE latest_ref.rn = 1
+                )
+                AND (
+                  (
+                    a.entity_type = 'product'
+                    AND (
+                      a.entity_id IN (SELECT id FROM products WHERE status = 'active')
+                      OR a.entity_id IN (
+                        SELECT DISTINCT s.product_id
+                        FROM exhibition_version_booth_slots s
+                        JOIN exhibition_versions v ON v.id = s.version_id
+                        WHERE s.product_id IS NOT NULL AND v.status IN ('published', 'draft')
+                      )
+                    )
+                  )
+                  OR (
+                    a.entity_type = 'company'
+                    AND (
+                      a.entity_id IN (SELECT id FROM companies WHERE status = 'active')
+                      OR a.entity_id IN (
+                        SELECT DISTINCT b.company_id
+                        FROM booths b
+                        JOIN exhibition_version_booths eb ON eb.booth_id = b.id
+                        JOIN exhibition_versions v ON v.id = eb.version_id
+                        WHERE v.status IN ('published', 'draft')
+                      )
+                    )
+                  )
+                  OR (
+                    a.entity_type = 'booth'
+                    AND (
+                      a.entity_id IN (SELECT id FROM booths WHERE status = 'active')
+                      OR a.entity_id IN (
+                        SELECT DISTINCT eb.booth_id
+                        FROM exhibition_version_booths eb
+                        JOIN exhibition_versions v ON v.id = eb.version_id
+                        WHERE v.status IN ('published', 'draft')
+                      )
+                    )
+                  )
+                  OR a.entity_type IN ('welcome', 'faq')
+                )
+              )`
+        )
+        .all() as Array<{ audio_id: string; storage_key: string }>;
+
+      const protectedIds = new Set(protectedRows.map((r) => r.audio_id));
+      const protectedStorageKeys = new Set(protectedRows.map((r) => r.storage_key).filter(Boolean));
+
+      const allRows = this.db
+        .prepare('SELECT audio_id, storage_key FROM audio_assets ORDER BY created_at ASC, rowid ASC')
+        .all() as Array<{ audio_id: string; storage_key: string }>;
+
+      const excess = Math.max(0, allRows.length - maxAssets);
+      const evictable = allRows.filter((r) => !protectedIds.has(r.audio_id));
+      const toDelete = evictable.slice(0, excess);
+
+      let deletedCount = 0;
+      for (const row of toDelete) {
+        if (protectedStorageKeys.has(row.storage_key)) {
+          this.db.prepare('DELETE FROM audio_assets WHERE audio_id = ?').run(row.audio_id);
+          deletedCount++;
+        } else {
+          const res = await this.deleteAdminAudio(row.audio_id);
+          if (res.deleted) deletedCount++;
+        }
+      }
+
+      const remainingCount = allRows.length - deletedCount;
+      const exceededMaxAssets = remainingCount > maxAssets;
+      if (exceededMaxAssets) {
+        console.warn(
+          `[V28AudioCacheService] Protected audio count (${protectedIds.size}) / total (${remainingCount}) exceeds soft cap (${maxAssets}); preserving all valid audio.`
+        );
+      }
+
+      return {
+        deletedCount,
+        protectedCount: protectedIds.size,
+        exceededMaxAssets,
+      };
+    })();
+
+    this.pruneInFlight = work;
+    try {
+      return await work;
+    } finally {
+      this.pruneInFlight = null;
+    }
   }
 }
 

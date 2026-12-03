@@ -48,6 +48,7 @@ import {
   fetchExternalProductHtml,
   extractProductFromHtml,
   ExternalFetchError,
+  validateExternalUrlSafety,
 } from '../integrations/productAdapter.js';
 import {
   crawlWebsiteForProducts,
@@ -485,7 +486,29 @@ export function createV28ApiRoutes(
 
   // CORS-safe Booth Logo proxy for 3D WebGL CanvasTexture signage across all booths
   const boothLogoProxyCache = new Map<string, { data: Buffer; contentType: string; cachedAt: number }>();
+  const boothLogoNegativeCache = new Map<string, number>();
   const BOOTH_LOGO_CACHE_TTL_MS = 60 * 60 * 1000;
+  const BOOTH_LOGO_NEGATIVE_TTL_MS = 15 * 60 * 1000;
+  const NEUTRAL_LOGO_FALLBACK_SVG = Buffer.from(
+    `<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" role="img" aria-label="Booth Emblem"><rect width="128" height="128" rx="24" fill="#f1f5f9"/><rect x="12" y="12" width="104" height="104" rx="18" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/><path d="M36 52l28-18 28 18v40H36V52z" fill="#e2e8f0" stroke="#475569" stroke-width="3" stroke-linejoin="round"/><rect x="54" y="66" width="20" height="26" rx="2" fill="#94a3b8"/></svg>`,
+    'utf8'
+  );
+  const sendNeutralLogoSvgFallback = (res: Response) => {
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Content-Length', String(NEUTRAL_LOGO_FALLBACK_SVG.length));
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('X-Logo-Fallback', 'neutral-svg');
+    res.send(NEUTRAL_LOGO_FALLBACK_SVG);
+  };
+  const recordLogoNegativeCache = (url: string, now: number) => {
+    if (boothLogoNegativeCache.size >= 64) {
+      const oldestKey = boothLogoNegativeCache.keys().next().value;
+      if (oldestKey) boothLogoNegativeCache.delete(oldestKey);
+    }
+    boothLogoNegativeCache.set(url, now);
+  };
   router.get('/booths/:id/logo', async (req: Request, res: Response) => {
     const boothId = getParam(req.params.id);
     try {
@@ -509,7 +532,7 @@ export function createV28ApiRoutes(
         const filename = rawLogoUrl.slice('/api/v28/product-images/'.length);
         const record = await productImageService.getStoredImage(filename);
         if (!record) {
-          res.status(404).json({ error: 'Không tìm thấy file logo đã lưu.' });
+          sendNeutralLogoSvgFallback(res);
           return;
         }
         res.setHeader('Content-Type', record.mimeType);
@@ -538,6 +561,19 @@ export function createV28ApiRoutes(
         return;
       }
 
+      const negAt = boothLogoNegativeCache.get(rawLogoUrl);
+      if (negAt !== undefined && now - negAt < BOOTH_LOGO_NEGATIVE_TTL_MS) {
+        sendNeutralLogoSvgFallback(res);
+        return;
+      }
+
+      try {
+        await validateExternalUrlSafety(rawLogoUrl);
+      } catch (ssrfErr) {
+        res.status(403).json({ error: (ssrfErr as Error).message || 'URL logo bị chặn bởi chính sách bảo mật.' });
+        return;
+      }
+
       const controller = new AbortController();
       const timeout = setTimeout(() => controller.abort(), 10_000);
       try {
@@ -546,13 +582,15 @@ export function createV28ApiRoutes(
           headers: { 'User-Agent': 'GrandExpoV28-LogoProxy/1.0', Accept: 'image/*,*/*;q=0.8' },
         });
         if (!upstream.ok) {
-          res.status(502).json({ error: `Không thể tải logo từ nguồn (${upstream.status}).` });
+          recordLogoNegativeCache(rawLogoUrl, now);
+          sendNeutralLogoSvgFallback(res);
           return;
         }
         const arrayBuf = await upstream.arrayBuffer();
         const buf = Buffer.from(arrayBuf);
         if (buf.length === 0 || buf.length > 5 * 1024 * 1024) {
-          res.status(422).json({ error: 'Dung lượng logo không hợp lệ.' });
+          recordLogoNegativeCache(rawLogoUrl, now);
+          sendNeutralLogoSvgFallback(res);
           return;
         }
         const headerCt = (upstream.headers.get('content-type') || '').split(';')[0].trim().toLowerCase();
@@ -563,6 +601,11 @@ export function createV28ApiRoutes(
             : rawLogoUrl.toLowerCase().endsWith('.svg')
               ? 'image/svg+xml'
               : 'image/jpeg';
+        if (headerCt && !headerCt.startsWith('image/')) {
+          recordLogoNegativeCache(rawLogoUrl, now);
+          sendNeutralLogoSvgFallback(res);
+          return;
+        }
         const contentType = headerCt.startsWith('image/') ? headerCt : inferredCt;
 
         if (boothLogoProxyCache.size >= 64) {
@@ -570,6 +613,7 @@ export function createV28ApiRoutes(
           if (oldestKey) boothLogoProxyCache.delete(oldestKey);
         }
         boothLogoProxyCache.set(rawLogoUrl, { data: buf, contentType, cachedAt: now });
+        boothLogoNegativeCache.delete(rawLogoUrl);
 
         res.setHeader('Content-Type', contentType);
         res.setHeader('Content-Length', String(buf.length));
@@ -577,11 +621,14 @@ export function createV28ApiRoutes(
         res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
         res.setHeader('Cache-Control', 'public, max-age=3600');
         res.send(buf);
+      } catch {
+        recordLogoNegativeCache(rawLogoUrl, now);
+        sendNeutralLogoSvgFallback(res);
       } finally {
         clearTimeout(timeout);
       }
     } catch {
-      res.status(502).json({ error: 'Lỗi khi tải logo gian hàng.' });
+      sendNeutralLogoSvgFallback(res);
     }
   });
 

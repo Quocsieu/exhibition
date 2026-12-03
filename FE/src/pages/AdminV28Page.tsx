@@ -299,9 +299,12 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
     boundOwnerName.trim() ||
     activeWorld?.ownerCompany?.name?.trim() ||
     'Grand Expo';
-  const resolvedBrandLogoUrl = resolveV28ProductImageUrl(
-    boundOwnerLogoUrl || activeWorld?.ownerCompany?.logoUrl || ''
-  );
+  const rawBrandLogoUrl = boundOwnerLogoUrl || activeWorld?.ownerCompany?.logoUrl || '';
+  const firstWorldBoothId = activeWorld?.booths?.[0]?.boothId;
+  const resolvedBrandLogoUrl =
+    /^https?:\/\//i.test(rawBrandLogoUrl.trim()) && firstWorldBoothId
+      ? resolveV28ProductImageUrl(`/api/v28/booths/${encodeURIComponent(firstWorldBoothId)}/logo`)
+      : resolveV28ProductImageUrl(rawBrandLogoUrl);
   const brandInitials = computeBrandInitials(brandDisplayName);
 
   return (
