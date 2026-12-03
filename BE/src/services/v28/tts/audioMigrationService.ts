@@ -35,7 +35,8 @@ export type DryRunItemStatus =
 
 export interface AudioMigrationManifestItem {
   audioId: string;
-  entityType: 'product';
+  entityType: 'product' | 'company';
+  entityId?: string;
   productId: string;
   companyId: string;
   boothId: string | null;
@@ -82,9 +83,10 @@ export interface ExportAudioPackageResult {
 
 export interface DryRunAudioItemResult {
   sourceAudioId: string;
+  entityType?: 'product' | 'company';
   sourceProductId: string;
   targetProductId: string | null;
-  mappedBy: 'product_id' | 'source_url' | 'sku' | 'none';
+  mappedBy: 'product_id' | 'source_url' | 'sku' | 'company_id' | 'none';
   logicalVoiceId: string;
   targetAudioId: string | null;
   targetStorageKey: string | null;
@@ -189,7 +191,7 @@ export async function exportGeminiDualVoicePackage(params: {
   fs.mkdirSync(audioOutDir, { recursive: true });
 
   const conn = params.db.getConnection();
-  const rows = conn
+  const productRows = conn
     .prepare(
       `SELECT a.*, p.company_id AS prod_company_id, p.source_url AS prod_source_url, p.sku AS prod_sku,
               (SELECT bsa.booth_id FROM booth_slot_assignments bsa WHERE bsa.product_id = p.id LIMIT 1) AS assigned_booth_id
@@ -206,24 +208,41 @@ export async function exportGeminiDualVoicePackage(params: {
     )
     .all() as Array<Record<string, unknown>>;
 
+  const companyRows = conn
+    .prepare(
+      `SELECT a.*, c.id AS comp_id
+       FROM audio_assets a
+       JOIN companies c ON c.id = a.entity_id
+       WHERE a.entity_type = 'company'
+         AND a.slot_key IN ('welcome', 'company_intro', 'closing')
+         AND a.status = 'ready'
+         AND a.is_active = 1
+         AND a.needs_update = 0
+         AND a.provider = 'gemini'
+         AND a.mime_type = 'audio/mpeg'
+         AND a.logical_voice_id IN ('vi-north', 'vi-south')
+       ORDER BY a.created_at ASC, a.audio_id ASC`
+    )
+    .all() as Array<Record<string, unknown>>;
+
   const items: AudioMigrationManifestItem[] = [];
   let skippedCount = 0;
 
-  for (const row of rows) {
+  const processRow = async (row: Record<string, unknown>, entityType: 'product' | 'company') => {
     const logicalVoiceRaw = String(row.logical_voice_id || '');
     if (!isRegionalVoiceId(logicalVoiceRaw)) {
       skippedCount++;
-      continue;
+      return;
     }
     const storageKey = String(row.storage_key || '').trim();
     if (!storageKey || storageKey.includes('/') || storageKey.includes('\\') || storageKey.includes('..')) {
       skippedCount++;
-      continue;
+      return;
     }
     const buf = await params.storage.get(storageKey);
     if (!isValidMp3Buffer(buf)) {
       skippedCount++;
-      continue;
+      return;
     }
     const checksum = sha256Hex(buf);
     const relPath = `audio/${storageKey}`;
@@ -235,15 +254,17 @@ export async function exportGeminiDualVoicePackage(params: {
     const styleHash = String(row.style_hash || '');
     const modelId = String(row.model_id || 'gemini-3.8-flash-tts');
     const voiceId = String(row.voice_id || 'Aoede');
+    const entityId = String(row.entity_id);
 
     items.push({
       audioId: String(row.audio_id),
-      entityType: 'product',
-      productId: String(row.entity_id),
-      companyId: String(row.prod_company_id || ''),
-      boothId: row.assigned_booth_id ? String(row.assigned_booth_id) : null,
-      sourceUrl: String(row.prod_source_url || ''),
-      sku: String(row.prod_sku || ''),
+      entityType,
+      entityId,
+      productId: entityType === 'product' ? entityId : '',
+      companyId: entityType === 'company' ? entityId : String(row.prod_company_id || ''),
+      boothId: entityType === 'product' && row.assigned_booth_id ? String(row.assigned_booth_id) : null,
+      sourceUrl: entityType === 'product' ? String(row.prod_source_url || '') : '',
+      sku: entityType === 'product' ? String(row.prod_sku || '') : '',
       slotKey: String(row.slot_key || 'intro'),
       logicalVoiceId: logicalVoiceRaw,
       provider: 'gemini',
@@ -275,6 +296,13 @@ export async function exportGeminiDualVoicePackage(params: {
       configVersion,
       createdAt: String(row.created_at || new Date().toISOString()),
     });
+  };
+
+  for (const row of productRows) {
+    await processRow(row, 'product');
+  }
+  for (const row of companyRows) {
+    await processRow(row, 'company');
   }
 
   const manifest: AudioMigrationManifest = {
@@ -564,6 +592,176 @@ export async function dryRunImportAudioPackage(params: {
       continue;
     }
 
+    const itemEntityType: 'product' | 'company' = item.entityType === 'company' ? 'company' : 'product';
+
+    if (itemEntityType === 'company') {
+      const validSlots = new Set(['welcome', 'company_intro', 'closing']);
+      if (!validSlots.has(item.slotKey)) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: item.entityId || item.companyId,
+          targetProductId: null,
+          mappedBy: 'none',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: null,
+          targetStorageKey: null,
+          status: 'INVALID_AUDIO',
+          reason: `Slot key không hợp lệ cho shared company audio: ${item.slotKey}`,
+        });
+        continue;
+      }
+
+      const sourceCompanyId = item.companyId || item.entityId || '';
+      const expectedCompanyId = params.targetCompanyId || sourceCompanyId;
+      if (params.targetCompanyId && sourceCompanyId && params.targetCompanyId !== sourceCompanyId) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: sourceCompanyId,
+          targetProductId: null,
+          mappedBy: 'company_id',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: null,
+          targetStorageKey: null,
+          status: 'OWNER_MISMATCH',
+          reason: `Shared company audio thuộc ${sourceCompanyId}, không khớp ${params.targetCompanyId}.`,
+        });
+        continue;
+      }
+
+      const targetCompany = conn
+        .prepare('SELECT id FROM companies WHERE id = ? LIMIT 1')
+        .get(expectedCompanyId) as { id: string } | undefined;
+      if (!targetCompany) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: sourceCompanyId,
+          targetProductId: null,
+          mappedBy: 'none',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: null,
+          targetStorageKey: null,
+          status: 'PRODUCT_NOT_FOUND',
+          reason: `Không tìm thấy company đích: ${expectedCompanyId}`,
+        });
+        continue;
+      }
+
+      const expectedContentHash = computeAudioContentHash({
+        text: item.transcript,
+        language: preset.language,
+        voiceId: preset.providerVoiceId,
+        modelId: preset.modelId,
+        mimeType: 'auto',
+        provider: 'gemini',
+        speed: item.speed || 1.0,
+        style: preset.style,
+        configVersion: item.configVersion || 'v1',
+        logicalVoiceId: preset.logicalVoiceId,
+        styleHash: preset.styleHash,
+        outputConfiguration: preset.outputConfiguration,
+        pipelineVersion: AUDIO_MIGRATION_PIPELINE_VERSION,
+      });
+      if (expectedContentHash !== item.contentHash) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: sourceCompanyId,
+          targetProductId: targetCompany.id,
+          mappedBy: 'company_id',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: null,
+          targetStorageKey: null,
+          status: 'CONTENT_MISMATCH',
+          reason: 'Content hash của shared company audio không khớp transcript/preset.',
+        });
+        continue;
+      }
+
+      const existingReady = conn
+        .prepare(
+          `SELECT audio_id, storage_key FROM audio_assets
+           WHERE entity_type = 'company' AND entity_id = ? AND slot_key = ? AND logical_voice_id = ?
+             AND status = 'ready' AND is_active = 1 AND needs_update = 0
+             AND provider = 'gemini' AND mime_type = 'audio/mpeg'
+           LIMIT 1`
+        )
+        .get(targetCompany.id, item.slotKey, item.logicalVoiceId) as
+        | { audio_id: string; storage_key: string }
+        | undefined;
+
+      if (existingReady && (await params.storage.exists(existingReady.storage_key))) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: sourceCompanyId,
+          targetProductId: targetCompany.id,
+          mappedBy: 'company_id',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: existingReady.audio_id,
+          targetStorageKey: existingReady.storage_key,
+          status: 'ALREADY_EXISTS',
+          reason: 'Company đích đã có shared Gemini MP3 READY hợp lệ.',
+        });
+        continue;
+      }
+
+      const targetStorageKey = `company_${targetCompany.id}_${item.slotKey}_${item.logicalVoiceId}_${item.contentHash}.mp3`;
+      const storageKeyCollision = conn
+        .prepare('SELECT audio_id, entity_type, entity_id FROM audio_assets WHERE storage_key = ? LIMIT 1')
+        .get(targetStorageKey) as { audio_id: string; entity_type: string; entity_id: string } | undefined;
+      if (
+        storageKeyCollision &&
+        (storageKeyCollision.entity_type !== 'company' || storageKeyCollision.entity_id !== targetCompany.id)
+      ) {
+        pushResult({
+          sourceAudioId: item.audioId,
+          entityType: 'company',
+          sourceProductId: sourceCompanyId,
+          targetProductId: targetCompany.id,
+          mappedBy: 'company_id',
+          logicalVoiceId: item.logicalVoiceId,
+          targetAudioId: null,
+          targetStorageKey,
+          status: 'IDENTITY_CONFLICT',
+          reason: `Storage key collision với audio ${storageKeyCollision.audio_id}.`,
+        });
+        continue;
+      }
+
+      let targetAudioId = item.audioId;
+      const audioIdCollision = conn
+        .prepare('SELECT entity_type, entity_id, slot_key, logical_voice_id FROM audio_assets WHERE audio_id = ? LIMIT 1')
+        .get(item.audioId) as
+        | { entity_type: string; entity_id: string; slot_key: string; logical_voice_id: string }
+        | undefined;
+      if (
+        audioIdCollision &&
+        (audioIdCollision.entity_type !== 'company' ||
+          audioIdCollision.entity_id !== targetCompany.id ||
+          audioIdCollision.slot_key !== item.slotKey ||
+          audioIdCollision.logical_voice_id !== item.logicalVoiceId)
+      ) {
+        targetAudioId = `aud-${crypto.randomBytes(6).toString('hex')}`;
+      }
+
+      pushResult({
+        sourceAudioId: item.audioId,
+        entityType: 'company',
+        sourceProductId: sourceCompanyId,
+        targetProductId: targetCompany.id,
+        mappedBy: 'company_id',
+        logicalVoiceId: item.logicalVoiceId,
+        targetAudioId,
+        targetStorageKey,
+        status: 'IMPORTABLE',
+        reason: `Sẵn sàng import shared company audio (${item.slotKey}).`,
+      });
+      continue;
+    }
+
     // Resolve target product
     const resolved = resolveTargetProduct(params.db, item, params.targetCompanyId);
     if (resolved.status === 'not_found') {
@@ -799,7 +997,7 @@ export async function importAudioPackage(params: {
               needs_update, is_active, original_filename, error_message,
               storage_key, mime_type, duration_sec, transcript, status, created_at, updated_at,
               logical_voice_id, style_hash
-            ) VALUES (?, 'product', ?, ?, ?, 'vi-VN', ?, ?, 'gemini', 'pre_generated', ?, ?, ?, 0, 1, '', '', ?, 'audio/mpeg', ?, ?, 'ready', ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, 'vi-VN', ?, ?, 'gemini', 'pre_generated', ?, ?, ?, 0, 1, '', '', ?, 'audio/mpeg', ?, ?, 'ready', ?, ?, ?, ?)
             ON CONFLICT(audio_id) DO UPDATE SET
               storage_key = excluded.storage_key,
               status = 'ready',
@@ -809,6 +1007,7 @@ export async function importAudioPackage(params: {
           )
           .run(
             plan.targetAudioId,
+            plan.entityType || 'product',
             plan.targetProductId,
             manifestItem.slotKey,
             manifestItem.contentHash,

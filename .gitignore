@@ -11,6 +11,7 @@ BE/data/*.db
 BE/data/*.db-*
 BE/data/v28_audio/
 BE/data/product-images/
+BE/data/v28_synced_dev/
 BE/data/.admin_token_secret
 BE/data/.crawler_origin_state.json
 .env

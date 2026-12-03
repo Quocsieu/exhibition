@@ -885,19 +885,34 @@ export const v28Api = {
     }),
   getAudioOverview: (limit = 50) =>
     v28Request<{ overview: V28AdminAudioOverview }>(`/audio/overview?limit=${limit}`),
-  retryBoothAudio: (boothId: string) =>
-    v28Request<V28BoothAudioPack>(`/booths/${encodeURIComponent(boothId)}/audio/retry`, {
+  retryBoothAudio: (boothId: string, previewVersionId?: string | null) => {
+    const pv = previewVersionId ?? (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('previewVersionId') : null);
+    const qs = pv ? `?previewVersionId=${encodeURIComponent(pv)}` : '';
+    return v28Request<V28BoothAudioPack>(`/booths/${encodeURIComponent(boothId)}/audio/retry${qs}`, {
       method: 'POST',
-    }),
-  getBoothAudio: (boothId: string, voice?: string) =>
-    v28Request<V28BoothAudioPack>(
-      `/booths/${encodeURIComponent(boothId)}/audio${voice ? `?voice=${encodeURIComponent(voice)}` : ''}`
-    ),
-  getProductConsultation: (boothId: string, productId: string, signal?: AbortSignal, voice?: string) =>
-    v28Request<V28ProductConsultationResponse>(
-      `/booths/${encodeURIComponent(boothId)}/products/${encodeURIComponent(productId)}/consultation${voice ? `?voice=${encodeURIComponent(voice)}` : ''}`,
+    });
+  },
+  getBoothAudio: (boothId: string, voice?: string, previewVersionId?: string | null) => {
+    const params = new URLSearchParams();
+    if (voice) params.set('voice', voice);
+    const pv = previewVersionId ?? (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('previewVersionId') : null);
+    if (pv) params.set('previewVersionId', pv);
+    const qs = params.toString();
+    return v28Request<V28BoothAudioPack>(
+      `/booths/${encodeURIComponent(boothId)}/audio${qs ? `?${qs}` : ''}`
+    );
+  },
+  getProductConsultation: (boothId: string, productId: string, signal?: AbortSignal, voice?: string, previewVersionId?: string | null) => {
+    const params = new URLSearchParams();
+    if (voice) params.set('voice', voice);
+    const pv = previewVersionId ?? (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('previewVersionId') : null);
+    if (pv) params.set('previewVersionId', pv);
+    const qs = params.toString();
+    return v28Request<V28ProductConsultationResponse>(
+      `/booths/${encodeURIComponent(boothId)}/products/${encodeURIComponent(productId)}/consultation${qs ? `?${qs}` : ''}`,
       { signal }
-    ),
+    );
+  },
 
   // Phase 6: AI Chat & Voice Consultant
   getAiStatus: () => v28Request<V28AiStatusResponse>('/ai/status'),
@@ -975,7 +990,7 @@ export interface V28CategoryAllocationPlan {
 
 export interface V28AudioClip {
   audioId: string;
-  entityType: 'booth' | 'product' | 'faq';
+  entityType: 'booth' | 'product' | 'faq' | 'company' | 'welcome';
   entityId: string;
   slotKey: string;
   contentHash: string;
@@ -1786,6 +1801,7 @@ export const v28AudioApi = {
         realReadyCount?: number;
         boothReadyCount?: number;
         productReadyCount?: number;
+        sharedCompanyReadyCount?: number;
         legacyChimeCount?: number;
         pendingCount: number;
         failedCount: number;

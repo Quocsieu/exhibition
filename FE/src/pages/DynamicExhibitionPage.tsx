@@ -1007,7 +1007,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       activeEngagementRef.current = null;
       return;
     }
-    if (visitedBoothIdsRef.current.has(focusedBooth.boothId)) {
+    if (previewVersionId || visitedBoothIdsRef.current.has(focusedBooth.boothId)) {
       activeEngagementRef.current = null;
       return;
     }

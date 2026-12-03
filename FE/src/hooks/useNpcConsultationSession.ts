@@ -141,6 +141,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
   const activeObjectUrlRef = useRef<string | null>(null);
   const currentCursorRef = useRef<PlaybackCursor>({ stepIndex: 0, chunkIndex: 0, offsetSec: 0 });
   const pausedCursorRef = useRef<PlaybackCursor | null>(null);
+  const playedCompanyIntroRef = useRef<Set<string>>(new Set());
 
   const cleanupActiveAudio = useCallback((captureOffset: boolean): number => {
     let capturedOffset = 0;
@@ -584,6 +585,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
                     if (!controller.signal.aborted && !isStale()) {
                       if (audioCtx && !audioCtx.markAudioStarted(audioVoiceIdentity)) return;
                       coordinatorRef.current.lockManager.lockBoothToAudioTts(booth.boothId, audioVoiceIdentity);
+                      globalVoiceManager.markPlaying(globalVoiceManager.getSnapshot().generationToken);
                       setSessionState('SPEAKING');
                       prefetchNextStep(stepIdx + 1);
                     }
@@ -928,6 +930,25 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       cleanupActiveAudio(false);
 
       const steps = buildBoothConsultationSteps(booth);
+      if (booth.companyId && !playedCompanyIntroRef.current.has(booth.companyId)) {
+        playedCompanyIntroRef.current.add(booth.companyId);
+        const companyIntroText =
+          'Triển lãm số Con đường nông sản quy tụ các sản phẩm đặc sản vùng miền, nông sản sạch và sản phẩm OCOP tiêu biểu trên cả nước.';
+        steps.splice(1, 0, {
+          stepIndex: 1,
+          type: 'GREETING',
+          slotKey: 'company_intro',
+          slotLabel: null,
+          product: null,
+          productIndex: null,
+          totalProducts: steps[0]?.totalProducts ?? 0,
+          fallbackText: companyIntroText,
+          naturalSpeechText: companyIntroText,
+        });
+        steps.forEach((s, idx) => {
+          s.stepIndex = idx;
+        });
+      }
       activeBoothRef.current = booth;
       stepsRef.current = steps;
       audioPackRef.current = null;
@@ -1030,7 +1051,11 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
     if (!booth || steps.length === 0) return;
     if (globalVoiceManager.isDualVoiceStrictMode() && !audioPackRef.current) {
       if (consultationModeRef.current === 'product' && activeProductObjRef.current) {
-        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', { forceReplay: true });
+        audioPackRef.current = null;
+        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', {
+          forceReplay: true,
+          bypassSameProductCache: true,
+        });
       } else {
         startBoothSession(booth);
       }
@@ -1099,7 +1124,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       booth: V28BoothPlacementView,
       product: V28Product,
       slotId: string,
-      options?: { forceReplay?: boolean }
+      options?: { forceReplay?: boolean; bypassSameProductCache?: boolean }
     ) => {
       // Unlock Web Audio AudioContext synchronously inside the product click/touch gesture
       npcWebAudioPlayer.unlockFromUserGesture();
@@ -1128,7 +1153,13 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       // Explicit replay with existing valid cached audioPack -> replay from 0 with ZERO redundant API/TTS calls!
       // Always honor Booth-Level DIRECT_TTS lock so replay NEVER reverts to Gemini/Supertonic!
       const lockedDirect = coordinatorRef.current.lockManager.getBoothMode(booth.boothId) === 'DIRECT_TTS';
-      if (isSameProduct && options?.forceReplay && (lockedDirect || audioPackRef.current) && stepsRef.current.length > 0) {
+      if (
+        isSameProduct &&
+        options?.forceReplay &&
+        !options?.bypassSameProductCache &&
+        (lockedDirect || audioPackRef.current) &&
+        stepsRef.current.length > 0
+      ) {
         sessionNonceRef.current += 1;
         const replayNonce = sessionNonceRef.current;
         cleanupActiveAudio(false);
@@ -1317,7 +1348,11 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
         return;
       }
       if (consultationModeRef.current === 'product' && activeProductObjRef.current) {
-        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', { forceReplay: true });
+        audioPackRef.current = null;
+        startProductConsultation(booth, activeProductObjRef.current, activeSlotIdRef.current || 'slot_01', {
+          forceReplay: true,
+          bypassSameProductCache: true,
+        });
       } else {
         startBoothSession(booth);
       }

@@ -101,6 +101,7 @@ export const AudioManagementPanel: React.FC<AudioManagementPanelProps> = () => {
     readyCount: number;
     boothReadyCount: number;
     productReadyCount: number;
+    sharedCompanyReadyCount: number;
     failedCount: number;
     currentFailedEntities: number;
     historicalFailedRows: number;
@@ -178,6 +179,7 @@ export const AudioManagementPanel: React.FC<AudioManagementPanelProps> = () => {
           readyCount: ov.realReadyCount ?? ov.readyCount,
           boothReadyCount: ov.boothReadyCount ?? 0,
           productReadyCount: ov.productReadyCount ?? 0,
+          sharedCompanyReadyCount: ov.sharedCompanyReadyCount ?? 0,
           failedCount: ov.failedCount ?? 0,
           currentFailedEntities: ov.currentFailedEntities ?? 0,
           historicalFailedRows: ov.historicalFailedRows ?? ov.failedCount ?? 0,
@@ -643,7 +645,7 @@ export const AudioManagementPanel: React.FC<AudioManagementPanelProps> = () => {
                 Audio giọng thật sẵn sàng: <strong>{overviewStats.readyCount}</strong>
                 <span style={{ fontWeight: 500 }}>
                   {' '}
-                  (Nhân viên: {overviewStats.boothReadyCount} · Sản phẩm: {overviewStats.productReadyCount})
+                  (Nhân viên: {overviewStats.boothReadyCount} · Dùng chung: {overviewStats.sharedCompanyReadyCount} · Sản phẩm: {overviewStats.productReadyCount})
                 </span>
               </span>
             )}

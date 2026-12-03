@@ -2076,10 +2076,23 @@ export function createV28ApiRoutes(
     });
   });
 
+  const resolveExhibitionWorldForAudioRequest = (req: Request, res: Response) => {
+    const previewVersionId =
+      typeof req.query.previewVersionId === 'string' && req.query.previewVersionId.trim()
+        ? req.query.previewVersionId.trim()
+        : undefined;
+    if (previewVersionId && !isRequestAuthenticatedAdmin(req)) {
+      res.status(401).json({ error: 'Yêu cầu quyền quản trị để xem trước bản nháp.' });
+      return null;
+    }
+    return exhibitionService.getActiveExhibitionWorld(previewVersionId);
+  };
+
   router.post('/booths/:id/audio/retry', requireAdminAuth, async (req: Request, res: Response) => {
     try {
       const boothId = getParam(req.params.id);
-      const activeWorld = exhibitionService.getActiveExhibitionWorld();
+      const activeWorld = resolveExhibitionWorldForAudioRequest(req, res);
+      if (!activeWorld) return;
       const booth = activeWorld.booths.find((b) => b.boothId === boothId);
       if (!booth) {
         res.status(404).json({ error: 'Gian hàng không thuộc phiên bản đang công bố.' });
@@ -2144,7 +2157,8 @@ export function createV28ApiRoutes(
         return;
       }
       const boothId = getParam(req.params.id);
-      const activeWorld = exhibitionService.getActiveExhibitionWorld();
+      const activeWorld = resolveExhibitionWorldForAudioRequest(req, res);
+      if (!activeWorld) return;
       const booth = activeWorld.booths.find((b) => b.boothId === boothId);
       if (!booth) {
         res.status(404).json({ error: 'Gian hàng không thuộc phiên bản đang công bố.' });
@@ -2289,7 +2303,8 @@ export function createV28ApiRoutes(
         return;
       }
 
-      const activeWorld = exhibitionService.getActiveExhibitionWorld();
+      const activeWorld = resolveExhibitionWorldForAudioRequest(req, res);
+      if (!activeWorld) return;
       const booth = activeWorld.booths.find((b) => b.boothId === boothId);
       if (!booth) {
         res.status(404).json({ error: 'Gian hàng không thuộc phiên bản đang công bố.' });

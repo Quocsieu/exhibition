@@ -102,7 +102,7 @@ export function getConfiguredGeminiTtsStyle(): string {
   );
 }
 
-export type AudioEntityType = 'booth' | 'product' | 'welcome' | 'faq';
+export type AudioEntityType = 'booth' | 'product' | 'welcome' | 'faq' | 'company';
 export type AudioSourceType = 'uploaded' | 'pre_generated' | 'cached';
 export type AudioBusinessStatus = 'missing' | 'generating' | 'ready' | 'needs_update' | 'failed';
 export type AudioMode = 'AUTO' | 'AI_GENERATED' | 'RECORDED';
@@ -278,7 +278,9 @@ export class LocalAudioStorageAdapter implements AudioStorageAdapter {
 }
 
 export function createAudioStorageAdapterFromEnv(localDir = DEFAULT_AUDIO_DIR): AudioStorageAdapter {
-  const local = new LocalAudioStorageAdapter(localDir);
+  const envAudioDir = (process.env.V28_AUDIO_DIR || process.env.AUDIO_DIR || '').trim();
+  const resolvedLocalDir = envAudioDir ? path.resolve(envAudioDir) : localDir;
+  const local = new LocalAudioStorageAdapter(resolvedLocalDir);
   const driver = (process.env.TTS_STORAGE_DRIVER || 'auto').trim().toLowerCase();
   const pgUrl = (process.env.DATABASE_URL || process.env.CLOUD_DB_URL || '').trim();
   if (driver === 'local_fs' || !pgUrl || process.env.VITEST) {
@@ -1872,17 +1874,49 @@ export class V28AudioCacheService {
 
     for (const item of items) {
       if (skipFallback && !canSynthesizeLive) {
-        const resolved = await this.resolveAudioFirst({
+        let resolved = await this.resolveAudioFirst({
           entityType: item.entityType,
           entityId: item.entityId,
           slotKey: item.slotKey,
           logicalVoiceId: options?.logicalVoiceId,
         });
+        if (!resolved && item.entityType === 'booth' && booth.companyId) {
+          resolved = await this.resolveAudioFirst({
+            entityType: 'company',
+            entityId: booth.companyId,
+            slotKey: item.slotKey,
+            logicalVoiceId: options?.logicalVoiceId,
+          });
+        }
         if (resolved) {
           clips.push({ ...resolved.asset, slotKey: item.slotKey });
           cacheHits++;
         }
         continue;
+      }
+      if (item.entityType === 'booth' && booth.companyId) {
+        const boothFirst = await this.resolveAudioFirst({
+          entityType: 'booth',
+          entityId: item.entityId,
+          slotKey: item.slotKey,
+          logicalVoiceId: options?.logicalVoiceId,
+        });
+        if (boothFirst) {
+          clips.push({ ...boothFirst.asset, slotKey: item.slotKey });
+          cacheHits++;
+          continue;
+        }
+        const companyShared = await this.resolveAudioFirst({
+          entityType: 'company',
+          entityId: booth.companyId,
+          slotKey: item.slotKey,
+          logicalVoiceId: options?.logicalVoiceId,
+        });
+        if (companyShared) {
+          clips.push({ ...companyShared.asset, slotKey: item.slotKey });
+          cacheHits++;
+          continue;
+        }
       }
       const res = await this.ensureCachedAudio({
         entityType: item.entityType,
@@ -2052,6 +2086,7 @@ export class V28AudioCacheService {
     realReadyCount: number;
     boothReadyCount: number;
     productReadyCount: number;
+    sharedCompanyReadyCount: number;
     legacyChimeCount: number;
     pendingCount: number;
     failedCount: number;
@@ -2106,13 +2141,15 @@ export class V28AudioCacheService {
 
     let boothReadyCount = 0;
     let productReadyCount = 0;
+    let sharedCompanyReadyCount = 0;
     let otherReadyCount = 0;
     for (const r of realReadyByType) {
       if (r.entity_type === 'booth' || r.entity_type === 'welcome') boothReadyCount += Number(r.cnt);
       else if (r.entity_type === 'product') productReadyCount += Number(r.cnt);
+      else if (r.entity_type === 'company') sharedCompanyReadyCount += Number(r.cnt);
       else otherReadyCount += Number(r.cnt);
     }
-    const realReadyCount = boothReadyCount + productReadyCount + otherReadyCount;
+    const realReadyCount = boothReadyCount + productReadyCount + sharedCompanyReadyCount + otherReadyCount;
 
     const legacyChimeRow = this.db
       .prepare(
@@ -2158,6 +2195,7 @@ export class V28AudioCacheService {
       realReadyCount,
       boothReadyCount,
       productReadyCount,
+      sharedCompanyReadyCount,
       legacyChimeCount: Number(legacyChimeRow?.cnt || 0),
       pendingCount,
       failedCount,
