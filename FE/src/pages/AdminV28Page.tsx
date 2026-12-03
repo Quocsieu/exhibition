@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiClient } from '../services/api';
 import {
-  resolveV28ProductImageUrl,
+  resolveV28CompanyLogoUrl,
   v28Api,
   type V28ExhibitionVersionDetail,
 } from '../services/v28Api';
@@ -300,11 +300,11 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
     activeWorld?.ownerCompany?.name?.trim() ||
     'Grand Expo';
   const rawBrandLogoUrl = boundOwnerLogoUrl || activeWorld?.ownerCompany?.logoUrl || '';
-  const firstWorldBoothId = activeWorld?.booths?.[0]?.boothId;
-  const resolvedBrandLogoUrl =
-    /^https?:\/\//i.test(rawBrandLogoUrl.trim()) && firstWorldBoothId
-      ? resolveV28ProductImageUrl(`/api/v28/booths/${encodeURIComponent(firstWorldBoothId)}/logo`)
-      : resolveV28ProductImageUrl(rawBrandLogoUrl);
+  const resolvedBrandLogoUrl = resolveV28CompanyLogoUrl({
+    logoUrl: rawBrandLogoUrl,
+    companyId: selectedCompanyId || activeWorld?.ownerCompanyId,
+    booths: activeWorld?.booths,
+  });
   const brandInitials = computeBrandInitials(brandDisplayName);
 
   return (
@@ -586,6 +586,7 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
 
               <CompanyManagement
                 exhibitionId={activeWorld?.exhibitionId}
+                booths={activeWorld?.booths}
                 onSelectCompanyForCatalog={(cid) => {
                   setSelectedCompanyId(cid);
                   setActiveSection('products');

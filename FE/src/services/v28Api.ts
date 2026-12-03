@@ -68,6 +68,35 @@ export function resolveV28ProductImageUrl(rawUrl?: string | null): string {
   return trimmed;
 }
 
+/**
+ * Resolves a company/brand logo URL safely through the matching company's booth logo proxy
+ * when available, avoiding direct cross-origin requests to dead external URLs.
+ */
+export function resolveV28CompanyLogoUrl(params: {
+  logoUrl?: string | null;
+  companyId?: string | null;
+  booths?: Array<{ boothId: string; companyId?: string | null }> | null;
+}): string {
+  const raw = typeof params.logoUrl === 'string' ? params.logoUrl.trim() : '';
+  if (!raw) return '';
+  if (!/^https?:\/\//i.test(raw)) {
+    return resolveV28ProductImageUrl(raw);
+  }
+  const targetCompanyId = typeof params.companyId === 'string' ? params.companyId.trim() : '';
+  if (!Array.isArray(params.booths)) {
+    return '';
+  }
+  if (targetCompanyId) {
+    const matchingBooth = params.booths.find(
+      (b) => b && b.boothId && String(b.companyId || '').trim() === targetCompanyId
+    );
+    if (matchingBooth) {
+      return resolveV28ProductImageUrl(`/api/v28/booths/${encodeURIComponent(matchingBooth.boothId)}/logo`);
+    }
+  }
+  return resolveV28ProductImageUrl(raw);
+}
+
 export function getSafeV28HttpUrl(rawUrl?: string | null): string | null {
   const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
   if (!trimmed) return null;

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
+  resolveV28CompanyLogoUrl,
   v28Api,
   type V28Company,
   type V28OwnerCompanyState,
@@ -7,6 +8,7 @@ import {
 
 export interface CompanyManagementProps {
   exhibitionId?: string;
+  booths?: Array<{ boothId: string; companyId?: string | null }>;
   onSelectCompanyForCatalog?: (companyId: string) => void;
   onOwnerChanged?: (company: V28Company | null) => void;
 }
@@ -23,6 +25,7 @@ function getSafeHttpUrl(raw?: string | null): string | null {
 
 export const CompanyManagement: React.FC<CompanyManagementProps> = ({
   exhibitionId,
+  booths,
   onSelectCompanyForCatalog,
   onOwnerChanged,
 }) => {
@@ -620,11 +623,17 @@ export const CompanyManagement: React.FC<CompanyManagementProps> = ({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 16, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-              {company.logoUrl && !logoBroken ? (
-                <img
-                  src={company.logoUrl}
-                  alt={company.name}
-                  onError={() => setLogoBroken(true)}
+              {(() => {
+                const resolvedCompanyLogoUrl = resolveV28CompanyLogoUrl({
+                  logoUrl: company.logoUrl,
+                  companyId: company.id,
+                  booths,
+                });
+                return resolvedCompanyLogoUrl && !logoBroken ? (
+                  <img
+                    src={resolvedCompanyLogoUrl}
+                    alt={company.name}
+                    onError={() => setLogoBroken(true)}
                   style={{
                     width: 64,
                     height: 64,
@@ -650,8 +659,9 @@ export const CompanyManagement: React.FC<CompanyManagementProps> = ({
                   }}
                 >
                   {(company.name || 'E').slice(0, 1).toUpperCase()}
-                </div>
-              )}
+                  </div>
+                );
+              })()}
               <div>
                 <div style={{ fontSize: 12, fontWeight: 700, color: '#0284c7' }}>
                   Doanh nghiệp sở hữu triển lãm

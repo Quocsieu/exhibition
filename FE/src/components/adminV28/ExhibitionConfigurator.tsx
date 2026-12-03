@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  resolveV28CompanyLogoUrl,
   v28Api,
   type V28ArchetypeId,
   type V28ArchetypeSpec,
@@ -260,6 +261,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
   const [loading, setLoading] = useState<boolean>(false);
   const [message, setMessage] = useState<string>('');
   const [error, setError] = useState<string>('');
+  const [ownerLogoBroken, setOwnerLogoBroken] = useState<boolean>(false);
 
   const loadExhibitions = useCallback(async () => {
     setLoading(true);
@@ -1203,17 +1205,25 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: 12, minWidth: 0, flex: '1 1 240px' }}>
-              {(ownerState?.company?.logoUrl || versionDetail?.ownerCompany?.logoUrl) ? (
-                <img
-                  src={ownerState?.company?.logoUrl || versionDetail?.ownerCompany?.logoUrl || ''}
-                  alt={ownerState?.company?.name || versionDetail?.ownerCompany?.name || ''}
-                  style={{ width: 42, height: 42, borderRadius: 9, objectFit: 'contain', background: '#f8fafc', border: '1px solid rgba(17,24,39,0.1)', padding: 4, flexShrink: 0 }}
-                />
-              ) : (
-                <div style={{ width: 42, height: 42, borderRadius: 9, background: '#e0f2fe', color: '#0369a1', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }}>
-                  {(ownerState?.company?.name || versionDetail?.ownerCompany?.name || 'E').slice(0, 1).toUpperCase()}
-                </div>
-              )}
+              {(() => {
+                const resolvedOwnerLogoUrl = resolveV28CompanyLogoUrl({
+                  logoUrl: ownerState?.company?.logoUrl || versionDetail?.ownerCompany?.logoUrl,
+                  companyId: ownerState?.company?.id || versionDetail?.ownerCompanyId,
+                  booths: versionDetail?.booths,
+                });
+                return resolvedOwnerLogoUrl && !ownerLogoBroken ? (
+                  <img
+                    src={resolvedOwnerLogoUrl}
+                    alt={ownerState?.company?.name || versionDetail?.ownerCompany?.name || ''}
+                    onError={() => setOwnerLogoBroken(true)}
+                    style={{ width: 42, height: 42, borderRadius: 9, objectFit: 'contain', background: '#f8fafc', border: '1px solid rgba(17,24,39,0.1)', padding: 4, flexShrink: 0 }}
+                  />
+                ) : (
+                  <div style={{ width: 42, height: 42, borderRadius: 9, background: '#e0f2fe', color: '#0369a1', display: 'grid', placeItems: 'center', fontWeight: 800, fontSize: 16, flexShrink: 0 }}>
+                    {(ownerState?.company?.name || versionDetail?.ownerCompany?.name || 'E').slice(0, 1).toUpperCase()}
+                  </div>
+                );
+              })()}
               <div style={{ minWidth: 0 }}>
                 <div style={{ fontSize: 11.5, fontWeight: 600, color: '#526071' }}>Doanh nghiệp hiện tại</div>
                 <div
