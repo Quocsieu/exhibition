@@ -15,6 +15,11 @@ import {
   getNpcAssistantProfile,
 } from '../services/npcPresentationService';
 import { npcWebAudioPlayer } from '../services/npcWebAudioPlayer';
+import {
+  globalVoiceManager,
+  useGlobalVoiceSnapshot,
+  type LogicalVoiceId,
+} from '../services/globalVoiceManager';
 
 export interface SalesAssistantNpcProps {
   booth: Booth;
@@ -28,6 +33,10 @@ export interface SalesAssistantNpcProps {
   statusLabel?: string;
   /** Optional local X coordinate of currently highlighted product slot inside booth so NPC subtly gestures toward it. */
   lookTargetLocalX?: number | null;
+  /** V28: Render compact North/South voice selector directly above the NPC's head when booth is focused. */
+  showVoiceSelector?: boolean;
+  npcSessionState?: 'IDLE' | 'LOADING' | 'SPEAKING' | 'PAUSED' | 'COMPLETED' | 'ERROR';
+  onRetryAudio?: () => void;
 }
 
 interface CachedNpcMaster {
@@ -791,6 +800,40 @@ const NPC_SHADOW_GEOM = new THREE.CircleGeometry(0.36, 24);
 const NPC_RING_GEOM = new THREE.RingGeometry(0.38, 0.48, 28);
 const NPC_HITBOX_GEOM = new THREE.CylinderGeometry(0.4, 0.4, 1.76, 12);
 const NPC_BADGE_PLANE_GEOM = new THREE.PlaneGeometry(NPC_NAMEPLATE_SIZE[0], NPC_NAMEPLATE_SIZE[1]);
+const NPC_UNIFIED_BADGE_GEOM = new THREE.PlaneGeometry(0.76, 0.32);
+
+function drawSpeakerIcon(ctx: CanvasRenderingContext2D, cx: number, cy: number, color: string, isActive: boolean): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.fillStyle = color;
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Speaker cone body
+  ctx.beginPath();
+  ctx.moveTo(-13, -5);
+  ctx.lineTo(-7, -5);
+  ctx.lineTo(1, -12);
+  ctx.lineTo(1, 12);
+  ctx.lineTo(-7, 5);
+  ctx.lineTo(-13, 5);
+  ctx.closePath();
+  ctx.fill();
+
+  // Inner sound wave arc
+  ctx.beginPath();
+  ctx.arc(3, 0, 7, -Math.PI / 3.4, Math.PI / 3.4);
+  ctx.stroke();
+
+  // Outer sound wave arc (brighter when speaking)
+  ctx.globalAlpha = isActive ? 1 : 0.75;
+  ctx.beginPath();
+  ctx.arc(3, 0, 12.5, -Math.PI / 3.2, Math.PI / 3.2);
+  ctx.stroke();
+  ctx.restore();
+}
 
 const NPC_SHADOW_MAT = new THREE.MeshBasicMaterial({
   color: '#0f172a',
@@ -812,67 +855,159 @@ function createNpcBadgeTexture(opts: {
   isHovered: boolean;
   actionLabel?: string;
   statusLabel?: string;
+  selectedVoice?: LogicalVoiceId;
 }): THREE.CanvasTexture {
+  const isUnifiedVoiceCard = Boolean(opts.selectedVoice && (opts.actionLabel || opts.statusLabel));
   const canvas = document.createElement('canvas');
-  canvas.width = 340;
-  canvas.height = 92;
+  canvas.width = isUnifiedVoiceCard ? 460 : 340;
+  canvas.height = isUnifiedVoiceCard ? 194 : 92;
   const ctx = canvas.getContext('2d');
 
   if (ctx) {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
 
-    const x = 5;
-    const y = opts.actionLabel || opts.statusLabel ? 16 : 5;
-    const w = canvas.width - 10;
-    const h = opts.actionLabel || opts.statusLabel ? 60 : canvas.height - 10;
-    const r = opts.actionLabel || opts.statusLabel ? 30 : 20;
+    if (isUnifiedVoiceCard && opts.selectedVoice) {
+      const pad = 6;
+      const w = canvas.width - pad * 2;
+      const h = canvas.height - pad * 2;
+      const r = 28;
 
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(x + r, y);
-    ctx.lineTo(x + w - r, y);
-    ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-    ctx.lineTo(x + w, y + h - r);
-    ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-    ctx.lineTo(x + r, y + h);
-    ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-    ctx.lineTo(x, y + r);
-    ctx.quadraticCurveTo(x, y, x + r, y);
-    ctx.closePath();
-
-    ctx.fillStyle = opts.isActive ? 'rgba(15, 23, 42, 0.95)' : 'rgba(15, 23, 42, 0.88)';
-    ctx.fill();
-
-    ctx.lineWidth = opts.isActive || opts.isHovered ? 4 : 2.8;
-    ctx.strokeStyle = opts.isActive ? '#fbbf24' : opts.accentColor;
-    ctx.stroke();
-
-    if (opts.statusLabel || opts.actionLabel) {
-      // Compact single-line floating action pill (V28 Phase 1.1: never obstructs NPC face)
-      ctx.fillStyle = opts.isActive ? '#fde68a' : '#ffffff';
-      ctx.font = '700 22px Inter, Segoe UI, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      const label = opts.statusLabel || (opts.isActive ? '🔊 Đang tư vấn' : opts.actionLabel || '🎙 Nghe tư vấn');
-      ctx.fillText(label, canvas.width / 2, y + h / 2 + 1, w - 24);
-    } else {
-      // Legacy V27.5 two-line badge (100% preserved)
+      ctx.save();
       ctx.beginPath();
-      ctx.arc(28, 32, 7.5, 0, Math.PI * 2);
-      ctx.fillStyle = opts.isActive ? '#fbbf24' : '#10b981';
+      ctx.roundRect(pad, pad, w, h, r);
+      ctx.fillStyle = opts.isActive ? 'rgba(15, 23, 42, 0.96)' : 'rgba(15, 23, 42, 0.90)';
+      ctx.fill();
+      ctx.lineWidth = opts.isActive || opts.isHovered ? 4 : 2.8;
+      ctx.strokeStyle = opts.isActive ? '#fbbf24' : opts.accentColor;
+      ctx.stroke();
+
+      // Top row: Vector Speaker Icon + Consultation Action/Status Label
+      const rawLabel = opts.statusLabel || (opts.isActive ? 'Đang tư vấn' : opts.actionLabel || 'Nghe tư vấn');
+      const cleanLabel = rawLabel.replace(/^[\s🎙🔊⏸🔈🔉🎧]+/u, '').trim() || 'Nghe tư vấn';
+
+      ctx.font = '700 28px Inter, Segoe UI, sans-serif';
+      const maxTextW = w - 90;
+      const measuredW = Math.min(ctx.measureText(cleanLabel).width, maxTextW);
+      const iconGap = 14;
+      const iconWidth = 30;
+      const totalRowW = iconWidth + iconGap + measuredW;
+      const startX = (canvas.width - totalRowW) / 2;
+      const topCenterY = pad + 46;
+
+      drawSpeakerIcon(
+        ctx,
+        startX + 14,
+        topCenterY,
+        opts.isActive ? '#fbbf24' : '#38bdf8',
+        opts.isActive
+      );
+
+      ctx.fillStyle = opts.isActive ? '#fde68a' : '#ffffff';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(cleanLabel, startX + iconWidth + iconGap, topCenterY + 1, maxTextW);
+
+      // Subtle divider between status row and voice selector row
+      const dividerY = pad + 92;
+      ctx.beginPath();
+      ctx.moveTo(pad + 22, dividerY);
+      ctx.lineTo(pad + w - 22, dividerY);
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.24)';
+      ctx.stroke();
+
+      // Bottom row: Integrated Miền Bắc | Miền Nam segmented toggle
+      const trackPadX = 16;
+      const trackY = dividerY + 12;
+      const trackW = w - trackPadX * 2;
+      const trackH = h - (trackY - pad) - 14;
+      const trackX = pad + trackPadX;
+      const trackR = trackH / 2;
+
+      ctx.beginPath();
+      ctx.roundRect(trackX, trackY, trackW, trackH, trackR);
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
+      ctx.fill();
+      ctx.lineWidth = 1.5;
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.28)';
+      ctx.stroke();
+
+      const innerPad = 5;
+      const halfW = (trackW - innerPad * 3) / 2;
+      const btnH = trackH - innerPad * 2;
+      const btnR = btnH / 2;
+      const leftX = trackX + innerPad;
+      const rightX = leftX + halfW + innerPad;
+      const btnY = trackY + innerPad;
+
+      const activeX = opts.selectedVoice === 'vi-north' ? leftX : rightX;
+      ctx.beginPath();
+      ctx.roundRect(activeX, btnY, halfW, btnH, btnR);
+      ctx.fillStyle = '#0284c7';
       ctx.fill();
 
-      ctx.fillStyle = '#ffffff';
-      ctx.font = '700 23px Inter, Segoe UI, sans-serif';
+      ctx.font = '700 24px Inter, Segoe UI, sans-serif';
+      ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(opts.assistantName, 44, 32, w - 52);
 
-      ctx.fillStyle = opts.isActive ? '#fde68a' : '#bae6fd';
-      ctx.font = '600 17px Inter, Segoe UI, sans-serif';
-      const subText = opts.isActive ? '🔊 Đang tư vấn' : '🔊 Bấm để nghe';
-      ctx.fillText(subText, 22, 64, w - 30);
+      ctx.fillStyle = opts.selectedVoice === 'vi-north' ? '#ffffff' : '#cbd5e1';
+      ctx.fillText('Miền Bắc', leftX + halfW / 2, btnY + btnH / 2 + 1);
+
+      ctx.fillStyle = opts.selectedVoice === 'vi-south' ? '#ffffff' : '#cbd5e1';
+      ctx.fillText('Miền Nam', rightX + halfW / 2, btnY + btnH / 2 + 1);
+      ctx.restore();
+    } else {
+      const x = 5;
+      const y = opts.actionLabel || opts.statusLabel ? 16 : 5;
+      const w = canvas.width - 10;
+      const h = opts.actionLabel || opts.statusLabel ? 60 : canvas.height - 10;
+      const r = opts.actionLabel || opts.statusLabel ? 30 : 20;
+
+      ctx.save();
+      ctx.beginPath();
+      ctx.moveTo(x + r, y);
+      ctx.lineTo(x + w - r, y);
+      ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+      ctx.lineTo(x + w, y + h - r);
+      ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+      ctx.lineTo(x + r, y + h);
+      ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+      ctx.lineTo(x, y + r);
+      ctx.quadraticCurveTo(x, y, x + r, y);
+      ctx.closePath();
+
+      ctx.fillStyle = opts.isActive ? 'rgba(15, 23, 42, 0.95)' : 'rgba(15, 23, 42, 0.88)';
+      ctx.fill();
+
+      ctx.lineWidth = opts.isActive || opts.isHovered ? 4 : 2.8;
+      ctx.strokeStyle = opts.isActive ? '#fbbf24' : opts.accentColor;
+      ctx.stroke();
+
+      if (opts.statusLabel || opts.actionLabel) {
+        ctx.fillStyle = opts.isActive ? '#fde68a' : '#ffffff';
+        ctx.font = '700 22px Inter, Segoe UI, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        const label = opts.statusLabel || (opts.isActive ? '🔊 Đang tư vấn' : opts.actionLabel || '🎙 Nghe tư vấn');
+        ctx.fillText(label, canvas.width / 2, y + h / 2 + 1, w - 24);
+      } else {
+        ctx.beginPath();
+        ctx.arc(28, 32, 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = opts.isActive ? '#fbbf24' : '#10b981';
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '700 23px Inter, Segoe UI, sans-serif';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(opts.assistantName, 44, 32, w - 52);
+
+        ctx.fillStyle = opts.isActive ? '#fde68a' : '#bae6fd';
+        ctx.font = '600 17px Inter, Segoe UI, sans-serif';
+        const subText = opts.isActive ? '🔊 Đang tư vấn' : '🔊 Bấm để nghe';
+        ctx.fillText(subText, 22, 64, w - 30);
+      }
+      ctx.restore();
     }
-    ctx.restore();
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -882,11 +1017,13 @@ function createNpcBadgeTexture(opts: {
 }
 
 export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
-  ({ booth, isActiveSession, activeAnimation, onActivate, visible = true, actionLabel, statusLabel, lookTargetLocalX = null }) => {
+  ({ booth, isActiveSession, activeAnimation, onActivate, visible = true, actionLabel, statusLabel, lookTargetLocalX = null, showVoiceSelector = false }) => {
     const [master, setMaster] = useState<CachedNpcMaster | null>(
       () => cachedMasters[isActiveSession ? 0 : 2] ?? cachedMasters[0] ?? null
     );
     const [hovered, setHovered] = useState(false);
+    const voiceSnapshot = useGlobalVoiceSnapshot();
+    const show3dVoicePill = (showVoiceSelector || Boolean(actionLabel || statusLabel)) && voiceSnapshot.dualVoiceStrictMode;
 
     const ringRef = useRef<THREE.Mesh>(null);
     const rigBonesRef = useRef<ProceduralRigBones>({
@@ -1089,8 +1226,18 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
           isHovered: hovered,
           actionLabel,
           statusLabel,
+          selectedVoice: show3dVoicePill ? voiceSnapshot.selectedVoice : undefined,
         }),
-      [profile.assistantName, booth.color, isActiveSession, hovered, actionLabel, statusLabel]
+      [
+        profile.assistantName,
+        booth.color,
+        isActiveSession,
+        hovered,
+        actionLabel,
+        statusLabel,
+        show3dVoicePill,
+        voiceSnapshot.selectedVoice,
+      ]
     );
 
     useEffect(() => {
@@ -1321,14 +1468,27 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
         {/* Cloned 3D Vietnamese Female Sales Assistant Character Rig */}
         {clonedCharacter && <primitive object={clonedCharacter} dispose={null} />}
 
-        {/* Compact Floating Interactive Nameplate above NPC (Non-obstructive) */}
+        {/* Unified Floating 3D Consultation + Voice Selector Card above NPC (inside 3D WebGL) */}
         <Billboard
-          position={[NPC_NAMEPLATE_OFFSET[0], NPC_NAMEPLATE_OFFSET[1], NPC_NAMEPLATE_OFFSET[2]]}
+          position={[
+            NPC_NAMEPLATE_OFFSET[0],
+            show3dVoicePill ? NPC_NAMEPLATE_OFFSET[1] + 0.06 : NPC_NAMEPLATE_OFFSET[1],
+            NPC_NAMEPLATE_OFFSET[2],
+          ]}
           follow
         >
           <mesh
-            geometry={NPC_BADGE_PLANE_GEOM}
-            onClick={handleTrigger}
+            geometry={show3dVoicePill ? NPC_UNIFIED_BADGE_GEOM : NPC_BADGE_PLANE_GEOM}
+            onClick={(e) => {
+              if (show3dVoicePill && (e.uv?.y ?? 1) < 0.46) {
+                e.stopPropagation();
+                npcWebAudioPlayer.unlockFromUserGesture();
+                const nextVoice: LogicalVoiceId = (e.uv?.x ?? 0.5) < 0.5 ? 'vi-north' : 'vi-south';
+                globalVoiceManager.switchVoice(nextVoice);
+                return;
+              }
+              handleTrigger(e);
+            }}
             onPointerOver={(e) => {
               e.stopPropagation();
               setHovered(true);

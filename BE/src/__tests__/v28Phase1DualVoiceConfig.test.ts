@@ -26,10 +26,10 @@ function readVerifiedPresetConfig(relPath: string): { voice: string; model: stri
 }
 
 describe('V28 Phase 1 — Google Dual Voice Configuration & Cache Isolation', () => {
-  it('enforces vi-north as default and matches exact verified V1/V2 style configs', () => {
-    expect(DEFAULT_REGIONAL_VOICE_ID).toBe('vi-north');
-    expect(REGIONAL_VOICE_PRESETS['vi-north'].isDefault).toBe(true);
-    expect(REGIONAL_VOICE_PRESETS['vi-south'].isDefault).toBe(false);
+  it('enforces vi-south as default and matches exact verified V1/V2 style configs', () => {
+    expect(DEFAULT_REGIONAL_VOICE_ID).toBe('vi-south');
+    expect(REGIONAL_VOICE_PRESETS['vi-north'].isDefault).toBe(false);
+    expect(REGIONAL_VOICE_PRESETS['vi-south'].isDefault).toBe(true);
 
     const v1Cfg = readVerifiedPresetConfig('FE/public/tts-tests/v1/config.json');
     const v2Cfg = readVerifiedPresetConfig('FE/public/tts-tests/v2/config.json');
@@ -126,15 +126,15 @@ describe('V28 Phase 1 — Google Dual Voice Configuration & Cache Isolation', ()
   });
 
   it('handles invalid logicalVoiceId safely and never mislabels legacy Edge/Piper/Kore audio', () => {
-    expect(parseRegionalVoiceId(undefined)).toEqual({ valid: true, logicalVoiceId: 'vi-north', provided: null });
-    expect(parseRegionalVoiceId('')).toEqual({ valid: true, logicalVoiceId: 'vi-north', provided: null });
+    expect(parseRegionalVoiceId(undefined)).toEqual({ valid: true, logicalVoiceId: 'vi-south', provided: null });
+    expect(parseRegionalVoiceId('')).toEqual({ valid: true, logicalVoiceId: 'vi-south', provided: null });
     expect(parseRegionalVoiceId('vi-south')).toEqual({ valid: true, logicalVoiceId: 'vi-south', provided: 'vi-south' });
     expect(parseRegionalVoiceId('vi-central')).toEqual({
       valid: false,
-      logicalVoiceId: 'vi-north',
+      logicalVoiceId: 'vi-south',
       provided: 'vi-central',
     });
-    expect(resolveRegionalVoicePreset('invalid-voice').logicalVoiceId).toBe('vi-north');
+    expect(resolveRegionalVoicePreset('invalid-voice').logicalVoiceId).toBe('vi-south');
 
     expect(
       inferLogicalVoiceIdFromAsset({
@@ -259,7 +259,7 @@ describe('V28 Phase 1 — Google Dual Voice Configuration & Cache Isolation', ()
       const voicesRes = await fetch(`${baseUrl}/tts/voices`);
       expect(voicesRes.status).toBe(200);
       const voicesJson = await voicesRes.json() as { defaultVoiceId: string; voices: unknown[] };
-      expect(voicesJson.defaultVoiceId).toBe('vi-north');
+      expect(voicesJson.defaultVoiceId).toBe('vi-south');
       expect(voicesJson.voices).toHaveLength(2);
 
       const activeWorld = exService.getActiveExhibitionWorld();

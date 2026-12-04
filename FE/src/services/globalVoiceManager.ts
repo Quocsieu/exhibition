@@ -2,8 +2,8 @@ import { useSyncExternalStore } from 'react';
 
 export type LogicalVoiceId = 'vi-north' | 'vi-south';
 
-export const DEFAULT_LOGICAL_VOICE_ID: LogicalVoiceId = 'vi-north';
-export const VOICE_PREFERENCE_STORAGE_KEY = 'grand-expo.voice-preference.v1';
+export const DEFAULT_LOGICAL_VOICE_ID: LogicalVoiceId = 'vi-south';
+export const VOICE_PREFERENCE_STORAGE_KEY = 'grand-expo.voice-preference.v2';
 
 export interface GlobalVoicePresetMeta {
   logicalVoiceId: LogicalVoiceId;
@@ -23,7 +23,7 @@ export const GLOBAL_VOICE_PRESETS: Record<LogicalVoiceId, GlobalVoicePresetMeta>
     modelId: 'gemini-3.8-flash-tts',
     providerVoiceId: 'Aoede',
     styleVersion: 'V2',
-    isDefault: true,
+    isDefault: false,
   },
   'vi-south': {
     logicalVoiceId: 'vi-south',
@@ -32,7 +32,7 @@ export const GLOBAL_VOICE_PRESETS: Record<LogicalVoiceId, GlobalVoicePresetMeta>
     modelId: 'gemini-3.8-flash-tts',
     providerVoiceId: 'Aoede',
     styleVersion: 'V1',
-    isDefault: false,
+    isDefault: true,
   },
 };
 
@@ -423,7 +423,7 @@ export function createGlobalVoiceManager(options?: GlobalVoiceManagerOptions): G
   return new GlobalVoiceManager(options);
 }
 
-export const globalVoiceManager = new GlobalVoiceManager();
+export const globalVoiceManager = new GlobalVoiceManager({ storage: null });
 
 /**
  * Selective React subscription hook — ONLY components calling this hook re-render

@@ -20,13 +20,13 @@ export interface RegionalVoicePreset {
   outputConfiguration: string;
 }
 
-export const DEFAULT_REGIONAL_VOICE_ID: RegionalVoiceId = 'vi-north';
+export const DEFAULT_REGIONAL_VOICE_ID: RegionalVoiceId = 'vi-south';
 
-// Verbatim approved style from FE/public/tts-tests/v1/config.json (Voice 1 — Miền Nam)
+// Verbatim approved style from FE/public/tts-tests/v1/config.json (Voice 1 — Miền Nam, Default)
 const V1_SOUTH_STYLE =
   'Speak like a real young Vietnamese female sales consultant with a natural Southern Vietnamese accent. Use a bright, warm, sweet and friendly voice with clear Vietnamese pronunciation. Speak naturally as if welcoming a customer face-to-face, with a gentle smile and genuine enthusiasm. Maintain a moderately lively conversational pace, smooth rhythm, subtle breathing and natural pauses. Vary your intonation naturally while preserving accurate Vietnamese tones. Keep the voice light and youthful but not excessively breathy, high-pitched or childish. Avoid robotic delivery, foreign accents, exaggerated emotions and formal narration. Make the conversation feel spontaneous, sincere and human. Preserve the original dialogue exactly.';
 
-// Verbatim approved style from FE/public/tts-tests/v2/config.json (Voice 2 — Miền Bắc, Default)
+// Verbatim approved style from FE/public/tts-tests/v2/config.json (Voice 2 — Miền Bắc)
 const V2_NORTH_STYLE =
   'Speak like a real native Northern Vietnamese woman, aged 23–28, with a natural Hanoi accent.\n\nUse a clear, sweet, youthful and elegant female voice. Maintain authentic Northern Vietnamese pronunciation, accurate tones and natural articulation.\n\nImagine you are a professional exhibition sales consultant welcoming customers face-to-face, with a gentle smile and genuine enthusiasm.\n\nSpeak naturally and conversationally, with subtle breathing, smooth rhythm, short pauses and realistic variations in pitch and speaking speed.\n\nMaintain a moderately lively pace. Gently emphasize important information and soften sentence endings to sound polite, approachable and sincere.\n\nKeep the voice bright and expressive without sounding excessively breathy, high-pitched or childish.\n\nAvoid Southern Vietnamese pronunciation, foreign accents, robotic rhythm, exaggerated emotions, prolonged syllables and formal newsreader delivery.\n\nSound like a real Vietnamese woman having a natural conversation, rather than reading a prepared script.\n\nPreserve the original Vietnamese dialogue exactly. Do not add, omit or change any words.';
 
@@ -50,7 +50,7 @@ export const REGIONAL_VOICE_PRESETS: Readonly<Record<RegionalVoiceId, RegionalVo
     providerVoiceId: 'Aoede',
     apiMode: 'interactions',
     language: 'vi-VN',
-    isDefault: true,
+    isDefault: false,
     referenceVersion: 'V2',
     style: V2_NORTH_STYLE,
     styleHash: computeVoiceStyleHash(V2_NORTH_STYLE, 'v1'),
@@ -67,7 +67,7 @@ export const REGIONAL_VOICE_PRESETS: Readonly<Record<RegionalVoiceId, RegionalVo
     providerVoiceId: 'Aoede',
     apiMode: 'interactions',
     language: 'vi-VN',
-    isDefault: false,
+    isDefault: true,
     referenceVersion: 'V1',
     style: V1_SOUTH_STYLE,
     styleHash: computeVoiceStyleHash(V1_SOUTH_STYLE, 'v1'),

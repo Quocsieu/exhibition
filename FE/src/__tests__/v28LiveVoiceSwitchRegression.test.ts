@@ -30,17 +30,17 @@ describe('Grand Expo V28 Phase U19 — Live Voice Switch State Machine & Regress
     expect(globalVoiceManager.markPlaying(session.generationToken)).toBe(true);
     expect(globalVoiceManager.getSnapshot().playbackState).toBe('PLAYING');
 
-    // Switch vi-north -> vi-south while PLAYING
-    globalVoiceManager.switchVoice('vi-south');
-    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-south');
-    expect(globalVoiceManager.getSnapshot().playbackState).toBe('PLAYING');
-    expect(globalVoiceManager.getSnapshot().audioIdentity?.audioId).toBe('aud-cab0e3e49315');
-
-    // Rapid switch vi-south -> vi-north -> vi-south
+    // Switch vi-south -> vi-north while PLAYING
     globalVoiceManager.switchVoice('vi-north');
+    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-north');
+    expect(globalVoiceManager.getSnapshot().playbackState).toBe('PLAYING');
+    expect(globalVoiceManager.getSnapshot().audioIdentity?.audioId).toBe('aud-bf7dd8b86e7f');
+
+    // Rapid switch vi-north -> vi-south -> vi-north
     globalVoiceManager.switchVoice('vi-south');
+    globalVoiceManager.switchVoice('vi-north');
     expect(events.length).toBe(3);
-    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-south');
+    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-north');
     expect(globalVoiceManager.getSnapshot().playbackState).toBe('PLAYING');
 
     // Stale token markPlaying MUST be rejected
@@ -60,15 +60,15 @@ describe('Grand Expo V28 Phase U19 — Live Voice Switch State Machine & Regress
     const unsub = globalVoiceManager.registerSwitchHandler(handler);
 
     // IDLE switch -> updates preference only, handler NOT called
-    globalVoiceManager.switchVoice('vi-south');
-    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-south');
+    globalVoiceManager.switchVoice('vi-north');
+    expect(globalVoiceManager.getSnapshot().selectedVoice).toBe('vi-north');
     expect(globalVoiceManager.getSnapshot().playbackState).toBe('IDLE');
     expect(handler).not.toHaveBeenCalled();
 
     // PAUSED switch -> invokes handler with prevState = PAUSED
     const s = globalVoiceManager.beginSession({ boothId: 'b1', npcId: 'b1', narrationKey: 'product:p1' });
     globalVoiceManager.markPaused(s.generationToken);
-    globalVoiceManager.switchVoice('vi-north');
+    globalVoiceManager.switchVoice('vi-south');
     expect(handler).toHaveBeenCalledTimes(1);
     expect(handler.mock.calls[0][0].prevState).toBe('PAUSED');
 

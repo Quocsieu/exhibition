@@ -20,30 +20,31 @@ function createMemoryStorage(initial?: Record<string, string>): VoicePreferenceS
 }
 
 describe('V28 Phase 3 — Global Voice Manager & Preference Persistence', () => {
-  it('defaults to vi-north (V2, Aoede), persists valid preferences, and falls back to vi-north on invalid values', () => {
-    expect(DEFAULT_LOGICAL_VOICE_ID).toBe('vi-north');
-    expect(GLOBAL_VOICE_PRESETS['vi-north'].isDefault).toBe(true);
+  it('defaults to vi-south (V1, Aoede), persists valid preferences, and falls back to vi-south on invalid values', () => {
+    expect(DEFAULT_LOGICAL_VOICE_ID).toBe('vi-south');
+    expect(GLOBAL_VOICE_PRESETS['vi-south'].isDefault).toBe(true);
+    expect(GLOBAL_VOICE_PRESETS['vi-north'].isDefault).toBe(false);
     expect(GLOBAL_VOICE_PRESETS['vi-north'].styleVersion).toBe('V2');
     expect(GLOBAL_VOICE_PRESETS['vi-south'].styleVersion).toBe('V1');
-    expect(parseLogicalVoiceId('invalid-voice')).toBe('vi-north');
-    expect(parseLogicalVoiceId(null)).toBe('vi-north');
+    expect(parseLogicalVoiceId('invalid-voice')).toBe('vi-south');
+    expect(parseLogicalVoiceId(null)).toBe('vi-south');
 
     const storage = createMemoryStorage();
     const mgr = createGlobalVoiceManager({ storage });
-    expect(mgr.getSelectedVoice()).toBe('vi-north');
-
-    mgr.switchVoice('vi-south');
     expect(mgr.getSelectedVoice()).toBe('vi-south');
-    expect(storage.getItem(VOICE_PREFERENCE_STORAGE_KEY)).toBe('vi-south');
+
+    mgr.switchVoice('vi-north');
+    expect(mgr.getSelectedVoice()).toBe('vi-north');
+    expect(storage.getItem(VOICE_PREFERENCE_STORAGE_KEY)).toBe('vi-north');
 
     // Simulate F5 reload with same storage
     const reloadedMgr = createGlobalVoiceManager({ storage });
-    expect(reloadedMgr.getSelectedVoice()).toBe('vi-south');
+    expect(reloadedMgr.getSelectedVoice()).toBe('vi-north');
 
-    // Corrupt stored preference -> falls back safely to vi-north
+    // Corrupt stored preference -> falls back safely to vi-south
     const corruptStorage = createMemoryStorage({ [VOICE_PREFERENCE_STORAGE_KEY]: 'vi-central-bad' });
     const corruptMgr = createGlobalVoiceManager({ storage: corruptStorage });
-    expect(corruptMgr.getSelectedVoice()).toBe('vi-north');
+    expect(corruptMgr.getSelectedVoice()).toBe('vi-south');
   });
 
   it('falls back to in-memory preference when localStorage is unavailable or throws', () => {
@@ -56,9 +57,9 @@ describe('V28 Phase 3 — Global Voice Manager & Preference Persistence', () => 
       },
     };
     const mgr = createGlobalVoiceManager({ storage: throwingStorage });
-    expect(mgr.getSelectedVoice()).toBe('vi-north');
-    expect(() => mgr.switchVoice('vi-south')).not.toThrow();
     expect(mgr.getSelectedVoice()).toBe('vi-south');
+    expect(() => mgr.switchVoice('vi-north')).not.toThrow();
+    expect(mgr.getSelectedVoice()).toBe('vi-north');
   });
 
   it('keeps independent browser sessions isolated and does not auto-play when IDLE', () => {
@@ -68,9 +69,9 @@ describe('V28 Phase 3 — Global Voice Manager & Preference Persistence', () => 
     const switchSpyA = vi.fn();
     visitorA.registerSwitchHandler(switchSpyA);
 
-    visitorA.switchVoice('vi-south');
-    expect(visitorA.getSelectedVoice()).toBe('vi-south');
-    expect(visitorB.getSelectedVoice()).toBe('vi-north');
+    visitorA.switchVoice('vi-north');
+    expect(visitorA.getSelectedVoice()).toBe('vi-north');
+    expect(visitorB.getSelectedVoice()).toBe('vi-south');
     // When IDLE, switching voice updates preference without auto-playing
     expect(switchSpyA).not.toHaveBeenCalled();
   });
@@ -83,22 +84,22 @@ describe('V28 Phase 3 — Global Voice Manager & Preference Persistence', () => 
     });
 
     const s1 = mgr.beginSession({ npcId: 'booth-1', boothId: 'booth-1', narrationKey: 'booth:booth-1' });
-    expect(s1.voice).toBe('vi-north');
+    expect(s1.voice).toBe('vi-south');
     expect(s1.signal.aborted).toBe(false);
-    expect(mgr.markPlaying(s1.generationToken, { audioId: 'aud-1', logicalVoiceId: 'vi-north' })).toBe(true);
+    expect(mgr.markPlaying(s1.generationToken, { audioId: 'aud-1', logicalVoiceId: 'vi-south' })).toBe(true);
 
-    // Rapid switch: vi-north -> vi-south -> vi-north
-    mgr.switchVoice('vi-south');
+    // Rapid switch: vi-south -> vi-north -> vi-south
+    mgr.switchVoice('vi-north');
     expect(s1.signal.aborted).toBe(true);
     expect(mgr.markPlaying(s1.generationToken)).toBe(false); // stale callback blocked
 
-    const tSouth = mgr.getSnapshot().generationToken;
-    mgr.switchVoice('vi-north');
+    const tNorth = mgr.getSnapshot().generationToken;
+    mgr.switchVoice('vi-south');
     const tFinal = mgr.getSnapshot().generationToken;
-    expect(tFinal).toBeGreaterThan(tSouth);
-    expect(mgr.isCurrentGeneration(tSouth)).toBe(false);
+    expect(tFinal).toBeGreaterThan(tNorth);
+    expect(mgr.isCurrentGeneration(tNorth)).toBe(false);
     expect(mgr.isCurrentGeneration(tFinal)).toBe(true);
-    expect(mgr.getSelectedVoice()).toBe('vi-north');
+    expect(mgr.getSelectedVoice()).toBe('vi-south');
     expect(switchCalls.length).toBe(2);
   });
 

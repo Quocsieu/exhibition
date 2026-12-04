@@ -43,14 +43,14 @@ describe('V28 Phase 5 — NPC Integration & Global Voice Switching UI', () => {
     });
     mgr.markPlaying(s.generationToken, {
       audioId: 'aud-695143e4b469',
-      logicalVoiceId: 'vi-north',
+      logicalVoiceId: 'vi-south',
     });
     mgr.markPaused(s.generationToken);
     expect(mgr.getSnapshot().playbackState).toBe('PAUSED');
 
-    mgr.switchVoice('vi-south');
-    expect(mgr.getSelectedVoice()).toBe('vi-south');
-    expect(handlerCalls).toEqual([{ nextVoice: 'vi-south', prevState: 'PAUSED' }]);
+    mgr.switchVoice('vi-north');
+    expect(mgr.getSelectedVoice()).toBe('vi-north');
+    expect(handlerCalls).toEqual([{ nextVoice: 'vi-north', prevState: 'PAUSED' }]);
     expect(mgr.getSnapshot().playbackState).toBe('PAUSED');
   });
 

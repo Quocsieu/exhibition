@@ -1131,6 +1131,9 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
                 actionLabel="🎙 Nghe tư vấn"
                 statusLabel={npcStatusLabel}
                 lookTargetLocalX={lookTargetLocalX}
+                showVoiceSelector={focusedBooth?.boothId === booth.boothId}
+                npcSessionState={npcSessionState}
+                onRetryAudio={() => onClickNpc?.(booth)}
                 onActivate={() => {
                   if (shouldSuppressInteractionClick()) return;
                   onClickNpc?.(booth);

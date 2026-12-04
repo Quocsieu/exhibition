@@ -378,19 +378,24 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 <span
                   data-testid="v28-focus-visited-badge-mobile"
                   title="Bạn đã xem qua gian hàng này"
+                  aria-label="Đã xem qua gian hàng này"
                   style={{
                     flexShrink: 0,
-                    fontSize: 10.5,
-                    fontWeight: 800,
-                    padding: '2px 7px',
-                    borderRadius: 999,
-                    background: 'rgba(16, 185, 129, 0.22)',
-                    border: '1px solid rgba(52, 211, 153, 0.65)',
-                    color: '#a7f3d0',
-                    whiteSpace: 'nowrap',
+                    width: 18,
+                    height: 18,
+                    borderRadius: '50%',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    background: '#10b981',
+                    border: '1.5px solid rgba(167, 243, 208, 0.85)',
+                    color: '#ffffff',
+                    boxShadow: '0 1px 4px rgba(16, 185, 129, 0.45)',
                   }}
                 >
-                  ✓ Đã xem qua
+                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M2.5 6.2L5 8.7L9.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
                 </span>
               )}
             </div>
@@ -560,7 +565,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               className="shop-showcase-booth-banner"
               data-testid="v28-focus-compact-meta"
               title={`${focusedBooth.companyName || focusedBooth.boothName} · ${focusedCategoryLabel} · ${focusedBooth.assignedSlotCount}/${focusedTotalSlots} sản phẩm`}
-              style={{ maxWidth: 460, padding: '4px 10px', minHeight: 34, flexWrap: 'nowrap' }}
+              style={{ minWidth: 320, maxWidth: 460, padding: '4px 10px', minHeight: 34, flexWrap: 'nowrap' }}
             >
               <span
                 className="expo-dialog__badge"
@@ -570,115 +575,174 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               </span>
               <span
                 className="shop-showcase-booth-banner__sub"
-                style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}
               >
                 {focusedCategoryLabel} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} SP
               </span>
-              {isFocusedVisited && (
-                <span
-                  data-testid="v28-focus-visited-badge"
-                  title="Bạn đã xem qua gian hàng này"
+              <span
+                style={{
+                  flexShrink: 0,
+                  width: 20,
+                  height: 20,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {isFocusedVisited && (
+                  <span
+                    data-testid="v28-focus-visited-badge"
+                    title="Bạn đã xem qua gian hàng này"
+                    aria-label="Đã xem qua gian hàng này"
+                    style={{
+                      width: 20,
+                      height: 20,
+                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: '#10b981',
+                      border: '1.5px solid rgba(167, 243, 208, 0.85)',
+                      color: '#ffffff',
+                      boxShadow: '0 1px 4px rgba(16, 185, 129, 0.45)',
+                    }}
+                  >
+                    <svg width="11" height="11" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path d="M2.5 6.2L5 8.7L9.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                )}
+              </span>
+            </div>
+
+            <div
+              data-testid="v28-focus-action-cluster"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 4,
+                padding: '3px 5px',
+                borderRadius: 10,
+                background: 'rgba(255, 255, 255, 0.92)',
+                backdropFilter: 'blur(10px)',
+                border: '1px solid rgba(15, 23, 42, 0.12)',
+                boxShadow: '0 4px 14px rgba(15, 23, 42, 0.10)',
+                flexShrink: 0,
+              }}
+            >
+              {onToggleFavoriteBooth && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-favorite-btn"
+                  aria-expanded={favoritesListOpen}
+                  onClick={() => setFavoritesListOpen((prev) => !prev)}
+                  className="btn btn--outline btn--sm"
+                  aria-label={`Danh sách gian hàng yêu thích (${favoriteEntries.length})`}
+                  title={`Xem danh sách gian hàng yêu thích (${favoriteEntries.length})`}
                   style={{
-                    flexShrink: 0,
-                    fontSize: 11,
-                    fontWeight: 800,
-                    padding: '2px 8px',
-                    borderRadius: 999,
-                    background: 'rgba(16, 185, 129, 0.22)',
-                    border: '1px solid rgba(52, 211, 153, 0.65)',
-                    color: '#a7f3d0',
+                    minHeight: 28,
+                    padding: '3px 8px',
+                    fontSize: 12,
+                    borderRadius: 7,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    whiteSpace: 'nowrap',
+                    borderColor: favoritesListOpen || favoriteEntries.length > 0 ? '#e11d48' : 'rgba(148, 163, 184, 0.45)',
+                    background: favoritesListOpen
+                      ? '#e11d48'
+                      : favoriteEntries.length > 0
+                        ? '#fff1f2'
+                        : 'transparent',
+                    color: favoritesListOpen
+                      ? '#ffffff'
+                      : favoriteEntries.length > 0
+                        ? '#be123c'
+                        : '#334155',
+                  }}
+                >
+                  <V28SvgIcon name={favoriteEntries.length > 0 || favoritesListOpen ? 'heart-filled' : 'heart'} size={13} />
+                  <span>
+                    Yêu thích{favoriteEntries.length > 0 ? ` (${favoriteEntries.length})` : ''}
+                  </span>
+                </button>
+              )}
+
+              {onToggleNpcMute && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-mute-btn"
+                  onClick={onToggleNpcMute}
+                  className="btn btn--outline btn--sm"
+                  aria-label={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
+                  title={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
+                  style={{
+                    minHeight: 28,
+                    minWidth: 30,
+                    padding: '3px 6px',
+                    fontSize: 13,
+                    borderRadius: 7,
+                    borderColor: 'rgba(148, 163, 184, 0.45)',
+                    background: 'transparent',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <V28SvgIcon name={npcIsMuted ? 'audio-off' : 'audio-on'} size={14} />
+                </button>
+              )}
+
+              {onOpenNpcChat && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-chat-btn"
+                  onClick={onOpenNpcChat}
+                  className="btn btn--outline btn--sm"
+                  aria-label="Mở khung chat với nhân viên tư vấn"
+                  style={{
+                    minHeight: 28,
+                    padding: '3px 8px',
+                    fontSize: 12,
+                    borderRadius: 7,
+                    borderColor: 'rgba(148, 163, 184, 0.45)',
+                    background: 'transparent',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
                     whiteSpace: 'nowrap',
                   }}
                 >
-                  ✓ Đã xem qua
-                </span>
+                  <V28SvgIcon name="chat" size={13} />
+                  Chat
+                </button>
+              )}
+
+              {focusedWebsiteUrl && (
+                <a
+                  href={focusedWebsiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn btn--outline btn--sm"
+                  title="Mở website bán hàng"
+                  style={{
+                    minHeight: 28,
+                    padding: '3px 8px',
+                    fontSize: 12,
+                    borderRadius: 7,
+                    borderColor: 'rgba(148, 163, 184, 0.45)',
+                    background: 'transparent',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <V28SvgIcon name="globe" size={13} />
+                  Web ↗
+                </a>
               )}
             </div>
-
-            {onToggleFavoriteBooth && (
-              <button
-                type="button"
-                data-testid="v28-focus-favorite-btn"
-                aria-expanded={favoritesListOpen}
-                onClick={() => setFavoritesListOpen((prev) => !prev)}
-                className="btn btn--outline btn--sm"
-                aria-label={`Danh sách gian hàng yêu thích (${favoriteEntries.length})`}
-                title={`Xem danh sách gian hàng yêu thích (${favoriteEntries.length})`}
-                style={{
-                  minHeight: 34,
-                  padding: '4px 10px',
-                  fontSize: 12.5,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 5,
-                  whiteSpace: 'nowrap',
-                  borderColor: favoritesListOpen || favoriteEntries.length > 0 ? '#e11d48' : undefined,
-                  background: favoritesListOpen
-                    ? '#e11d48'
-                    : favoriteEntries.length > 0
-                      ? '#fff1f2'
-                      : undefined,
-                  color: favoritesListOpen
-                    ? '#ffffff'
-                    : favoriteEntries.length > 0
-                      ? '#be123c'
-                      : undefined,
-                }}
-              >
-                <V28SvgIcon name={favoriteEntries.length > 0 || favoritesListOpen ? 'heart-filled' : 'heart'} size={14} />
-                <span>
-                  Yêu thích{favoriteEntries.length > 0 ? ` (${favoriteEntries.length})` : ''}
-                </span>
-              </button>
-            )}
-
-            {onToggleNpcMute && (
-              <GlobalVoiceSelector
-                npcSessionState={npcSessionState}
-                onRetryAudio={onOpenNpcPanel}
-              />
-            )}
-
-            {onToggleNpcMute && (
-              <button
-                type="button"
-                data-testid="v28-focus-mute-btn"
-                onClick={onToggleNpcMute}
-                className="btn btn--outline btn--sm"
-                aria-label={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
-                title={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
-                style={{ minHeight: 34, minWidth: 36, padding: '4px 8px', fontSize: 14, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}
-              >
-                <V28SvgIcon name={npcIsMuted ? 'audio-off' : 'audio-on'} size={15} />
-              </button>
-            )}
-
-            {onOpenNpcChat && (
-              <button
-                type="button"
-                data-testid="v28-focus-chat-btn"
-                onClick={onOpenNpcChat}
-                className="btn btn--outline btn--sm"
-                aria-label="Mở khung chat với nhân viên tư vấn"
-                style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
-              >
-                <V28SvgIcon name="chat" size={14} />
-                Chat
-              </button>
-            )}
-
-            {focusedWebsiteUrl && (
-              <a
-                href={focusedWebsiteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn btn--outline btn--sm"
-                style={{ minHeight: 34, padding: '4px 10px', fontSize: 12.5, display: 'inline-flex', alignItems: 'center', gap: 5, whiteSpace: 'nowrap' }}
-              >
-                <V28SvgIcon name="globe" size={14} />
-                Website ↗
-              </a>
-            )}
           </div>
         )
       ) : (
@@ -1632,7 +1696,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               top: isMobileUi ? 'max(56px, calc(env(safe-area-inset-top, 8px) + 50px))' : '28vh',
               right: isMobileUi ? 'max(10px, env(safe-area-inset-right, 10px))' : 12,
               left: isMobileUi ? 'max(10px, env(safe-area-inset-left, 10px))' : 'auto',
-              zIndex: 35,
+              zIndex: 45,
               pointerEvents: 'auto',
               width: isMobileUi ? 'auto' : 'clamp(250px, 20vw, 340px)',
               height: isMobileUi ? 'auto' : '37vh',

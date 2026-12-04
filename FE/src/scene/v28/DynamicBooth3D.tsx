@@ -26,10 +26,10 @@ const SLOT_CARD_FRAME_GEOM = new THREE.BoxGeometry(1.22, 1.48, 0.046);
 const SLOT_CARD_BEZEL_GEOM = new THREE.BoxGeometry(1.26, 1.52, 0.03);
 const SLOT_CARD_PLANE_GEOM = new THREE.PlaneGeometry(1.18, 1.43);
 
-// Compact Rounded Exhibition Signage (3.60 × 0.56m, ~6.43:1 aspect)
-const SIGN_WIDTH = 3.6;
-const SIGN_HEIGHT = 0.56;
-const SIGN_CORNER_R = 0.15;
+// Slim Wide Pill Ribbon Exhibition Signage (3.70 × 0.34m, exact 10.882:1 aspect matching 1480×136 canvas)
+const SIGN_WIDTH = 3.7;
+const SIGN_HEIGHT = 0.34;
+const SIGN_CORNER_R = SIGN_HEIGHT / 2;
 
 function createRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
   const hw = w / 2;
@@ -50,33 +50,35 @@ function createRoundedRectShape(w: number, h: number, r: number): THREE.Shape {
 
 const SIGN_BOARD_GEOM = new THREE.PlaneGeometry(SIGN_WIDTH, SIGN_HEIGHT);
 const SIGN_BACK_GEOM = (() => {
-  const shape = createRoundedRectShape(SIGN_WIDTH + 0.04, SIGN_HEIGHT + 0.04, SIGN_CORNER_R + 0.015);
+  const pad = 0.022;
+  const shape = createRoundedRectShape(SIGN_WIDTH + pad, SIGN_HEIGHT + pad, (SIGN_HEIGHT + pad) / 2);
   const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.032,
+    depth: 0.018,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
     bevelSegments: 2,
-    curveSegments: 12,
+    curveSegments: 16,
   });
-  geom.translate(0, 0, -0.016);
+  geom.translate(0, 0, -0.009);
   return geom;
 })();
 
-const SIGN_FAV_SIZE = 0.56;
-const SIGN_FAV_OFFSET_X = SIGN_WIDTH / 2 + SIGN_FAV_SIZE / 2 + 0.1;
+const SIGN_FAV_SIZE = 0.34;
+const SIGN_FAV_OFFSET_X = SIGN_WIDTH / 2 + SIGN_FAV_SIZE / 2 + 0.06;
 const SIGN_FAV_PLANE_GEOM = new THREE.PlaneGeometry(SIGN_FAV_SIZE, SIGN_FAV_SIZE);
 const SIGN_FAV_BACK_GEOM = (() => {
-  const shape = createRoundedRectShape(SIGN_FAV_SIZE + 0.04, SIGN_FAV_SIZE + 0.04, SIGN_CORNER_R + 0.015);
+  const pad = 0.022;
+  const shape = createRoundedRectShape(SIGN_FAV_SIZE + pad, SIGN_FAV_SIZE + pad, (SIGN_FAV_SIZE + pad) / 2);
   const geom = new THREE.ExtrudeGeometry(shape, {
-    depth: 0.032,
+    depth: 0.018,
     bevelEnabled: true,
-    bevelThickness: 0.008,
-    bevelSize: 0.008,
+    bevelThickness: 0.004,
+    bevelSize: 0.004,
     bevelSegments: 2,
-    curveSegments: 12,
+    curveSegments: 20,
   });
-  geom.translate(0, 0, -0.016);
+  geom.translate(0, 0, -0.009);
   return geom;
 })();
 
@@ -245,12 +247,14 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
   if (ctx) {
     const w = canvas.width;
     const h = canvas.height;
-    const r = 48;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = w / 2 - 5;
     ctx.clearRect(0, 0, w, h);
 
     ctx.save();
     ctx.beginPath();
-    ctx.roundRect(4, 4, w - 8, h - 8, r);
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
     ctx.clip();
 
     const bg = ctx.createLinearGradient(0, 0, w, h);
@@ -258,7 +262,7 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
       bg.addColorStop(0, hovered ? '#f43f5e' : '#e11d48');
       bg.addColorStop(1, hovered ? '#be123c' : '#9f1239');
     } else {
-      bg.addColorStop(0, hovered ? '#1e3a5f' : '#0b192c');
+      bg.addColorStop(0, hovered ? '#1e3a5f' : '#0f172a');
       bg.addColorStop(1, hovered ? '#164e63' : '#0f2942');
     }
     ctx.fillStyle = bg;
@@ -266,19 +270,19 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
     ctx.restore();
 
     ctx.beginPath();
-    ctx.roundRect(5, 5, w - 10, h - 10, r - 1);
+    ctx.arc(cx, cy, radius - 1, 0, Math.PI * 2);
     ctx.strokeStyle = isFavorite
       ? 'rgba(255, 228, 230, 0.85)'
       : hovered
         ? 'rgba(251, 113, 133, 0.85)'
-        : 'rgba(45, 212, 191, 0.6)';
-    ctx.lineWidth = 6;
+        : 'rgba(45, 212, 191, 0.65)';
+    ctx.lineWidth = 4.5;
     ctx.stroke();
 
-    // Draw crisp vector heart centered in the badge (cross-platform, no emoji font dependency)
+    // Draw crisp sleek vector heart centered in circular badge
     ctx.save();
-    ctx.translate(w / 2, h / 2 + 4);
-    const s = 3.1;
+    ctx.translate(cx, cy + 4);
+    const s = 2.65;
     ctx.beginPath();
     ctx.moveTo(0, 14 * s);
     ctx.bezierCurveTo(-18 * s, 2 * s, -22 * s, -12 * s, -10 * s, -16 * s);
@@ -289,12 +293,12 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
 
     if (isFavorite) {
       ctx.fillStyle = '#ffffff';
-      ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
-      ctx.shadowBlur = 12;
+      ctx.shadowColor = 'rgba(255, 255, 255, 0.4)';
+      ctx.shadowBlur = 10;
       ctx.fill();
     } else {
       ctx.strokeStyle = hovered ? '#fda4af' : '#e2e8f0';
-      ctx.lineWidth = 10;
+      ctx.lineWidth = 7.5;
       ctx.lineJoin = 'round';
       ctx.lineCap = 'round';
       ctx.stroke();
@@ -432,12 +436,12 @@ function loadSignLogoImage(rawLogoUrl: string, fetchUrl: string): Promise<HTMLIm
 }
 
 function drawSignEmblemLogo(ctx: CanvasRenderingContext2D, img: HTMLImageElement): void {
-  const boxX = 36;
-  const boxY = 30;
-  const boxW = 110;
-  const boxH = 110;
-  const boxR = 26;
-  const pad = 10;
+  const boxX = 24;
+  const boxY = 22;
+  const boxW = 92;
+  const boxH = 92;
+  const boxR = 22;
+  const pad = 8;
 
   ctx.save();
   ctx.beginPath();
@@ -464,7 +468,7 @@ function drawSignEmblemLogo(ctx: CanvasRenderingContext2D, img: HTMLImageElement
   ctx.beginPath();
   ctx.roundRect(boxX, boxY, boxW, boxH, boxR);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2;
   ctx.stroke();
 }
 
@@ -479,20 +483,20 @@ function createBoothSignTexture(
   isVisited = false,
   logoUrl = ''
 ): THREE.CanvasTexture {
-  // Exact ~6.43:1 aspect ratio matching 3.60 × 0.56m compact rounded 3D plaque (0% distortion on logo or text!)
+  // Exact 10.882:1 aspect ratio matching 3.70 × 0.34m wide ultra-slim pill ribbon (0% distortion on logo or text!)
   const canvas = document.createElement('canvas');
-  canvas.width = 1106;
-  canvas.height = 172;
+  canvas.width = 1480;
+  canvas.height = 136;
   const ctx = canvas.getContext('2d')!;
   const theme = ARCHETYPE_SIGN_THEME[archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
   const accent = brandColor || theme.trim;
   const w = canvas.width;
   const h = canvas.height;
-  const radius = 45; // matches SIGN_CORNER_R = 0.15m on 0.56m height
+  const radius = h / 2 - 2; // true pill radius matching SIGN_CORNER_R = SIGN_HEIGHT / 2
 
   ctx.clearRect(0, 0, w, h);
 
-  // Clip & paint true rounded deep-navy + subtle teal architectural backdrop
+  // Clip & paint sleek deep-navy pill ribbon backdrop
   ctx.save();
   ctx.beginPath();
   ctx.roundRect(2, 2, w - 4, h - 4, radius);
@@ -500,113 +504,127 @@ function createBoothSignTexture(
 
   const bg = ctx.createLinearGradient(0, 0, w, h);
   bg.addColorStop(0, theme.bgTop);
-  bg.addColorStop(0.55, '#102a43');
+  bg.addColorStop(0.55, '#0f253a');
   bg.addColorStop(1, theme.bgBottom);
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
-  // Subtle top ambient sheen & refined teal radial highlight
-  const sheen = ctx.createLinearGradient(0, 0, 0, h * 0.55);
+  // Subtle top ambient sheen
+  const sheen = ctx.createLinearGradient(0, 0, 0, h * 0.52);
   sheen.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
   sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
   ctx.fillStyle = sheen;
-  ctx.fillRect(0, 0, w, h * 0.55);
-
-  // Subtle bottom teal/emerald accent line
-  const bottomBar = ctx.createLinearGradient(0, 0, w, 0);
-  bottomBar.addColorStop(0, isVisited ? '#10b981' : accent);
-  bottomBar.addColorStop(0.5, isVisited ? '#34d399' : '#2dd4bf');
-  bottomBar.addColorStop(1, isVisited ? 'rgba(52, 211, 153, 0.35)' : 'rgba(45, 212, 191, 0.25)');
-  ctx.fillStyle = bottomBar;
-  ctx.fillRect(0, h - 6, w, 6);
+  ctx.fillRect(0, 0, w, h * 0.52);
   ctx.restore();
 
-  // Thin crisp teal/emerald-tinted rounded perimeter border (no chunky black frame)
+  // Slim crisp perimeter border
   ctx.beginPath();
   ctx.roundRect(3, 3, w - 6, h - 6, radius - 1);
-  ctx.strokeStyle = isVisited ? 'rgba(52, 211, 153, 0.78)' : 'rgba(45, 212, 191, 0.55)';
-  ctx.lineWidth = isVisited ? 4 : 3.5;
+  ctx.strokeStyle = isVisited ? 'rgba(52, 211, 153, 0.78)' : 'rgba(45, 212, 191, 0.6)';
+  ctx.lineWidth = 3;
   ctx.stroke();
 
-  // Left Rounded Brand Emblem / Monogram Square (replaced automatically by web logo when available)
+  // Left Compact Brand Emblem / Monogram Square (replaced automatically by web logo when available)
   const displayBrand = (companyName || boothName || `Gian #${boothNumber}`).trim();
   const initials = computeBrandInitials(displayBrand);
   ctx.fillStyle = accent;
   ctx.beginPath();
-  ctx.roundRect(36, 30, 110, 110, 26);
+  ctx.roundRect(24, 22, 92, 92, 22);
   ctx.fill();
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.42)';
-  ctx.lineWidth = 2.5;
+  ctx.lineWidth = 2;
   ctx.stroke();
 
   ctx.fillStyle = '#ffffff';
-  ctx.font = '800 46px "Segoe UI", system-ui, -apple-system, sans-serif';
+  ctx.font = '800 38px "Segoe UI", system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(initials, 91, 86);
+  ctx.fillText(initials, 70, 69);
 
-  // Right Compact Metadata Pills (#boothNumber + KHU zoneCode), stacked with '✓ ĐÃ XEM QUA' when visited
-  const pillY = isVisited ? 30 : 66;
-  const pillH = isVisited ? 38 : 40;
+  // Single-row compact metadata pills on the right: [#1] [KHU A] [✓]
+  const pillH = 44;
+  const pillY = (h - pillH) / 2;
+  const pillR = pillH / 2;
+  let rightCursor = w - 24;
+
+  if (isVisited) {
+    const checkR = 22;
+    const checkCx = rightCursor - checkR;
+    const checkCy = h / 2;
+    const checkGrad = ctx.createLinearGradient(checkCx - checkR, checkCy - checkR, checkCx + checkR, checkCy + checkR);
+    checkGrad.addColorStop(0, '#059669');
+    checkGrad.addColorStop(1, '#10b981');
+    ctx.fillStyle = checkGrad;
+    ctx.beginPath();
+    ctx.arc(checkCx, checkCy, checkR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(167, 243, 208, 0.85)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 26px "Segoe UI", system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('✓', checkCx, checkCy + 1);
+    rightCursor -= checkR * 2 + 12;
+  }
+
+  // KHU pill
+  const zoneW = 108;
+  const zoneX = rightCursor - zoneW;
   ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
   ctx.beginPath();
-  ctx.roundRect(w - 154, pillY, 114, pillH, pillH / 2);
+  ctx.roundRect(zoneX, pillY, zoneW, pillH, pillR);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.45)';
+  ctx.strokeStyle = 'rgba(45, 212, 191, 0.5)';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.fillStyle = '#ccfbf1';
   ctx.font = '700 22px "Segoe UI", system-ui, -apple-system, sans-serif';
-  ctx.fillText(`KHU ${zoneCode}`, w - 97, pillY + pillH / 2 + 1);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`KHU ${zoneCode}`, zoneX + zoneW / 2, pillY + pillH / 2 + 1);
+  rightCursor = zoneX - 10;
 
+  // #boothNumber pill
+  const numW = 78;
+  const numX = rightCursor - numW;
   ctx.fillStyle = '#fbbf24';
   ctx.beginPath();
-  ctx.roundRect(w - 256, pillY, 90, pillH, pillH / 2);
+  ctx.roundRect(numX, pillY, numW, pillH, pillR);
   ctx.fill();
   ctx.fillStyle = '#0f172a';
   ctx.font = '800 23px "Segoe UI", system-ui, -apple-system, sans-serif';
-  ctx.fillText(`#${boothNumber}`, w - 211, pillY + pillH / 2 + 1);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(`#${boothNumber}`, numX + numW / 2, pillY + pillH / 2 + 1);
+  rightCursor = numX - 20;
 
-  if (isVisited) {
-    const visitedX = w - 256;
-    const visitedY = 82;
-    const visitedW = 216;
-    const visitedH = 46;
-    const visitedGrad = ctx.createLinearGradient(visitedX, visitedY, visitedX + visitedW, visitedY + visitedH);
-    visitedGrad.addColorStop(0, '#059669');
-    visitedGrad.addColorStop(1, '#10b981');
-    ctx.fillStyle = visitedGrad;
-    ctx.beginPath();
-    ctx.roundRect(visitedX, visitedY, visitedW, visitedH, visitedH / 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(167, 243, 208, 0.85)';
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 22px "Segoe UI", system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText('✓ ĐÃ XEM QUA', visitedX + visitedW / 2, visitedY + visitedH / 2 + 1);
-  }
-
-  // Primary Enterprise Name — Hero Typography (high contrast near & far, safe 2-line wrap)
+  // Primary Enterprise Name — Single-Row Auto-Fitted Typography
+  const textX = 136;
+  const maxTextW = Math.max(180, rightCursor - textX);
   ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
   ctx.shadowColor = 'rgba(2, 6, 23, 0.45)';
-  ctx.shadowBlur = 8;
+  ctx.shadowBlur = 6;
   ctx.shadowOffsetY = 2;
-  const maxTextW = w - 455;
-  const fontSize = displayBrand.length > 28 ? 38 : 50;
+
+  let fontSize = 42;
   ctx.font = `800 ${fontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-  const lines = wrapSignText(ctx, displayBrand, maxTextW, 2);
-  if (lines.length === 1) {
-    ctx.fillText(lines[0], 174, 88);
-  } else {
-    ctx.fillText(lines[0], 174, 62);
-    ctx.fillStyle = '#e2e8f0';
-    ctx.fillText(lines[1], 174, 114);
+  while (fontSize > 26 && ctx.measureText(displayBrand).width > maxTextW) {
+    fontSize -= 2;
+    ctx.font = `800 ${fontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
   }
+  let fittedText = displayBrand;
+  if (ctx.measureText(fittedText).width > maxTextW) {
+    while (fittedText.length > 3 && ctx.measureText(`${fittedText}…`).width > maxTextW) {
+      fittedText = fittedText.slice(0, -1).trimEnd();
+    }
+    fittedText = `${fittedText}…`;
+  }
+  ctx.fillText(fittedText, textX, h / 2 + 1);
   ctx.shadowBlur = 0;
 
   const tex = new THREE.CanvasTexture(canvas);
