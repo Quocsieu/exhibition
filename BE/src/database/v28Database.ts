@@ -7,6 +7,9 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_SLOT_ASSIGNMENTS,
   VALID_BOOTH_SLOT_IDS,
+  formatBoothSlotId,
+  isValidBoothSlotId,
+  parseBoothSlotOrder,
   type Booth,
   type BoothSlotAssignment,
 } from '../schemas/expoSchemas.js';
@@ -877,6 +880,74 @@ export class V28CatalogDatabase {
         ON reward_redemption_audit_logs(redemption_id, created_at);
     `);
 
+    // Phase 2 Booth Pagination Migration: user_version -> 6 (additive display_order & unique product-per-booth)
+    const vBeforeP2Pagination = Number(
+      ((this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version) || 0
+    );
+    if (vBeforeP2Pagination < 6) {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const bsaCols = new Set(
+          (this.db.prepare('PRAGMA table_info(booth_slot_assignments)').all() as Array<{ name: string }>).map(
+            (c) => c.name
+          )
+        );
+        if (!bsaCols.has('display_order')) {
+          this.db.exec('ALTER TABLE booth_slot_assignments ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0;');
+        }
+
+        const evbsCols = new Set(
+          (this.db.prepare('PRAGMA table_info(exhibition_version_booth_slots)').all() as Array<{ name: string }>).map(
+            (c) => c.name
+          )
+        );
+        if (!evbsCols.has('display_order')) {
+          this.db.exec(
+            'ALTER TABLE exhibition_version_booth_slots ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0;'
+          );
+        }
+
+        this.db.exec(`
+          UPDATE booth_slot_assignments
+          SET display_order = CASE
+            WHEN slot_id GLOB 'slot_[0-9]*' THEN MAX(0, CAST(substr(slot_id, 6) AS INTEGER) - 1)
+            ELSE 0
+          END;
+
+          UPDATE exhibition_version_booth_slots
+          SET display_order = CASE
+            WHEN slot_id GLOB 'slot_[0-9]*' THEN MAX(0, CAST(substr(slot_id, 6) AS INTEGER) - 1)
+            ELSE 0
+          END;
+
+          DELETE FROM booth_slot_assignments
+          WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM booth_slot_assignments GROUP BY booth_id, product_id
+          );
+
+          DELETE FROM exhibition_version_booth_slots
+          WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM exhibition_version_booth_slots GROUP BY version_id, booth_id, product_id
+          );
+
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_bsa_booth_product_unique
+            ON booth_slot_assignments(booth_id, product_id);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_evbs_version_booth_product_unique
+            ON exhibition_version_booth_slots(version_id, booth_id, product_id);
+          CREATE INDEX IF NOT EXISTS idx_bsa_booth_order
+            ON booth_slot_assignments(booth_id, display_order, slot_id);
+          CREATE INDEX IF NOT EXISTS idx_evbs_version_booth_order
+            ON exhibition_version_booth_slots(version_id, booth_id, display_order, slot_id);
+
+          PRAGMA user_version = 6;
+        `);
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+
     const fkRows = this.db.prepare('PRAGMA foreign_key_check').all();
     const integrityRow = this.db.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
     const jmRow = this.db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
@@ -890,7 +961,7 @@ export class V28CatalogDatabase {
 
     return {
       fromVersion,
-      toVersion: 5,
+      toVersion: 6,
       journalMode: String(jmRow?.journal_mode || ''),
       foreignKeyCheckOk: fkRows.length === 0,
       integrityCheckOk: integrityRow.integrity_check === 'ok',
@@ -1223,29 +1294,34 @@ export class V28CatalogDatabase {
   listBoothSlotAssignments(boothId?: string): BoothSlotAssignment[] {
     const rows = boothId
       ? (this.db
-          .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id ASC')
+          .prepare(
+            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC'
+          )
           .all(boothId) as Array<Record<string, unknown>>)
       : (this.db
-          .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, slot_id ASC')
+          .prepare(
+            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, display_order ASC, slot_id ASC'
+          )
           .all() as Array<Record<string, unknown>>);
 
     return rows.map((r) => ({
       boothId: String(r.booth_id),
       slotId: String(r.slot_id),
       productId: String(r.product_id),
+      displayOrder: Number(r.display_order ?? parseBoothSlotOrder(String(r.slot_id))),
       updatedAt: String(r.updated_at || ''),
     }));
   }
 
   /**
-   * Assigns a Product from Company Catalog to a Booth Display Slot (slot_01..slot_06).
+   * Assigns a Product from Company Catalog to a Booth Display Slot (slot_01..slot_06, or slot_07+ for paginated booths).
    * Enforces strict Company Ownership: product.companyId MUST equal booth.companyId.
-   * Allows the same Product to be displayed on multiple slots within the same Company!
    */
   assignBoothSlot(boothId: string, slotId: string, productId: string): BoothSlotAssignment {
-    if (!VALID_BOOTH_SLOT_IDS.has(slotId)) {
-      throw new Error(`Slot '${slotId}' không hợp lệ (chỉ chấp nhận slot_01..slot_06).`);
+    if (!isValidBoothSlotId(slotId)) {
+      throw new Error(`Slot '${slotId}' không hợp lệ (định dạng slot_01, slot_02, ...).`);
     }
+    const displayOrder = parseBoothSlotOrder(slotId);
     const booth = this.getBoothById(boothId);
     if (!booth) {
       throw new Error(`Không tìm thấy gian hàng '${boothId}'.`);
@@ -1285,17 +1361,17 @@ export class V28CatalogDatabase {
 
     this.db
       .prepare(
-        `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at)
-         VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(booth_id, slot_id) DO UPDATE SET product_id = excluded.product_id, updated_at = CURRENT_TIMESTAMP`
+        `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, display_order, updated_at)
+         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(booth_id, slot_id) DO UPDATE SET product_id = excluded.product_id, display_order = excluded.display_order, updated_at = CURRENT_TIMESTAMP`
       )
-      .run(boothId, slotId, productId);
+      .run(boothId, slotId, productId, displayOrder);
 
     // Keep version-scoped snapshot in sync for active published version or initial unpublished draft
     this.db
       .prepare(
-        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
-         SELECT evb.version_id, ?, ?, ?, CURRENT_TIMESTAMP
+        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+         SELECT evb.version_id, ?, ?, ?, ?, CURRENT_TIMESTAMP
          FROM exhibition_version_booths evb
          JOIN exhibition_versions v ON v.id = evb.version_id
          JOIN exhibitions e ON e.id = v.exhibition_id
@@ -1303,17 +1379,21 @@ export class V28CatalogDatabase {
            AND (v.status = 'published' OR (v.status = 'draft' AND e.active_version_id IS NULL))
          ON CONFLICT(version_id, booth_id, slot_id) DO UPDATE SET
            product_id = excluded.product_id,
+           display_order = excluded.display_order,
            updated_at = CURRENT_TIMESTAMP`
       )
-      .run(boothId, slotId, productId, boothId);
+      .run(boothId, slotId, productId, displayOrder, boothId);
 
     const row = this.db
-      .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments WHERE booth_id = ? AND slot_id = ?')
+      .prepare(
+        'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? AND slot_id = ?'
+      )
       .get(boothId, slotId) as Record<string, unknown>;
     return {
       boothId: String(row.booth_id),
       slotId: String(row.slot_id),
       productId: String(row.product_id),
+      displayOrder: Number(row.display_order ?? displayOrder),
       updatedAt: String(row.updated_at || ''),
     };
   }
@@ -1383,7 +1463,7 @@ export class V28CatalogDatabase {
     totalPages: number;
   } {
     const page = Math.max(1, Math.floor(query?.page || 1));
-    const limit = Math.min(250, Math.max(1, Math.floor(query?.limit || 20)));
+    const limit = Math.min(500, Math.max(1, Math.floor(query?.limit || 20)));
     const offset = (page - 1) * limit;
 
     const where: string[] = [];

@@ -1958,6 +1958,120 @@ export function createV28ApiRoutes(
     }
   );
 
+  // Phase 2 Booth Pagination: Draft multi-page booth product management endpoints
+  router.get(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products',
+    (req: Request, res: Response) => {
+      try {
+        const page = req.query.page ? Number(req.query.page) : undefined;
+        const limit = req.query.limit ? Number(req.query.limit) : undefined;
+        const result = exhibitionService.getVersionBoothProducts(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          {
+            expectedExhibitionId: getParam(req.params.id),
+            page: page && Number.isFinite(page) ? page : undefined,
+            limit: limit && Number.isFinite(limit) ? limit : undefined,
+          }
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productIds?: unknown; productId?: unknown };
+        const rawIds = Array.isArray(body?.productIds)
+          ? body.productIds
+          : typeof body?.productId === 'string'
+            ? [body.productId]
+            : [];
+        const productIds = rawIds.map((id) => String(id || '').trim()).filter(Boolean);
+        const result = exhibitionService.addProductsToDraftBooth(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          productIds,
+          getParam(req.params.id)
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.put(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/reorder',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productIds?: unknown };
+        const productIds = Array.isArray(body?.productIds)
+          ? body.productIds.map((id) => String(id || '').trim()).filter(Boolean)
+          : [];
+        const version = exhibitionService.reorderDraftBoothProducts(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          productIds,
+          getParam(req.params.id)
+        );
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/move',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productId?: unknown; targetBoothId?: unknown };
+        const productId = typeof body?.productId === 'string' ? body.productId.trim() : '';
+        const targetBoothId = typeof body?.targetBoothId === 'string' ? body.targetBoothId.trim() : '';
+        if (!productId || !targetBoothId) {
+          res.status(400).json({ error: 'Thiếu productId hoặc targetBoothId.' });
+          return;
+        }
+        const version = exhibitionService.moveProductBetweenDraftBooths(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          targetBoothId,
+          productId,
+          getParam(req.params.id)
+        );
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.delete(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/:productId',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const version = exhibitionService.removeProductFromDraftBooth(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          getParam(req.params.productId),
+          getParam(req.params.id)
+        );
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
   const BoothVisibilityBodySchema = z.object({
     hidden: z.boolean(),
   });

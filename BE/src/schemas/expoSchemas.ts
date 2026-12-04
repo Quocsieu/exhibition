@@ -268,14 +268,34 @@ export const BOOTH_SLOT_DEFINITIONS: BoothSlotDefinition[] = [
   },
 ];
 
+export const PHYSICAL_SLOTS_PER_PAGE = 6;
+export const BOOTH_SLOT_ID_PATTERN = /^slot_(\d{2,4})$/;
+
 export const VALID_BOOTH_SLOT_IDS = new Set<string>(
   BOOTH_SLOT_DEFINITIONS.map((s) => s.slotId)
 );
+
+export function formatBoothSlotId(displayOrder: number): string {
+  const safeIndex = Math.max(0, Math.floor(displayOrder));
+  return `slot_${String(safeIndex + 1).padStart(2, '0')}`;
+}
+
+export function parseBoothSlotOrder(slotId: string): number {
+  const m = BOOTH_SLOT_ID_PATTERN.exec(String(slotId || '').trim());
+  if (!m) return -1;
+  const num = Number.parseInt(m[1], 10);
+  return Number.isFinite(num) && num >= 1 ? num - 1 : -1;
+}
+
+export function isValidBoothSlotId(slotId: string): boolean {
+  return parseBoothSlotOrder(slotId) >= 0;
+}
 
 export const BoothSlotAssignmentSchema = z.object({
   boothId: z.string().min(1).max(64),
   slotId: z.string().min(1).max(64),
   productId: z.string().min(1).max(64),
+  displayOrder: z.number().int().nonnegative().optional(),
   updatedAt: z.string().optional(),
 });
 

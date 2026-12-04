@@ -1800,7 +1800,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
                 checked={autoAllocateProducts}
                 onChange={(e) => setAutoAllocateProducts(e.target.checked)}
               />
-              Tự động phân loại &amp; phân bổ tối đa 6 SP/gian
+              Tự động phân loại &amp; phân bổ sản phẩm vào gian hàng (6 SP/trang)
             </label>
           </div>
 
@@ -2379,6 +2379,8 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
           ) : (
             <BoothInspectorPanel
               booth={selectedBooth}
+              exhibitionId={selectedExhId}
+              versionId={selectedVersionId}
               isDraft={isDraft}
               archetypes={archetypes}
               onClose={() => setSelectedBooth(null)}
@@ -2744,6 +2746,8 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
           {selectedBooth && (
             <BoothInspectorPanel
               booth={selectedBooth}
+              exhibitionId={selectedExhId}
+              versionId={selectedVersionId}
               isDraft={isDraft}
               archetypes={archetypes}
               onClose={() => setSelectedBooth(null)}
