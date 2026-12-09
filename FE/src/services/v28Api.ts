@@ -1251,7 +1251,63 @@ export const v28Api = {
         body: JSON.stringify({ reviewNote }),
       }
     ),
+
+  // Phase A1: Video Loop Manager & AI Video Generator
+  getBoothLiveVideos: (boothId: string) =>
+    v28Request<{ videos: V28BoothLiveVideoItem[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-videos`
+    ),
+
+  updateBoothLiveVideos: (boothId: string, videos: V28BoothLiveVideoItem[]) =>
+    v28Request<{ videos: V28BoothLiveVideoItem[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-videos`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ videos }),
+      }
+    ),
+
+  uploadBoothLiveVideo: (
+    boothId: string,
+    payload: { title: string; base64: string; aspectRatio?: '16:9' | '9:16' }
+  ) =>
+    v28Request<{ video: V28BoothLiveVideoItem; videos: V28BoothLiveVideoItem[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-videos/upload`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
+
+  generateBoothAiVideo: (
+    boothId: string,
+    payload: {
+      productId?: string;
+      productName?: string;
+      priceText?: string;
+      description?: string;
+      aspectRatio?: '16:9' | '9:16';
+      customPrompt?: string;
+    }
+  ) =>
+    v28Request<{ video: V28BoothLiveVideoItem; videos: V28BoothLiveVideoItem[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-videos/generate`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 };
+
+export interface V28BoothLiveVideoItem {
+  id: string;
+  title: string;
+  url: string;
+  sourceType: 'url' | 'upload' | 'ai_generated';
+  aspectRatio?: '16:9' | '9:16';
+  productId?: string | null;
+  createdAt: string;
+}
 
 export interface V28DomainOnboardingRequest {
   id: string;
@@ -1342,6 +1398,7 @@ export interface V28BoothLiveRoomData {
       showQr: boolean;
     };
     backdropImageUrl: string;
+    liveVideos?: V28BoothLiveVideoItem[];
     updatedAt: string;
   } | null;
   products: V28Product[];

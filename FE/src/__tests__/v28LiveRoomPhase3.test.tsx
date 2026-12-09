@@ -28,5 +28,19 @@ describe('Phase 3 — 3D Standee & BoothLiveRoomPage Wiring', () => {
     expect(pageSrc).toContain('facebook.com/plugins/video.php');
     expect(pageSrc).toContain('TIKTOK LIVE STUDIO');
     expect(pageSrc).toContain('promoTags');
+    expect(pageSrc).toContain('liveVideos');
+    expect(pageSrc).toContain('isDucking');
+    expect(pageSrc).toContain('0.15');
+    expect(pageSrc).toContain('obs-broadcast-stage');
+    expect(pageSrc).toContain('mode=obs&ratio=16:9');
+    expect(pageSrc).toContain('mode=obs&ratio=9:16');
+
+    const loopMgrSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'FE/src/components/adminV28/LiveVideoLoopManager.tsx'),
+      'utf8'
+    );
+    expect(loopMgrSrc).toContain('generateBoothAiVideo');
+    expect(loopMgrSrc).toContain('uploadBoothLiveVideo');
+    expect(loopMgrSrc).toContain('mode=obs&ratio=9:16');
   });
 });

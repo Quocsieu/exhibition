@@ -59,7 +59,11 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [aiLoopIdx, setAiLoopIdx] = useState(0);
   const [aiSubtitle, setAiSubtitle] = useState('');
   const [askingAi, setAskingAi] = useState(false);
+  const [loopVideoIdx, setLoopVideoIdx] = useState(0);
+  const [isDucking, setIsDucking] = useState(false);
+  const [featuredProductId, setFeaturedProductId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
 
   const loadRoom = useCallback(async () => {
     setLoading(true);
@@ -87,30 +91,42 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
+    setIsDucking(false);
   }, []);
+
+  useEffect(() => {
+    if (videoRef.current) {
+      videoRef.current.volume = isDucking ? 0.15 : 1.0;
+    }
+  }, [isDucking, loopVideoIdx]);
 
   const speakLine = useCallback(
     (text: string, audioUrl: string | null, langCode: AiLiveLanguage, onEnded?: () => void) => {
       stopAiSpeech();
       setAiSubtitle(text);
+      setIsDucking(true);
+      const finish = () => {
+        setIsDucking(false);
+        onEnded?.();
+      };
       if (audioUrl) {
         const audio = new Audio(resolveAssetUrl(audioUrl));
         audioRef.current = audio;
-        audio.onended = () => onEnded?.();
-        audio.onerror = () => onEnded?.();
-        audio.play().catch(() => onEnded?.());
+        audio.onended = finish;
+        audio.onerror = finish;
+        audio.play().catch(finish);
         return;
       }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
         const utter = new SpeechSynthesisUtterance(text);
         const meta = AI_LIVE_LANG_OPTIONS.find((l) => l.code === langCode);
         utter.lang = meta?.speechLang || 'vi-VN';
-        utter.onend = () => onEnded?.();
-        utter.onerror = () => onEnded?.();
+        utter.onend = finish;
+        utter.onerror = finish;
         window.speechSynthesis.speak(utter);
         return;
       }
-      const timer = globalThis.setTimeout(() => onEnded?.(), 4000);
+      const timer = globalThis.setTimeout(finish, 4000);
       return () => globalThis.clearTimeout(timer);
     },
     [stopAiSpeech]
@@ -173,6 +189,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         },
       ]);
       setCommentText('');
+      setFeaturedProductId(res.matchedProductId || null);
       speakLine(res.answerText, res.audioUrl, res.detectedLanguage, () => {
         setAskingAi(false);
       });
@@ -200,6 +217,21 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       setPosting(false);
     }
   };
+
+  const searchParams = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : null;
+  const isObsMode = searchParams?.get('mode') === 'obs';
+  const obsRatio: '16:9' | '9:16' = searchParams?.get('ratio') === '9:16' ? '9:16' : '16:9';
+
+  useEffect(() => {
+    if (!isObsMode) return;
+    const id = globalThis.setInterval(() => {
+      v28Api
+        .listBoothLiveComments(boothId)
+        .then((res) => setComments(res.comments || []))
+        .catch(() => {});
+    }, 5000);
+    return () => globalThis.clearInterval(id);
+  }, [isObsMode, boothId]);
 
   const liveCfg = data?.liveConfig;
   const backdropCfg = liveCfg?.backdropConfig;
@@ -277,6 +309,235 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const shopName = backdropCfg?.shopName || data?.company?.name || data?.booth.name || boothId;
   const campaignTitle = backdropCfg?.campaignTitle || liveCfg?.liveTitle || `Phiên Live ${shopName}`;
   const promoTags = backdropCfg?.promoTags || [];
+
+  // Phase A3: Clean Facebook Live Broadcast Stage Mode (?mode=obs&ratio=16:9|9:16)
+  // Facebook Live style: clean top campaign/price banner + center video + subtle FB-style comments overlay
+  if (isObsMode) {
+    const activeVideo =
+      (liveCfg?.liveVideos?.length || 0) > 0
+        ? liveCfg!.liveVideos![loopVideoIdx % liveCfg!.liveVideos!.length]
+        : null;
+    const recentComments = comments.slice(-3);
+    const shopLogo = data?.company?.logoUrl || data?.booth.logoUrl || '';
+
+    return (
+      <div
+        data-testid="obs-broadcast-stage"
+        data-ratio={obsRatio}
+        style={{
+          minHeight: '100dvh',
+          background: '#020617',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontFamily: 'system-ui, -apple-system, sans-serif',
+          overflow: 'hidden',
+        }}
+      >
+        <div
+          style={{
+            position: 'relative',
+            width: obsRatio === '9:16' ? 'min(100vw, calc(100dvh * 9 / 16))' : 'min(100vw, calc(100dvh * 16 / 9))',
+            aspectRatio: obsRatio === '9:16' ? '9 / 16' : '16 / 9',
+            background: backdropImg
+              ? `url("${backdropImg}") center/cover no-repeat`
+              : `linear-gradient(155deg, ${primaryColor} 0%, #0f172a 100%)`,
+            overflow: 'hidden',
+            boxShadow: '0 20px 60px rgba(0,0,0,0.65)',
+          }}
+        >
+          {/* Full-screen Background Video (or Backdrop fallback) */}
+          {activeVideo ? (
+            <video
+              ref={videoRef}
+              key={activeVideo.id}
+              src={resolveAssetUrl(activeVideo.url)}
+              autoPlay
+              playsInline
+              loop={liveCfg!.liveVideos!.length === 1}
+              onEnded={() => setLoopVideoIdx((prev) => (prev + 1) % liveCfg!.liveVideos!.length)}
+              style={{
+                position: 'absolute',
+                inset: 0,
+                width: '100%',
+                height: '100%',
+                objectFit: 'cover',
+              }}
+            />
+          ) : (
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                textAlign: 'center',
+                padding: 24,
+                background: backdropImg
+                  ? `linear-gradient(rgba(2,6,23,0.18), rgba(2,6,23,0.42)), url("${backdropImg}") center/cover no-repeat`
+                  : `linear-gradient(160deg, ${primaryColor} 0%, #0f172a 100%)`,
+              }}
+            >
+              <div style={{ fontSize: 22, fontWeight: 900, color: '#fff', textShadow: '0 2px 10px rgba(0,0,0,0.6)' }}>
+                {shopName}
+              </div>
+              <div style={{ fontSize: 13, color: '#e2e8f0', marginTop: 6, maxWidth: 320 }}>
+                Tải video MP4 người mẫu vào Live Backdrop Studio để phát trực tiếp
+              </div>
+            </div>
+          )}
+
+          {/* Top Facebook Live Bar + Backdrop Promo Strip */}
+          <div
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              right: 0,
+              padding: obsRatio === '9:16' ? '12px 12px 10px' : '12px 18px',
+              background: 'linear-gradient(180deg, rgba(2,6,23,0.85) 0%, rgba(2,6,23,0.35) 80%, transparent 100%)',
+              display: 'flex',
+              flexDirection: obsRatio === '9:16' ? 'column' : 'row',
+              alignItems: obsRatio === '9:16' ? 'flex-start' : 'center',
+              justifyContent: 'space-between',
+              gap: 8,
+              zIndex: 2,
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              {shopLogo ? (
+                <img
+                  src={resolveAssetUrl(shopLogo)}
+                  alt={shopName}
+                  style={{ width: 34, height: 34, borderRadius: '50%', objectFit: 'cover', border: '2px solid #fff' }}
+                />
+              ) : (
+                <div
+                  style={{
+                    width: 34,
+                    height: 34,
+                    borderRadius: '50%',
+                    background: '#1877f2',
+                    color: '#fff',
+                    fontSize: 13,
+                    fontWeight: 900,
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    border: '2px solid #fff',
+                  }}
+                >
+                  {shopName.slice(0, 1).toUpperCase()}
+                </div>
+              )}
+              <div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#fff' }}>{shopName}</span>
+                  <span
+                    style={{
+                      background: '#e11d48',
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 900,
+                      padding: '2px 7px',
+                      borderRadius: 4,
+                    }}
+                  >
+                    TRỰC TIẾP
+                  </span>
+                </div>
+                <div style={{ fontSize: 11, color: '#e2e8f0' }}>
+                  {campaignTitle}
+                  {backdropCfg?.hotline ? ` · ${backdropCfg.hotline}` : ''}
+                </div>
+              </div>
+            </div>
+
+            {/* Clean Promo Price Tags Strip (like Megalive FB reference) */}
+            {promoTags.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                {promoTags.slice(0, 4).map((tag, idx) => (
+                  <div
+                    key={`${tag.label}-${idx}`}
+                    style={{
+                      background: 'rgba(254, 249, 195, 0.94)',
+                      color: '#0f172a',
+                      padding: '4px 9px',
+                      borderRadius: 8,
+                      border: `1.5px solid ${accentColor}`,
+                      fontSize: 11,
+                      fontWeight: 800,
+                    }}
+                  >
+                    <span style={{ color: '#b91c1c', fontWeight: 900 }}>{tag.price}</span>{' '}
+                    <span style={{ color: '#334155' }}>{tag.label}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* Bottom Facebook Live Comments & AI MC Subtitle Overlay */}
+          <div
+            style={{
+              position: 'absolute',
+              left: 0,
+              right: 0,
+              bottom: 0,
+              padding: '24px 14px 12px',
+              background: 'linear-gradient(0deg, rgba(2,6,23,0.88) 0%, rgba(2,6,23,0.4) 65%, transparent 100%)',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 6,
+              zIndex: 2,
+            }}
+          >
+            {recentComments.map((c) => (
+              <div
+                key={c.id}
+                style={{
+                  background: 'rgba(15, 23, 42, 0.62)',
+                  backdropFilter: 'blur(4px)',
+                  borderRadius: 12,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                  color: '#f8fafc',
+                  maxWidth: obsRatio === '9:16' ? '92%' : '62%',
+                }}
+              >
+                <strong style={{ color: '#ffffff' }}>{c.authorName}</strong>{' '}
+                <span style={{ color: '#e2e8f0' }}>{c.message}</span>
+                {c.replyText && (
+                  <div style={{ color: '#86efac', marginTop: 2, fontSize: 11 }}>
+                    <strong>AI MC:</strong> {c.replyText}
+                  </div>
+                )}
+              </div>
+            ))}
+
+            {aiSubtitle && (
+              <div
+                style={{
+                  background: 'rgba(24, 119, 242, 0.28)',
+                  border: '1px solid rgba(96, 165, 250, 0.55)',
+                  borderRadius: 10,
+                  padding: '6px 10px',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: '#eff6ff',
+                  maxWidth: obsRatio === '9:16' ? '95%' : '70%',
+                }}
+              >
+                {aiSubtitle}
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -432,6 +693,78 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 poster={backdropImg || undefined}
                 style={{ width: '100%', height: '100%', objectFit: 'contain' }}
               />
+            ) : (liveCfg?.liveVideos?.length || 0) > 0 ? (
+              <>
+                <video
+                  ref={videoRef}
+                  key={liveCfg!.liveVideos![loopVideoIdx % liveCfg!.liveVideos!.length].id}
+                  src={resolveAssetUrl(
+                    liveCfg!.liveVideos![loopVideoIdx % liveCfg!.liveVideos!.length].url
+                  )}
+                  controls
+                  autoPlay
+                  playsInline
+                  loop={liveCfg!.liveVideos!.length === 1}
+                  poster={backdropImg || undefined}
+                  onEnded={() =>
+                    setLoopVideoIdx((prev) => (prev + 1) % liveCfg!.liveVideos!.length)
+                  }
+                  style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+                />
+                {isDucking && (
+                  <div
+                    style={{
+                      position: 'absolute',
+                      top: 12,
+                      left: 12,
+                      padding: '4px 10px',
+                      borderRadius: 999,
+                      background: 'rgba(16, 185, 129, 0.9)',
+                      color: '#fff',
+                      fontSize: 11,
+                      fontWeight: 800,
+                    }}
+                  >
+                    AI MC đang trả lời (tự động giảm âm nền)
+                  </div>
+                )}
+                {featuredProductId &&
+                  (() => {
+                    const fp = (data?.products || []).find((p) => p.id === featuredProductId);
+                    if (!fp) return null;
+                    return (
+                      <div
+                        style={{
+                          position: 'absolute',
+                          bottom: 16,
+                          right: 16,
+                          background: 'rgba(15, 23, 42, 0.92)',
+                          border: `2px solid ${accentColor}`,
+                          borderRadius: 12,
+                          padding: '8px 12px',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          maxWidth: 260,
+                        }}
+                      >
+                        {fp.images?.[0] && (
+                          <img
+                            src={resolveAssetUrl(fp.images[0])}
+                            alt={fp.name}
+                            style={{ width: 44, height: 44, objectFit: 'cover', borderRadius: 8 }}
+                          />
+                        )}
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 12, fontWeight: 800, color: '#fff' }}>{fp.name}</div>
+                          <div style={{ fontSize: 12, fontWeight: 900, color: '#fbbf24' }}>
+                            {formatPriceVnd(fp.price, fp.currency)}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+              </>
             ) : (
               <div
                 style={{
@@ -511,24 +844,58 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               Gian hàng: <strong style={{ color: '#fff' }}>{data?.booth.name}</strong> ·{' '}
               <span>{data?.products.length || 0} sản phẩm trưng bày</span>
             </div>
-            {liveUrl && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <a
-                href={liveUrl}
+                href={`/live/${encodeURIComponent(boothId)}?mode=obs&ratio=16:9`}
                 target="_blank"
                 rel="noreferrer"
                 style={{
-                  padding: '6px 12px',
+                  padding: '6px 10px',
                   borderRadius: 8,
                   background: '#1e293b',
-                  color: '#38bdf8',
+                  color: '#fbbf24',
                   textDecoration: 'none',
                   fontWeight: 700,
                   fontSize: 12,
                 }}
               >
-                Mở liên kết Live gốc ↗
+                📺 Khung OBS 16:9
               </a>
-            )}
+              <a
+                href={`/live/${encodeURIComponent(boothId)}?mode=obs&ratio=9:16`}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  background: '#1e293b',
+                  color: '#34d399',
+                  textDecoration: 'none',
+                  fontWeight: 700,
+                  fontSize: 12,
+                }}
+              >
+                📱 Khung Dọc 9:16
+              </a>
+              {liveUrl && (
+                <a
+                  href={liveUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  style={{
+                    padding: '6px 12px',
+                    borderRadius: 8,
+                    background: '#1e293b',
+                    color: '#38bdf8',
+                    textDecoration: 'none',
+                    fontWeight: 700,
+                    fontSize: 12,
+                  }}
+                >
+                  Mở liên kết Live gốc ↗
+                </a>
+              )}
+            </div>
           </div>
 
           {/* Phase 4: AI Live 24/24 Multilingual MC Controls */}

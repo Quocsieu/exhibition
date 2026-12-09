@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { v28Api } from '../../services/v28Api';
 import { API_BASE_URL } from '../../config/apiConfig';
+import { LiveVideoLoopManager } from './LiveVideoLoopManager';
 
 export const LiveBackdropStudio: React.FC<{
   boothId: string;
@@ -309,6 +310,8 @@ export const LiveBackdropStudio: React.FC<{
           />
         </div>
       )}
+
+      <LiveVideoLoopManager boothId={boothId} />
     </form>
   );
 };

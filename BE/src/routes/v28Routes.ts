@@ -27,6 +27,11 @@ import { V28ExcelImportService, MAX_EXCEL_FILE_BYTES } from '../services/v28Exce
 import { V28AiLiveMcService, AI_LIVE_LANGUAGES } from '../services/v28AiLiveMcService.js';
 import { V28DomainOnboardingService } from '../services/v28DomainOnboardingService.js';
 import {
+  V28LiveVideoService,
+  MAX_VIDEOS_PER_BOOTH,
+  normalizeVideoUrl,
+} from '../services/v28LiveVideoService.js';
+import {
   CreateCompanyInputSchema,
   UpdateCompanyInputSchema,
   CreateV28ProductInputSchema,
@@ -165,13 +170,19 @@ export function createV28ApiRoutes(
   );
   const aiLiveMcService = new V28AiLiveMcService(v28Db, audioCacheService);
   const domainOnboardingService = new V28DomainOnboardingService(v28Db, assetLifecycleService, assetCoordinator);
+  const liveVideoService = new V28LiveVideoService();
   const router = Router();
-  // Phase 5 Hardening: Strict 512kb default for V28 routes; 8mb on /imports/excel/preview, 15mb on /admin/audio/upload
+  // Phase 5 Hardening: Strict 512kb default for V28 routes; 8mb on /imports/excel/preview, 15mb on /admin/audio/upload, 70mb on /live-videos/upload
   const excelUploadJsonParser = express.json({ limit: '8mb' });
   const adminAudioUploadJsonParser = express.json({ limit: '15mb' });
+  const liveVideoUploadJsonParser = express.json({ limit: '70mb' });
   const defaultV28JsonParser = express.json({ limit: '512kb' });
   router.use((req, res, next) => {
-    if (req.path === '/imports/excel/preview' || req.path === '/admin/audio/upload') {
+    if (
+      req.path === '/imports/excel/preview' ||
+      req.path === '/admin/audio/upload' ||
+      req.path.endsWith('/live-videos/upload')
+    ) {
       next();
       return;
     }
@@ -4395,6 +4406,178 @@ export function createV28ApiRoutes(
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
+  });
+
+  // ============================================================================
+  // PHASE A1: BOOTH VIDEO LOOP MANAGER & AI VIDEO GENERATOR (VEO / GEMINI OMNI)
+  // ============================================================================
+  router.get('/booths/:boothId/live-videos', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const cfg = v28Db.getBoothLiveConfig(boothId);
+    if (!cfg) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    res.json({ videos: cfg.liveVideos || [] });
+  });
+
+  router.put('/booths/:boothId/live-videos', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+    const body = (req.body || {}) as {
+      videos?: Array<{
+        id?: string;
+        title?: string;
+        url?: string;
+        sourceType?: 'url' | 'upload' | 'ai_generated';
+        aspectRatio?: '16:9' | '9:16';
+        productId?: string | null;
+        createdAt?: string;
+      }>;
+    };
+    try {
+      const sanitized = (Array.isArray(body.videos) ? body.videos : [])
+        .slice(0, MAX_VIDEOS_PER_BOOTH)
+        .map((v, idx) => ({
+          id: String(v.id || `vid-${Date.now()}-${idx}`),
+          title: String(v.title || `Video #${idx + 1}`).trim().slice(0, 120),
+          url: normalizeVideoUrl(String(v.url || '')),
+          sourceType:
+            v.sourceType === 'upload' || v.sourceType === 'ai_generated' ? v.sourceType : ('url' as const),
+          aspectRatio: (v.aspectRatio === '9:16' ? '9:16' : '16:9') as '16:9' | '9:16',
+          productId: v.productId || null,
+          createdAt: v.createdAt || new Date().toISOString(),
+        }));
+      const updated = v28Db.upsertBoothLiveConfig(boothId, { liveVideos: sanitized });
+      invalidatePublishedWorldCache();
+      res.json({ videos: updated.liveVideos });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post(
+    '/booths/:boothId/live-videos/upload',
+    liveVideoUploadJsonParser,
+    requireAuthenticatedUser,
+    (req: Request, res: Response) => {
+      const boothId = getParam(req.params.boothId);
+      const booth = v28Db.getBoothById(boothId);
+      if (!booth) {
+        res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+      const body = (req.body || {}) as {
+        title?: string;
+        base64?: string;
+        aspectRatio?: '16:9' | '9:16';
+      };
+      try {
+        const rawB64 = String(body.base64 || '').replace(/^data:video\/[a-z0-9.+-]+;base64,/i, '');
+        const buffer = Buffer.from(rawB64, 'base64');
+        const video = liveVideoService.saveUploadedVideo({
+          boothId,
+          title: String(body.title || 'Video quay sẵn'),
+          buffer,
+          aspectRatio: body.aspectRatio,
+          sourceType: 'upload',
+        });
+        const current = v28Db.getBoothLiveConfig(boothId)!;
+        const nextVideos = [...(current.liveVideos || []), video].slice(0, MAX_VIDEOS_PER_BOOTH);
+        const updated = v28Db.upsertBoothLiveConfig(boothId, { liveVideos: nextVideos });
+        invalidatePublishedWorldCache();
+        res.status(201).json({ video, videos: updated.liveVideos });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/booths/:boothId/live-videos/generate',
+    requireAuthenticatedUser,
+    async (req: Request, res: Response) => {
+      const boothId = getParam(req.params.boothId);
+      const booth = v28Db.getBoothById(boothId);
+      if (!booth) {
+        res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+      const body = (req.body || {}) as {
+        productId?: string;
+        productName?: string;
+        priceText?: string;
+        description?: string;
+        aspectRatio?: '16:9' | '9:16';
+        customPrompt?: string;
+      };
+      try {
+        const company = booth.companyId ? v28Db.getCompanyById(booth.companyId) : null;
+        const product = body.productId ? v28Db.getProductById(body.productId) : null;
+        const video = await liveVideoService.generateProductIntroVideo({
+          boothId,
+          shopName: company?.name || booth.name,
+          productName: body.productName || product?.name || booth.name,
+          priceText:
+            body.priceText ||
+            (product?.price ? `${product.price.toLocaleString('vi-VN')} ${product.currency || 'VND'}` : ''),
+          description: body.description || product?.description || booth.description,
+          aspectRatio: body.aspectRatio,
+          customPrompt: body.customPrompt,
+          productId: product?.id || body.productId || null,
+        });
+        const current = v28Db.getBoothLiveConfig(boothId)!;
+        const nextVideos = [...(current.liveVideos || []), video].slice(0, MAX_VIDEOS_PER_BOOTH);
+        const updated = v28Db.upsertBoothLiveConfig(boothId, { liveVideos: nextVideos });
+        invalidatePublishedWorldCache();
+        res.status(201).json({ video, videos: updated.liveVideos });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.get('/booths/:boothId/live-videos/file/:filename', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const filename = getParam(req.params.filename);
+    const filePath = liveVideoService.resolveVideoFilePath(boothId, filename);
+    if (!filePath) {
+      res.status(404).json({ error: 'Không tìm thấy file video.' });
+      return;
+    }
+    const stat = fs.statSync(filePath);
+    const mimeType = filename.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+    const range = req.headers.range;
+    if (range) {
+      const parts = range.replace(/bytes=/, '').split('-');
+      const start = parseInt(parts[0], 10);
+      const end = parts[1] ? parseInt(parts[1], 10) : stat.size - 1;
+      if (Number.isNaN(start) || start >= stat.size || end >= stat.size) {
+        res.status(416).end();
+        return;
+      }
+      res.writeHead(206, {
+        'Content-Range': `bytes ${start}-${end}/${stat.size}`,
+        'Accept-Ranges': 'bytes',
+        'Content-Length': end - start + 1,
+        'Content-Type': mimeType,
+      });
+      fs.createReadStream(filePath, { start, end }).pipe(res);
+      return;
+    }
+    res.writeHead(200, {
+      'Content-Length': stat.size,
+      'Content-Type': mimeType,
+      'Accept-Ranges': 'bytes',
+    });
+    fs.createReadStream(filePath).pipe(res);
   });
 
   return router;

@@ -38,6 +38,16 @@ export interface V28CompanyAccount {
   updatedAt: string;
 }
 
+export interface V28BoothLiveVideoItem {
+  id: string;
+  title: string;
+  url: string;
+  sourceType: 'url' | 'upload' | 'ai_generated';
+  aspectRatio?: '16:9' | '9:16';
+  productId?: string | null;
+  createdAt: string;
+}
+
 export interface V28BoothLiveConfig {
   boothId: string;
   companyId: string | null;
@@ -58,6 +68,7 @@ export interface V28BoothLiveConfig {
     showQr: boolean;
   };
   backdropImageUrl: string;
+  liveVideos: V28BoothLiveVideoItem[];
   updatedAt: string;
 }
 
@@ -1065,6 +1076,14 @@ export class V28CatalogDatabase {
     );
     if (!companyCols.includes('max_products')) {
       this.db.exec('ALTER TABLE companies ADD COLUMN max_products INTEGER NULL;');
+    }
+
+    // Ensure booth_live_configs.live_videos_json column exists (Phase A1 additive, idempotent)
+    const liveCfgCols = (this.db.prepare('PRAGMA table_info(booth_live_configs)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    );
+    if (!liveCfgCols.includes('live_videos_json')) {
+      this.db.exec("ALTER TABLE booth_live_configs ADD COLUMN live_videos_json TEXT NOT NULL DEFAULT '[]';");
     }
 
     const fkRows = this.db.prepare('PRAGMA foreign_key_check').all();
@@ -2285,6 +2304,7 @@ export class V28CatalogDatabase {
         liveTitle: `${defaultBackdrop.shopName} — Phiên Live Trực Tiếp`,
         backdropConfig: defaultBackdrop,
         backdropImageUrl: '',
+        liveVideos: [],
         updatedAt: new Date().toISOString(),
       };
     }
@@ -2303,6 +2323,14 @@ export class V28CatalogDatabase {
       parsedBackdrop = defaultBackdrop;
     }
 
+    let parsedVideos: V28BoothLiveVideoItem[] = [];
+    try {
+      const rawVideos = JSON.parse(String(row.live_videos_json || '[]'));
+      if (Array.isArray(rawVideos)) parsedVideos = rawVideos;
+    } catch {
+      parsedVideos = [];
+    }
+
     return {
       boothId: String(row.booth_id),
       companyId: row.company_id ? String(row.company_id) : booth.companyId,
@@ -2312,6 +2340,7 @@ export class V28CatalogDatabase {
       liveTitle: String(row.live_title || `${defaultBackdrop.shopName} — Phiên Live Trực Tiếp`),
       backdropConfig: parsedBackdrop,
       backdropImageUrl: String(row.backdrop_image_url || ''),
+      liveVideos: parsedVideos,
       updatedAt: String(row.updated_at || ''),
     };
   }
@@ -2325,6 +2354,7 @@ export class V28CatalogDatabase {
       liveTitle?: string;
       backdropConfig?: Partial<V28BoothLiveConfig['backdropConfig']>;
       backdropImageUrl?: string;
+      liveVideos?: V28BoothLiveVideoItem[];
     }
   ): V28BoothLiveConfig {
     const current = this.getBoothLiveConfig(boothId);
@@ -2344,13 +2374,16 @@ export class V28CatalogDatabase {
     };
     const nextImageUrl =
       patch.backdropImageUrl !== undefined ? patch.backdropImageUrl.trim() : current.backdropImageUrl;
+    const nextVideos = Array.isArray(patch.liveVideos)
+      ? patch.liveVideos.slice(0, 20)
+      : current.liveVideos;
 
     this.db
       .prepare(
         `INSERT INTO booth_live_configs (
           booth_id, company_id, live_platform, live_url, live_status, live_title,
-          backdrop_config_json, backdrop_image_url, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+          backdrop_config_json, backdrop_image_url, live_videos_json, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
         ON CONFLICT(booth_id) DO UPDATE SET
           company_id = excluded.company_id,
           live_platform = excluded.live_platform,
@@ -2359,6 +2392,7 @@ export class V28CatalogDatabase {
           live_title = excluded.live_title,
           backdrop_config_json = excluded.backdrop_config_json,
           backdrop_image_url = excluded.backdrop_image_url,
+          live_videos_json = excluded.live_videos_json,
           updated_at = CURRENT_TIMESTAMP`
       )
       .run(
@@ -2369,7 +2403,8 @@ export class V28CatalogDatabase {
         nextStatus,
         nextTitle,
         JSON.stringify(nextBackdrop),
-        nextImageUrl
+        nextImageUrl,
+        JSON.stringify(nextVideos)
       );
 
     return this.getBoothLiveConfig(boothId)!;
