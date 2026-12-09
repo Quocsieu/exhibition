@@ -7,6 +7,9 @@ import {
   DEFAULT_PRODUCTS,
   DEFAULT_SLOT_ASSIGNMENTS,
   VALID_BOOTH_SLOT_IDS,
+  formatBoothSlotId,
+  isValidBoothSlotId,
+  parseBoothSlotOrder,
   type Booth,
   type BoothSlotAssignment,
 } from '../schemas/expoSchemas.js';
@@ -1068,7 +1071,91 @@ export class V28CatalogDatabase {
 
       CREATE INDEX IF NOT EXISTS idx_domain_onboarding_status
         ON domain_onboarding_requests(status, created_at);
+
+      CREATE TABLE IF NOT EXISTS pending_booth_placements (
+        id TEXT PRIMARY KEY,
+        booth_id TEXT NOT NULL,
+        company_id TEXT NOT NULL,
+        product_ids_json TEXT NOT NULL DEFAULT '[]',
+        replace_existing INTEGER NOT NULL DEFAULT 0,
+        status TEXT NOT NULL DEFAULT 'waiting_assets' CHECK (status IN ('waiting_assets', 'placed', 'cancelled')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        placed_at TEXT NULL,
+        FOREIGN KEY (booth_id) REFERENCES booths(id) ON DELETE CASCADE,
+        FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_pending_booth_placements_status
+        ON pending_booth_placements(status, created_at);
     `);
+
+    // Phase 2 Booth Pagination Migration: user_version -> 6 (additive display_order & unique product-per-booth)
+    const vBeforeP2Pagination = Number(
+      ((this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version) || 0
+    );
+    if (vBeforeP2Pagination < 6) {
+      this.db.exec('BEGIN IMMEDIATE;');
+      try {
+        const bsaCols = new Set(
+          (this.db.prepare('PRAGMA table_info(booth_slot_assignments)').all() as Array<{ name: string }>).map(
+            (c) => c.name
+          )
+        );
+        if (!bsaCols.has('display_order')) {
+          this.db.exec('ALTER TABLE booth_slot_assignments ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0;');
+        }
+
+        const evbsCols = new Set(
+          (this.db.prepare('PRAGMA table_info(exhibition_version_booth_slots)').all() as Array<{ name: string }>).map(
+            (c) => c.name
+          )
+        );
+        if (!evbsCols.has('display_order')) {
+          this.db.exec(
+            'ALTER TABLE exhibition_version_booth_slots ADD COLUMN display_order INTEGER NOT NULL DEFAULT 0;'
+          );
+        }
+
+        this.db.exec(`
+          UPDATE booth_slot_assignments
+          SET display_order = CASE
+            WHEN slot_id GLOB 'slot_[0-9]*' THEN MAX(0, CAST(substr(slot_id, 6) AS INTEGER) - 1)
+            ELSE 0
+          END;
+
+          UPDATE exhibition_version_booth_slots
+          SET display_order = CASE
+            WHEN slot_id GLOB 'slot_[0-9]*' THEN MAX(0, CAST(substr(slot_id, 6) AS INTEGER) - 1)
+            ELSE 0
+          END;
+
+          DELETE FROM booth_slot_assignments
+          WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM booth_slot_assignments GROUP BY booth_id, product_id
+          );
+
+          DELETE FROM exhibition_version_booth_slots
+          WHERE rowid NOT IN (
+            SELECT MIN(rowid) FROM exhibition_version_booth_slots GROUP BY version_id, booth_id, product_id
+          );
+
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_bsa_booth_product_unique
+            ON booth_slot_assignments(booth_id, product_id);
+          CREATE UNIQUE INDEX IF NOT EXISTS idx_evbs_version_booth_product_unique
+            ON exhibition_version_booth_slots(version_id, booth_id, product_id);
+          CREATE INDEX IF NOT EXISTS idx_bsa_booth_order
+            ON booth_slot_assignments(booth_id, display_order, slot_id);
+          CREATE INDEX IF NOT EXISTS idx_evbs_version_booth_order
+            ON exhibition_version_booth_slots(version_id, booth_id, display_order, slot_id);
+
+          PRAGMA user_version = 6;
+        `);
+        this.db.exec('COMMIT;');
+      } catch (err) {
+        this.db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
 
     // Ensure companies.max_products column exists (additive, nullable -> defaults to MAX_PRODUCTS_PER_COMPANY=300 for legacy)
     const companyCols = (this.db.prepare('PRAGMA table_info(companies)').all() as Array<{ name: string }>).map(
@@ -1099,7 +1186,7 @@ export class V28CatalogDatabase {
 
     return {
       fromVersion,
-      toVersion: 5,
+      toVersion: 6,
       journalMode: String(jmRow?.journal_mode || ''),
       foreignKeyCheckOk: fkRows.length === 0,
       integrityCheckOk: integrityRow.integrity_check === 'ok',
@@ -1432,29 +1519,34 @@ export class V28CatalogDatabase {
   listBoothSlotAssignments(boothId?: string): BoothSlotAssignment[] {
     const rows = boothId
       ? (this.db
-          .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id ASC')
+          .prepare(
+            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC'
+          )
           .all(boothId) as Array<Record<string, unknown>>)
       : (this.db
-          .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, slot_id ASC')
+          .prepare(
+            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, display_order ASC, slot_id ASC'
+          )
           .all() as Array<Record<string, unknown>>);
 
     return rows.map((r) => ({
       boothId: String(r.booth_id),
       slotId: String(r.slot_id),
       productId: String(r.product_id),
+      displayOrder: Number(r.display_order ?? parseBoothSlotOrder(String(r.slot_id))),
       updatedAt: String(r.updated_at || ''),
     }));
   }
 
   /**
-   * Assigns a Product from Company Catalog to a Booth Display Slot (slot_01..slot_06).
+   * Assigns a Product from Company Catalog to a Booth Display Slot (slot_01..slot_06, or slot_07+ for paginated booths).
    * Enforces strict Company Ownership: product.companyId MUST equal booth.companyId.
-   * Allows the same Product to be displayed on multiple slots within the same Company!
    */
   assignBoothSlot(boothId: string, slotId: string, productId: string): BoothSlotAssignment {
-    if (!VALID_BOOTH_SLOT_IDS.has(slotId)) {
-      throw new Error(`Slot '${slotId}' không hợp lệ (chỉ chấp nhận slot_01..slot_06).`);
+    if (!isValidBoothSlotId(slotId)) {
+      throw new Error(`Slot '${slotId}' không hợp lệ (định dạng slot_01, slot_02, ...).`);
     }
+    const displayOrder = parseBoothSlotOrder(slotId);
     const booth = this.getBoothById(boothId);
     if (!booth) {
       throw new Error(`Không tìm thấy gian hàng '${boothId}'.`);
@@ -1494,17 +1586,17 @@ export class V28CatalogDatabase {
 
     this.db
       .prepare(
-        `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at)
-         VALUES (?, ?, ?, CURRENT_TIMESTAMP)
-         ON CONFLICT(booth_id, slot_id) DO UPDATE SET product_id = excluded.product_id, updated_at = CURRENT_TIMESTAMP`
+        `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, display_order, updated_at)
+         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+         ON CONFLICT(booth_id, slot_id) DO UPDATE SET product_id = excluded.product_id, display_order = excluded.display_order, updated_at = CURRENT_TIMESTAMP`
       )
-      .run(boothId, slotId, productId);
+      .run(boothId, slotId, productId, displayOrder);
 
     // Keep version-scoped snapshot in sync for active published version or initial unpublished draft
     this.db
       .prepare(
-        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
-         SELECT evb.version_id, ?, ?, ?, CURRENT_TIMESTAMP
+        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+         SELECT evb.version_id, ?, ?, ?, ?, CURRENT_TIMESTAMP
          FROM exhibition_version_booths evb
          JOIN exhibition_versions v ON v.id = evb.version_id
          JOIN exhibitions e ON e.id = v.exhibition_id
@@ -1512,17 +1604,21 @@ export class V28CatalogDatabase {
            AND (v.status = 'published' OR (v.status = 'draft' AND e.active_version_id IS NULL))
          ON CONFLICT(version_id, booth_id, slot_id) DO UPDATE SET
            product_id = excluded.product_id,
+           display_order = excluded.display_order,
            updated_at = CURRENT_TIMESTAMP`
       )
-      .run(boothId, slotId, productId, boothId);
+      .run(boothId, slotId, productId, displayOrder, boothId);
 
     const row = this.db
-      .prepare('SELECT booth_id, slot_id, product_id, updated_at FROM booth_slot_assignments WHERE booth_id = ? AND slot_id = ?')
+      .prepare(
+        'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? AND slot_id = ?'
+      )
       .get(boothId, slotId) as Record<string, unknown>;
     return {
       boothId: String(row.booth_id),
       slotId: String(row.slot_id),
       productId: String(row.product_id),
+      displayOrder: Number(row.display_order ?? displayOrder),
       updatedAt: String(row.updated_at || ''),
     };
   }
@@ -1592,7 +1688,7 @@ export class V28CatalogDatabase {
     totalPages: number;
   } {
     const page = Math.max(1, Math.floor(query?.page || 1));
-    const limit = Math.min(250, Math.max(1, Math.floor(query?.limit || 20)));
+    const limit = Math.min(500, Math.max(1, Math.floor(query?.limit || 20)));
     const offset = (page - 1) * limit;
 
     const where: string[] = [];
@@ -1936,19 +2032,23 @@ export class V28CatalogDatabase {
         )
         .run(companyId, company.name, boothId);
 
-      // Update latest draft version metadata if present (do not touch other booths)
-      const latestDraft = this.db
-        .prepare("SELECT id FROM exhibition_versions WHERE status = 'draft' ORDER BY created_at DESC, rowid DESC LIMIT 1")
-        .get() as { id?: string } | undefined;
-      if (latestDraft?.id) {
-        this.db
-          .prepare(
-            `UPDATE exhibition_version_booth_meta
-             SET company_id = ?, company_name = ?
-             WHERE version_id = ? AND booth_id = ?`
-          )
-          .run(companyId, company.name, latestDraft.id, boothId);
-      }
+      // Update active published & draft version metadata for this booth (never touch other booths)
+      this.db
+        .prepare(
+          `UPDATE exhibition_version_booth_meta
+           SET company_id = ?, company_name = ?
+           WHERE booth_id = ?
+             AND version_id IN (SELECT id FROM exhibition_versions WHERE status IN ('published', 'draft'))`
+        )
+        .run(companyId, company.name, boothId);
+
+      // Persist permanent booth binding on company_accounts and unbind any displaced account
+      this.db
+        .prepare('UPDATE company_accounts SET booth_id = NULL, updated_at = CURRENT_TIMESTAMP WHERE booth_id = ? AND company_id != ?')
+        .run(boothId, companyId);
+      this.db
+        .prepare('UPDATE company_accounts SET booth_id = ?, updated_at = CURRENT_TIMESTAMP WHERE company_id = ?')
+        .run(boothId, companyId);
     });
 
     return this.getBoothById(boothId)!;
@@ -2151,7 +2251,8 @@ export class V28CatalogDatabase {
   reviewBoothSubmission(
     submissionId: string,
     decision: 'approved' | 'rejected',
-    reviewerNote = ''
+    reviewerNote = '',
+    options?: { deferSlotPlacement?: boolean }
   ): V28BoothSubmission {
     const sub = this.listBoothSubmissions().find((s) => s.id === submissionId);
     if (!sub) {
@@ -2191,19 +2292,22 @@ export class V28CatalogDatabase {
             sub.boothId
           );
 
-        const slotIds = Array.isArray(p.slotProductIds) ? p.slotProductIds.slice(0, 6) : null;
+        const rawSlotIds = Array.isArray(p.slotProductIds) ? p.slotProductIds : null;
+        const slotIds =
+          !options?.deferSlotPlacement && rawSlotIds
+            ? Array.from(new Set(rawSlotIds.filter((pid): pid is string => typeof pid === 'string' && pid.trim().length > 0)))
+            : null;
         if (slotIds) {
           this.db.prepare('DELETE FROM booth_slot_assignments WHERE booth_id = ?').run(sub.boothId);
           for (let i = 0; i < slotIds.length; i++) {
             const pid = slotIds[i];
-            if (!pid) continue;
-            const slotId = `slot-${i + 1}`;
+            const slotId = formatBoothSlotId(i);
             this.db
               .prepare(
-                `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at)
-                 VALUES (?, ?, ?, CURRENT_TIMESTAMP)`
+                `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, display_order, updated_at)
+                 VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
               )
-              .run(sub.boothId, slotId, pid);
+              .run(sub.boothId, slotId, pid, i);
           }
         }
 
@@ -2233,13 +2337,12 @@ export class V28CatalogDatabase {
               .run(verId, sub.boothId);
             for (let i = 0; i < slotIds.length; i++) {
               const pid = slotIds[i];
-              if (!pid) continue;
               this.db
                 .prepare(
-                  `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
-                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
+                  `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+                   VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
                 )
-                .run(verId, sub.boothId, `slot-${i + 1}`, pid);
+                .run(verId, sub.boothId, formatBoothSlotId(i), pid, i);
             }
           }
         }
@@ -2255,6 +2358,154 @@ export class V28CatalogDatabase {
     });
 
     return this.listBoothSubmissions().find((s) => s.id === submissionId)!;
+  }
+
+  /**
+   * Appends (or replaces) active products on a booth (and active published/draft version snapshots)
+   * starting after the current max display_order, supporting > 6 paginated products.
+   */
+  appendProductsToBooth(
+    boothId: string,
+    productIds: string[],
+    options?: { replaceExisting?: boolean }
+  ): number {
+    const booth = this.getBoothById(boothId);
+    if (!booth) return 0;
+    const uniqueIds = Array.from(
+      new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean))
+    );
+    if (uniqueIds.length === 0 && !options?.replaceExisting) return 0;
+
+    let added = 0;
+    this.runInTransaction(() => {
+      if (options?.replaceExisting) {
+        this.db.prepare('DELETE FROM booth_slot_assignments WHERE booth_id = ?').run(boothId);
+        this.db
+          .prepare(
+            `DELETE FROM exhibition_version_booth_slots
+             WHERE booth_id = ?
+               AND version_id IN (SELECT id FROM exhibition_versions WHERE status IN ('published', 'draft'))`
+          )
+          .run(boothId);
+      }
+      const existingRows = this.db
+        .prepare(
+          'SELECT product_id, display_order FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC'
+        )
+        .all(boothId) as Array<{ product_id: string; display_order: number }>;
+      const existingSet = new Set(existingRows.map((r) => r.product_id));
+      let nextOrder =
+        existingRows.length > 0
+          ? Math.max(...existingRows.map((r) => Number(r.display_order || 0))) + 1
+          : 0;
+
+      const insLive = this.db.prepare(
+        `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, display_order, updated_at)
+         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
+      );
+      const insVer = this.db.prepare(
+        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+         SELECT evb.version_id, ?, ?, ?, ?, CURRENT_TIMESTAMP
+         FROM exhibition_version_booths evb
+         JOIN exhibition_versions v ON v.id = evb.version_id
+         WHERE evb.booth_id = ? AND v.status IN ('published', 'draft')
+         ON CONFLICT(version_id, booth_id, slot_id) DO UPDATE SET
+           product_id = excluded.product_id,
+           display_order = excluded.display_order,
+           updated_at = CURRENT_TIMESTAMP`
+      );
+
+      for (const pid of uniqueIds) {
+        if (existingSet.has(pid)) continue;
+        const prod = this.getProductById(pid);
+        if (!prod || prod.status !== 'active') continue;
+        if (booth.companyId && prod.companyId !== booth.companyId) continue;
+
+        const slotId = formatBoothSlotId(nextOrder);
+        insLive.run(boothId, slotId, pid, nextOrder);
+        insVer.run(boothId, slotId, pid, nextOrder, boothId);
+        existingSet.add(pid);
+        nextOrder++;
+        added++;
+      }
+    });
+    return added;
+  }
+
+  hasPendingAssetJobsForProducts(productIds: string[]): boolean {
+    const clean = Array.from(new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean)));
+    if (clean.length === 0) return false;
+    const placeholders = clean.map(() => '?').join(',');
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) as c
+         FROM product_asset_jobs
+         WHERE product_id IN (${placeholders})
+           AND status IN ('pending', 'processing')`
+      )
+      .get(...clean) as { c: number } | undefined;
+    return Number(row?.c || 0) > 0;
+  }
+
+  enqueuePendingBoothPlacement(input: {
+    boothId: string;
+    companyId: string;
+    productIds: string[];
+    replaceExisting?: boolean;
+  }): string {
+    const id = `pbp-${crypto.randomUUID().slice(0, 12)}`;
+    const clean = Array.from(new Set(input.productIds.map((p) => String(p || '').trim()).filter(Boolean)));
+    this.db
+      .prepare(
+        `INSERT INTO pending_booth_placements (id, booth_id, company_id, product_ids_json, replace_existing, status)
+         VALUES (?, ?, ?, ?, ?, 'waiting_assets')`
+      )
+      .run(id, input.boothId, input.companyId, JSON.stringify(clean), input.replaceExisting ? 1 : 0);
+    return id;
+  }
+
+  flushReadyBoothPlacements(): Array<{ id: string; boothId: string; companyId: string; addedCount: number }> {
+    const rows = this.db
+      .prepare(
+        `SELECT id, booth_id, company_id, product_ids_json, replace_existing
+         FROM pending_booth_placements
+         WHERE status = 'waiting_assets'
+         ORDER BY created_at ASC`
+      )
+      .all() as Array<{
+        id: string;
+        booth_id: string;
+        company_id: string;
+        product_ids_json: string;
+        replace_existing: number;
+      }>;
+
+    const placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }> = [];
+    for (const row of rows) {
+      let productIds: string[] = [];
+      try {
+        const parsed = JSON.parse(row.product_ids_json || '[]');
+        if (Array.isArray(parsed)) productIds = parsed.map(String);
+      } catch {
+        productIds = [];
+      }
+      if (this.hasPendingAssetJobsForProducts(productIds)) {
+        continue;
+      }
+      const addedCount = this.appendProductsToBooth(row.booth_id, productIds, {
+        replaceExisting: Boolean(row.replace_existing),
+      });
+      this.db
+        .prepare("UPDATE pending_booth_placements SET status = 'placed', placed_at = CURRENT_TIMESTAMP WHERE id = ?")
+        .run(row.id);
+      placed.push({
+        id: row.id,
+        boothId: row.booth_id,
+        companyId: row.company_id,
+        addedCount,
+      });
+    }
+    return placed;
   }
 
   getBoothLiveConfig(boothId: string): V28BoothLiveConfig | null {

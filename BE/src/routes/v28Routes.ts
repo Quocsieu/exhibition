@@ -159,6 +159,9 @@ export function createV28ApiRoutes(
     new V28ImageAssetWorker(v28Db, productImageService),
     new V28DualVoiceAudioWorker(v28Db, audioCacheService)
   );
+  assetCoordinator.setOnBoothPlacementsFlushed(() => {
+    invalidatePublishedWorldCache();
+  });
   if (isAutoAssetWorkerEnabled() && !process.env.VITEST) {
     assetCoordinator.recoverInterruptedJobsOnStartup();
     assetCoordinator.notifyNewWork();
@@ -1983,6 +1986,120 @@ export function createV28ApiRoutes(
             // ignore if no active exhibition yet
           }
         }
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  // Phase 2 Booth Pagination: Draft multi-page booth product management endpoints
+  router.get(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products',
+    (req: Request, res: Response) => {
+      try {
+        const page = req.query.page ? Number(req.query.page) : undefined;
+        const limit = req.query.limit ? Number(req.query.limit) : undefined;
+        const result = exhibitionService.getVersionBoothProducts(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          {
+            expectedExhibitionId: getParam(req.params.id),
+            page: page && Number.isFinite(page) ? page : undefined,
+            limit: limit && Number.isFinite(limit) ? limit : undefined,
+          }
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productIds?: unknown; productId?: unknown };
+        const rawIds = Array.isArray(body?.productIds)
+          ? body.productIds
+          : typeof body?.productId === 'string'
+            ? [body.productId]
+            : [];
+        const productIds = rawIds.map((id) => String(id || '').trim()).filter(Boolean);
+        const result = exhibitionService.addProductsToDraftBooth(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          productIds,
+          getParam(req.params.id)
+        );
+        res.json(result);
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.put(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/reorder',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productIds?: unknown };
+        const productIds = Array.isArray(body?.productIds)
+          ? body.productIds.map((id) => String(id || '').trim()).filter(Boolean)
+          : [];
+        const version = exhibitionService.reorderDraftBoothProducts(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          productIds,
+          getParam(req.params.id)
+        );
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.post(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/move',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const body = req.body as { productId?: unknown; targetBoothId?: unknown };
+        const productId = typeof body?.productId === 'string' ? body.productId.trim() : '';
+        const targetBoothId = typeof body?.targetBoothId === 'string' ? body.targetBoothId.trim() : '';
+        if (!productId || !targetBoothId) {
+          res.status(400).json({ error: 'Thiếu productId hoặc targetBoothId.' });
+          return;
+        }
+        const version = exhibitionService.moveProductBetweenDraftBooths(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          targetBoothId,
+          productId,
+          getParam(req.params.id)
+        );
+        res.json({ version });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.delete(
+    '/exhibitions/:id/versions/:versionId/booths/:boothId/products/:productId',
+    requireAdminAuth,
+    (req: Request, res: Response) => {
+      try {
+        const version = exhibitionService.removeProductFromDraftBooth(
+          getParam(req.params.versionId),
+          getParam(req.params.boothId),
+          getParam(req.params.productId),
+          getParam(req.params.id)
+        );
         res.json({ version });
       } catch (err) {
         res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
@@ -4056,9 +4173,43 @@ export function createV28ApiRoutes(
       return;
     }
     try {
-      const submission = v28Db.reviewBoothSubmission(id, body.decision, String(body.reviewerNote || ''));
+      const deferOnApprove = body.decision === 'approved' && isAutoAssetWorkerEnabled();
+      const submission = v28Db.reviewBoothSubmission(id, body.decision, String(body.reviewerNote || ''), {
+        deferSlotPlacement: deferOnApprove,
+      });
+      let placementStatus: 'placed' | 'waiting_assets' | 'none' = 'none';
+      if (body.decision === 'approved') {
+        const slotProductIds = Array.isArray(submission.payload?.slotProductIds)
+          ? submission.payload.slotProductIds.filter((pid): pid is string => typeof pid === 'string' && pid.trim().length > 0)
+          : [];
+        let queuedAny = false;
+        for (const pid of slotProductIds) {
+          const prod = v28Db.getProductById(pid);
+          if (prod) {
+            assetLifecycleService.enqueueIntentsForProductChange({ product: prod });
+            queuedAny = true;
+          }
+        }
+        if (deferOnApprove && slotProductIds.length > 0 && v28Db.hasPendingAssetJobsForProducts(slotProductIds)) {
+          v28Db.enqueuePendingBoothPlacement({
+            boothId: submission.boothId,
+            companyId: submission.companyId,
+            productIds: slotProductIds,
+            replaceExisting: true,
+          });
+          placementStatus = 'waiting_assets';
+        } else {
+          if (deferOnApprove && Array.isArray(submission.payload?.slotProductIds)) {
+            v28Db.appendProductsToBooth(submission.boothId, slotProductIds, { replaceExisting: true });
+          }
+          placementStatus = 'placed';
+        }
+        if (queuedAny) {
+          assetCoordinator.notifyNewWork();
+        }
+      }
       invalidatePublishedWorldCache();
-      res.json({ submission });
+      res.json({ submission, placementStatus });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -4080,9 +4231,12 @@ export function createV28ApiRoutes(
       res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
       return;
     }
-    const assignedBoothId = (res.locals.boothId as string | null) || null;
+    const accountRow = v28Db.rawDb
+      .prepare('SELECT booth_id FROM company_accounts WHERE company_id = ? ORDER BY updated_at DESC LIMIT 1')
+      .get(requestedCompanyId) as { booth_id: string | null } | undefined;
+    const assignedBoothId = accountRow?.booth_id || (res.locals.boothId as string | null) || null;
     const booths = v28Db.listBooths({ companyId: requestedCompanyId });
-    const booth = (assignedBoothId ? booths.find((b) => b.id === assignedBoothId) : booths[0]) || null;
+    const booth = (assignedBoothId ? booths.find((b) => b.id === assignedBoothId) : booths[0]) || booths[0] || null;
     const slots = booth
       ? v28Db.rawDb
           .prepare('SELECT slot_id AS slotId, product_id AS productId FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id')
@@ -4273,6 +4427,37 @@ export function createV28ApiRoutes(
     });
   });
 
+  // Live Room multi-viewer heartbeat & real-time comment sync (in-memory 20s TTL per viewerId)
+  const liveRoomViewers = new Map<string, Map<string, number>>();
+  router.get('/booths/:boothId/live-room/pulse', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const viewerId =
+      (typeof req.query.viewerId === 'string' && req.query.viewerId.trim().slice(0, 64)) ||
+      req.ip ||
+      'anon';
+    const now = Date.now();
+    let roomMap = liveRoomViewers.get(boothId);
+    if (!roomMap) {
+      roomMap = new Map<string, number>();
+      liveRoomViewers.set(boothId, roomMap);
+    }
+    roomMap.set(viewerId, now);
+    for (const [vid, ts] of roomMap.entries()) {
+      if (now - ts > 20_000) roomMap.delete(vid);
+    }
+    const comments = v28Db.listBoothLiveComments(boothId, 50);
+    res.json({
+      boothId,
+      viewerCount: Math.max(1, roomMap.size),
+      comments,
+    });
+  });
+
   router.get('/booths/:boothId/live-comments', (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const booth = v28Db.getBoothById(boothId);
@@ -4315,6 +4500,22 @@ export function createV28ApiRoutes(
     try {
       const result = await aiLiveMcService.getBoothLoop(boothId, lang);
       res.json({ ...result, supportedLanguages: AI_LIVE_LANGUAGES });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/booths/:boothId/ai-live/item', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const productId = typeof req.query.productId === 'string' ? req.query.productId.trim() : '';
+    const lang = typeof req.query.lang === 'string' ? req.query.lang : 'vi-south';
+    if (!productId) {
+      res.status(400).json({ error: 'Thiếu productId.' });
+      return;
+    }
+    try {
+      const result = await aiLiveMcService.synthesizeLoopItemAudio(boothId, productId, lang);
+      res.json(result);
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }

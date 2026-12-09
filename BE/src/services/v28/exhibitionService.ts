@@ -14,7 +14,13 @@ import {
   type RoofBoundsMetadata,
   type V28ArchetypeId,
 } from './layoutGenerator.js';
-import { VALID_BOOTH_SLOT_IDS } from '../../schemas/expoSchemas.js';
+import {
+  PHYSICAL_SLOTS_PER_PAGE,
+  VALID_BOOTH_SLOT_IDS,
+  formatBoothSlotId,
+  isValidBoothSlotId,
+  parseBoothSlotOrder,
+} from '../../schemas/expoSchemas.js';
 import type { ExhibitionVersionStatus, V28Product } from '../../schemas/v28Schemas.js';
 import { V28CategoryService } from './categoryService.js';
 import {
@@ -58,6 +64,7 @@ export interface ExhibitionZoneRecord {
 
 export interface ResolvedBoothSlotView {
   slotId: string;
+  displayOrder?: number;
   product: V28Product | null;
 }
 
@@ -94,6 +101,8 @@ export interface ExhibitionBoothPlacementView {
   placementStatus: string;
   slots: ResolvedBoothSlotView[];
   assignedSlotCount: number;
+  totalProducts?: number;
+  totalPages?: number;
   liveConfig?: {
     livePlatform: string;
     liveStatus: string;
@@ -524,8 +533,8 @@ export class V28ExhibitionService {
       `);
       const insertDraftSlot = this.db.prepare(`
         INSERT OR REPLACE INTO exhibition_version_booth_slots (
-          version_id, booth_id, slot_id, product_id, updated_at
-        ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+          version_id, booth_id, slot_id, product_id, display_order, updated_at
+        ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
       `);
       const baseSnapshotId = input.baseVersionId || prevPubRow?.id || null;
       const baseHasSnap = baseSnapshotId ? this.hasVersionSnapshot(baseSnapshotId) : false;
@@ -571,23 +580,28 @@ export class V28ExhibitionService {
         const existingSlots = boothInBaseSnap && baseSnapshotId
           ? (this.db
             .prepare(
-              `SELECT s.slot_id, s.product_id, p.company_id
+              `SELECT s.slot_id, s.product_id, s.display_order, p.company_id
                  FROM exhibition_version_booth_slots s
                  JOIN products p ON p.id = s.product_id
-                 WHERE s.version_id = ? AND s.booth_id = ? AND p.status = 'active'`
+                 WHERE s.version_id = ? AND s.booth_id = ? AND p.status = 'active'
+                 ORDER BY s.display_order ASC, s.slot_id ASC`
             )
-            .all(baseSnapshotId, bId) as Array<{ slot_id: string; product_id: string; company_id: string }>)
+            .all(baseSnapshotId, bId) as Array<{ slot_id: string; product_id: string; display_order?: number; company_id: string }>)
           : (this.db
             .prepare(
-              `SELECT s.slot_id, s.product_id, p.company_id
+              `SELECT s.slot_id, s.product_id, s.display_order, p.company_id
                  FROM booth_slot_assignments s
                  JOIN products p ON p.id = s.product_id
-                 WHERE s.booth_id = ? AND p.status = 'active'`
+                 WHERE s.booth_id = ? AND p.status = 'active'
+                 ORDER BY s.display_order ASC, s.slot_id ASC`
             )
-            .all(bId) as Array<{ slot_id: string; product_id: string; company_id: string }>);
+            .all(bId) as Array<{ slot_id: string; product_id: string; display_order?: number; company_id: string }>);
         for (const s of existingSlots) {
           if (!bRow?.company_id || s.company_id === bRow.company_id) {
-            insertDraftSlot.run(versionId, bId, s.slot_id, s.product_id);
+            const ord = Number.isFinite(Number(s.display_order))
+              ? Number(s.display_order)
+              : Math.max(0, parseBoothSlotOrder(s.slot_id));
+            insertDraftSlot.run(versionId, bId, s.slot_id, s.product_id, ord);
           }
         }
       }
@@ -633,16 +647,19 @@ export class V28ExhibitionService {
     `);
     const insSlot = this.db.prepare(`
       INSERT OR IGNORE INTO exhibition_version_booth_slots (
-        version_id, booth_id, slot_id, product_id, updated_at
-      ) VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        version_id, booth_id, slot_id, product_id, display_order, updated_at
+      ) VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
     `);
     for (const r of rows) {
       insMeta.run(versionId, r.booth_id, r.name, r.category || 'General', r.company_id, r.company_name || '');
       const liveSlots = this.db
-        .prepare('SELECT slot_id, product_id FROM booth_slot_assignments WHERE booth_id = ?')
-        .all(r.booth_id) as Array<{ slot_id: string; product_id: string }>;
+        .prepare('SELECT slot_id, product_id, display_order FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC')
+        .all(r.booth_id) as Array<{ slot_id: string; product_id: string; display_order?: number }>;
       for (const s of liveSlots) {
-        insSlot.run(versionId, r.booth_id, s.slot_id, s.product_id);
+        const ord = Number.isFinite(Number(s.display_order))
+          ? Number(s.display_order)
+          : Math.max(0, parseBoothSlotOrder(s.slot_id));
+        insSlot.run(versionId, r.booth_id, s.slot_id, s.product_id, ord);
       }
     }
   }
@@ -667,18 +684,21 @@ export class V28ExhibitionService {
     );
     const delSlots = this.db.prepare('DELETE FROM booth_slot_assignments WHERE booth_id = ?');
     const insLiveSlot = this.db.prepare(
-      `INSERT OR REPLACE INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at)
-       VALUES (?, ?, ?, CURRENT_TIMESTAMP)`
+      `INSERT OR REPLACE INTO booth_slot_assignments (booth_id, slot_id, product_id, display_order, updated_at)
+       VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
     );
 
     for (const m of metaRows) {
       updBooth.run(m.booth_name, m.category || 'General', m.company_id, m.company_name || '', m.booth_id);
       delSlots.run(m.booth_id);
       const snapSlots = this.db
-        .prepare('SELECT slot_id, product_id FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ?')
-        .all(versionId, m.booth_id) as Array<{ slot_id: string; product_id: string }>;
+        .prepare('SELECT slot_id, product_id, display_order FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ? ORDER BY display_order ASC, slot_id ASC')
+        .all(versionId, m.booth_id) as Array<{ slot_id: string; product_id: string; display_order?: number }>;
       for (const s of snapSlots) {
-        insLiveSlot.run(m.booth_id, s.slot_id, s.product_id);
+        const ord = Number.isFinite(Number(s.display_order))
+          ? Number(s.display_order)
+          : Math.max(0, parseBoothSlotOrder(s.slot_id));
+        insLiveSlot.run(m.booth_id, s.slot_id, s.product_id, ord);
       }
     }
 
@@ -752,48 +772,59 @@ export class V28ExhibitionService {
     const slotRows = hasSnap
       ? (this.db
         .prepare(
-          `SELECT evbs.booth_id AS assigned_booth_id, evbs.slot_id, p.*
+          `SELECT evbs.booth_id AS assigned_booth_id, evbs.slot_id, evbs.display_order, p.*
              FROM exhibition_version_booth_slots evbs
              JOIN products p ON p.id = evbs.product_id
-             WHERE evbs.version_id = ?`
+             WHERE evbs.version_id = ?
+             ORDER BY evbs.display_order ASC, evbs.slot_id ASC`
         )
         .all(versionId) as Array<Record<string, unknown>>)
       : (this.db
         .prepare(
-          `SELECT bsa.booth_id AS assigned_booth_id, bsa.slot_id, p.*
+          `SELECT bsa.booth_id AS assigned_booth_id, bsa.slot_id, bsa.display_order, p.*
              FROM booth_slot_assignments bsa
              JOIN products p ON p.id = bsa.product_id
-             WHERE bsa.booth_id IN (SELECT booth_id FROM exhibition_version_booths WHERE version_id = ?)`
+             WHERE bsa.booth_id IN (SELECT booth_id FROM exhibition_version_booths WHERE version_id = ?)
+             ORDER BY bsa.display_order ASC, bsa.slot_id ASC`
         )
         .all(versionId) as Array<Record<string, unknown>>);
 
-    const slotsByBooth = new Map<string, Map<string, V28Product>>();
+    const slotsByBooth = new Map<string, Array<{ slotId: string; displayOrder: number; product: V28Product }>>();
     for (const r of slotRows) {
       const bId = String(r.assigned_booth_id);
-      if (!slotsByBooth.has(bId)) slotsByBooth.set(bId, new Map());
+      if (!slotsByBooth.has(bId)) slotsByBooth.set(bId, []);
       let images: string[] = [];
       try {
         const parsed = JSON.parse(String(r.images_json || '[]'));
         if (Array.isArray(parsed)) images = parsed.map(String);
       } catch { }
-      slotsByBooth.get(bId)!.set(String(r.slot_id), {
-        id: String(r.id),
-        companyId: String(r.company_id),
-        boothId: r.booth_id ? String(r.booth_id) : null,
-        name: String(r.name),
-        price: Number(r.price || 0),
-        currency: String(r.currency || 'VND'),
-        description: String(r.description || ''),
-        images,
-        videoUrl: String(r.video_url || ''),
-        modelUrl: String(r.model_url || ''),
-        sourceUrl: String(r.source_url || ''),
-        contactUrl: String(r.contact_url || ''),
-        sku: String(r.sku || ''),
-        inStock: Boolean(r.in_stock),
-        status: String(r.status || 'active') as 'active' | 'inactive',
-        createdAt: String(r.created_at || ''),
-        updatedAt: String(r.updated_at || ''),
+      const slotId = String(r.slot_id);
+      const parsedOrder = parseBoothSlotOrder(slotId);
+      const displayOrder = Number.isFinite(Number(r.display_order))
+        ? Number(r.display_order)
+        : Math.max(0, parsedOrder);
+      slotsByBooth.get(bId)!.push({
+        slotId,
+        displayOrder,
+        product: {
+          id: String(r.id),
+          companyId: String(r.company_id),
+          boothId: r.booth_id ? String(r.booth_id) : null,
+          name: String(r.name),
+          price: Number(r.price || 0),
+          currency: String(r.currency || 'VND'),
+          description: String(r.description || ''),
+          images,
+          videoUrl: String(r.video_url || ''),
+          modelUrl: String(r.model_url || ''),
+          sourceUrl: String(r.source_url || ''),
+          contactUrl: String(r.contact_url || ''),
+          sku: String(r.sku || ''),
+          inStock: Boolean(r.in_stock),
+          status: String(r.status || 'active') as 'active' | 'inactive',
+          createdAt: String(r.created_at || ''),
+          updatedAt: String(r.updated_at || ''),
+        },
       });
     }
 
@@ -808,12 +839,24 @@ export class V28ExhibitionService {
       const fx = Math.sin(rotY);
       const fz = Math.cos(rotY);
       const bId = String(row.booth_id);
-      const slotMap = slotsByBooth.get(bId);
-      const slots: ResolvedBoothSlotView[] = Array.from(VALID_BOOTH_SLOT_IDS).map((slotId) => ({
+      const orderedRows = (slotsByBooth.get(bId) || []).sort((a, b) => a.displayOrder - b.displayOrder);
+      const slotById = new Map(orderedRows.map((item) => [item.slotId, item]));
+      const baseSlots: ResolvedBoothSlotView[] = Array.from(VALID_BOOTH_SLOT_IDS).map((slotId, idx) => ({
         slotId,
-        product: slotMap?.get(slotId) || null,
+        displayOrder: slotById.get(slotId)?.displayOrder ?? idx,
+        product: slotById.get(slotId)?.product || null,
       }));
-      const assignedSlotCount = slots.filter((s) => s.product !== null).length;
+      const extraSlots: ResolvedBoothSlotView[] = orderedRows
+        .filter((item) => !VALID_BOOTH_SLOT_IDS.has(item.slotId))
+        .map((item) => ({
+          slotId: item.slotId,
+          displayOrder: item.displayOrder,
+          product: item.product,
+        }));
+      const slots: ResolvedBoothSlotView[] = [...baseSlots, ...extraSlots];
+      const assignedSlotCount = orderedRows.length;
+      const totalProducts = assignedSlotCount;
+      const totalPages = Math.ceil(totalProducts / PHYSICAL_SLOTS_PER_PAGE);
 
       return {
         versionId,
@@ -854,6 +897,8 @@ export class V28ExhibitionService {
         placementStatus: String(row.placement_status || 'placed'),
         slots,
         assignedSlotCount,
+        totalProducts,
+        totalPages,
       };
     });
 
@@ -1637,9 +1682,10 @@ export class V28ExhibitionService {
     }
     const isPublished = verRow.status === 'published';
 
-    if (!VALID_BOOTH_SLOT_IDS.has(slotId)) {
-      throw httpError(400, `Slot '${slotId}' không hợp lệ (chỉ chấp nhận slot_01..slot_06).`);
+    if (!isValidBoothSlotId(slotId)) {
+      throw httpError(400, `Slot '${slotId}' không hợp lệ (định dạng slot_01, slot_02, ...).`);
     }
+    const displayOrder = parseBoothSlotOrder(slotId);
     const detail = this.getVersionDetail(versionId);
     if (!detail) throw httpError(404, 'Không tìm thấy phiên bản triển lãm.');
     const target = detail.booths.find((b) => b.boothId === boothId);
@@ -1653,6 +1699,12 @@ export class V28ExhibitionService {
       }
       if (!target.companyId || target.companyId !== prod.companyId) {
         throw httpError(403, 'Không thể gán sản phẩm thuộc doanh nghiệp khác vào gian hàng này.');
+      }
+      const duplicateOtherSlot = target.slots.find(
+        (s) => s.product?.id === productId && s.slotId !== slotId
+      );
+      if (duplicateOtherSlot) {
+        throw httpError(409, `Sản phẩm '${prod.name}' đã được gán ở vị trí ${duplicateOtherSlot.slotId} trong gian hàng này.`);
       }
     }
 
@@ -1668,19 +1720,239 @@ export class V28ExhibitionService {
       } else {
         this.db
           .prepare(
-            `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
-             VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+            `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+             VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
              ON CONFLICT(version_id, booth_id, slot_id) DO UPDATE SET
                product_id = excluded.product_id,
+               display_order = excluded.display_order,
                updated_at = CURRENT_TIMESTAMP`
           )
-          .run(versionId, boothId, slotId, productId);
+          .run(versionId, boothId, slotId, productId, displayOrder);
         if (isPublished) {
           this.v28Db.assignBoothSlot(boothId, slotId, productId);
         }
       }
     });
 
+    return this.getVersionDetail(versionId)!;
+  }
+
+  private assertEditableDraftBooth(
+    versionId: string,
+    boothId: string,
+    expectedExhibitionId?: string
+  ): { detail: ExhibitionVersionDetail; booth: ExhibitionBoothPlacementView } {
+    const verRow = this.db
+      .prepare('SELECT id, exhibition_id, status FROM exhibition_versions WHERE id = ?')
+      .get(versionId) as { id: string; exhibition_id: string; status: string } | undefined;
+    if (!verRow) throw httpError(404, 'Không tìm thấy phiên bản triển lãm.');
+    if (expectedExhibitionId && verRow.exhibition_id !== expectedExhibitionId) {
+      throw httpError(404, 'Phiên bản không thuộc triển lãm này.');
+    }
+    if (verRow.status !== 'draft') {
+      throw httpError(409, 'Chỉ có thể thay đổi danh sách sản phẩm gian hàng trên phiên bản Draft.');
+    }
+    const detail = this.getVersionDetail(versionId);
+    if (!detail) throw httpError(404, 'Không tìm thấy phiên bản triển lãm.');
+    const booth = detail.booths.find((b) => b.boothId === boothId);
+    if (!booth) throw httpError(404, 'Gian hàng không thuộc phiên bản Draft này.');
+    return { detail, booth };
+  }
+
+  private rewriteDraftBoothProductOrder(versionId: string, boothId: string, orderedProductIds: string[]): void {
+    this.db
+      .prepare('DELETE FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ?')
+      .run(versionId, boothId);
+    const ins = this.db.prepare(
+      `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+       VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)`
+    );
+    orderedProductIds.forEach((productId, idx) => {
+      ins.run(versionId, boothId, formatBoothSlotId(idx), productId, idx);
+    });
+  }
+
+  public getVersionBoothProducts(
+    versionId: string,
+    boothId: string,
+    options?: { expectedExhibitionId?: string; page?: number; limit?: number }
+  ): {
+    versionId: string;
+    boothId: string;
+    totalProducts: number;
+    totalPages: number;
+    page: number;
+    limit: number;
+    items: Array<{
+      slotId: string;
+      displayOrder: number;
+      pageIndex: number;
+      physicalSlotIndex: number;
+      product: V28Product;
+    }>;
+  } {
+    const detail = this.getVersionDetail(versionId);
+    if (!detail || (options?.expectedExhibitionId && detail.exhibitionId !== options.expectedExhibitionId)) {
+      throw httpError(404, 'Không tìm thấy phiên bản triển lãm.');
+    }
+    const booth = detail.booths.find((b) => b.boothId === boothId);
+    if (!booth) {
+      throw httpError(404, 'Gian hàng không thuộc phiên bản này.');
+    }
+    const assigned = booth.slots
+      .filter((s): s is ResolvedBoothSlotView & { product: V28Product } => s.product !== null)
+      .map((s, idx) => {
+        const displayOrder = typeof s.displayOrder === 'number' ? s.displayOrder : idx;
+        return {
+          slotId: s.slotId,
+          displayOrder,
+          pageIndex: Math.floor(displayOrder / PHYSICAL_SLOTS_PER_PAGE),
+          physicalSlotIndex: displayOrder % PHYSICAL_SLOTS_PER_PAGE,
+          product: s.product,
+        };
+      });
+    const totalProducts = assigned.length;
+    const totalPages = Math.ceil(totalProducts / PHYSICAL_SLOTS_PER_PAGE);
+    const limit = Math.max(1, Math.min(300, Number(options?.limit || totalProducts || PHYSICAL_SLOTS_PER_PAGE)));
+    const page = Math.max(1, Number(options?.page || 1));
+    const start = (page - 1) * limit;
+    return {
+      versionId,
+      boothId,
+      totalProducts,
+      totalPages,
+      page,
+      limit,
+      items: options?.page ? assigned.slice(start, start + limit) : assigned,
+    };
+  }
+
+  public addProductsToDraftBooth(
+    versionId: string,
+    boothId: string,
+    productIds: string[],
+    expectedExhibitionId?: string
+  ): { version: ExhibitionVersionDetail; addedCount: number; skippedCount: number } {
+    const { booth } = this.assertEditableDraftBooth(versionId, boothId, expectedExhibitionId);
+    const uniqueRequested = Array.from(new Set(productIds.map((id) => String(id || '').trim()).filter(Boolean)));
+    if (uniqueRequested.length === 0) {
+      throw httpError(400, 'Vui lòng chọn ít nhất 1 sản phẩm để thêm vào gian hàng.');
+    }
+    const currentIds = booth.slots.filter((s) => s.product !== null).map((s) => s.product!.id);
+    const currentSet = new Set(currentIds);
+    const toAppend: string[] = [];
+    let skippedCount = 0;
+
+    for (const productId of uniqueRequested) {
+      if (currentSet.has(productId)) {
+        skippedCount++;
+        continue;
+      }
+      const prod = this.v28Db.getProductById(productId);
+      if (!prod) throw httpError(404, `Không tìm thấy sản phẩm '${productId}'.`);
+      if (prod.status !== 'active') {
+        throw httpError(400, `Sản phẩm '${prod.name}' đang bị ẩn (inactive), không thể gán.`);
+      }
+      if (!booth.companyId || booth.companyId !== prod.companyId) {
+        throw httpError(403, `Không thể gán sản phẩm thuộc doanh nghiệp khác vào gian hàng này.`);
+      }
+      currentSet.add(productId);
+      toAppend.push(productId);
+    }
+
+    if (toAppend.length > 0) {
+      this.v28Db.runInTransaction(() => {
+        this.ensureVersionSnapshot(versionId);
+        this.rewriteDraftBoothProductOrder(versionId, boothId, [...currentIds, ...toAppend]);
+      });
+    }
+
+    return {
+      version: this.getVersionDetail(versionId)!,
+      addedCount: toAppend.length,
+      skippedCount,
+    };
+  }
+
+  public removeProductFromDraftBooth(
+    versionId: string,
+    boothId: string,
+    productId: string,
+    expectedExhibitionId?: string
+  ): ExhibitionVersionDetail {
+    const { booth } = this.assertEditableDraftBooth(versionId, boothId, expectedExhibitionId);
+    const currentIds = booth.slots.filter((s) => s.product !== null).map((s) => s.product!.id);
+    if (!currentIds.includes(productId)) {
+      throw httpError(404, 'Sản phẩm không có trong danh sách trưng bày của gian hàng này.');
+    }
+    const nextIds = currentIds.filter((id) => id !== productId);
+    this.v28Db.runInTransaction(() => {
+      this.ensureVersionSnapshot(versionId);
+      this.rewriteDraftBoothProductOrder(versionId, boothId, nextIds);
+    });
+    return this.getVersionDetail(versionId)!;
+  }
+
+  public reorderDraftBoothProducts(
+    versionId: string,
+    boothId: string,
+    orderedProductIds: string[],
+    expectedExhibitionId?: string
+  ): ExhibitionVersionDetail {
+    const { booth } = this.assertEditableDraftBooth(versionId, boothId, expectedExhibitionId);
+    const currentIds = booth.slots.filter((s) => s.product !== null).map((s) => s.product!.id);
+    const cleaned = orderedProductIds.map((id) => String(id || '').trim()).filter(Boolean);
+    if (cleaned.length !== currentIds.length || new Set(cleaned).size !== currentIds.length) {
+      throw httpError(400, 'Danh sách sắp xếp phải khớp chính xác toàn bộ sản phẩm hiện có trong gian hàng.');
+    }
+    const currentSet = new Set(currentIds);
+    for (const id of cleaned) {
+      if (!currentSet.has(id)) {
+        throw httpError(400, `Sản phẩm '${id}' không thuộc gian hàng này.`);
+      }
+    }
+    this.v28Db.runInTransaction(() => {
+      this.ensureVersionSnapshot(versionId);
+      this.rewriteDraftBoothProductOrder(versionId, boothId, cleaned);
+    });
+    return this.getVersionDetail(versionId)!;
+  }
+
+  public moveProductBetweenDraftBooths(
+    versionId: string,
+    fromBoothId: string,
+    toBoothId: string,
+    productId: string,
+    expectedExhibitionId?: string
+  ): ExhibitionVersionDetail {
+    if (fromBoothId === toBoothId) {
+      throw httpError(400, 'Gian hàng đích phải khác gian hàng nguồn.');
+    }
+    const { detail, booth: fromBooth } = this.assertEditableDraftBooth(versionId, fromBoothId, expectedExhibitionId);
+    const toBooth = detail.booths.find((b) => b.boothId === toBoothId);
+    if (!toBooth) {
+      throw httpError(404, 'Gian hàng đích không thuộc phiên bản Draft này.');
+    }
+    if (!fromBooth.companyId || !toBooth.companyId || fromBooth.companyId !== toBooth.companyId) {
+      throw httpError(403, 'Chỉ có thể chuyển sản phẩm giữa các gian hàng thuộc cùng một doanh nghiệp.');
+    }
+    const fromIds = fromBooth.slots.filter((s) => s.product !== null).map((s) => s.product!.id);
+    if (!fromIds.includes(productId)) {
+      throw httpError(404, 'Sản phẩm không có trong gian hàng nguồn.');
+    }
+    const toIds = toBooth.slots.filter((s) => s.product !== null).map((s) => s.product!.id);
+    if (toIds.includes(productId)) {
+      throw httpError(409, 'Sản phẩm đã có sẵn trong gian hàng đích.');
+    }
+    this.v28Db.runInTransaction(() => {
+      this.ensureVersionSnapshot(versionId);
+      this.rewriteDraftBoothProductOrder(
+        versionId,
+        fromBoothId,
+        fromIds.filter((id) => id !== productId)
+      );
+      this.rewriteDraftBoothProductOrder(versionId, toBoothId, [...toIds, productId]);
+    });
     return this.getVersionDetail(versionId)!;
   }
 
@@ -1995,10 +2267,11 @@ export class V28ExhibitionService {
         this.db.prepare('DELETE FROM exhibition_version_booth_slots WHERE version_id = ?').run(versionId);
       }
       const upsertDraftSlotStmt = this.db.prepare(
-        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
-         VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)
+        `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, display_order, updated_at)
+         VALUES (?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
          ON CONFLICT(version_id, booth_id, slot_id) DO UPDATE SET
            product_id = excluded.product_id,
+           display_order = excluded.display_order,
            updated_at = CURRENT_TIMESTAMP`
       );
       // 1. Classify products & persist category_id when confident
@@ -2171,6 +2444,7 @@ export class V28ExhibitionService {
 
             let cursor = 0;
             let zoneBoothOrdinal = 0;
+            const boothNextOrder = new Map<string, number>();
             for (const b of candidateBooths) {
               if (cursor >= unplaced.length) break;
               zoneBoothOrdinal++;
@@ -2185,13 +2459,16 @@ export class V28ExhibitionService {
               for (const slotId of freeSlots) {
                 if (cursor >= unplaced.length) break;
                 const prod = unplaced[cursor++];
-                upsertDraftSlotStmt.run(versionId, b.boothId, slotId, prod.id);
+                const ord = parseBoothSlotOrder(slotId);
+                upsertDraftSlotStmt.run(versionId, b.boothId, slotId, prod.id, ord);
                 alreadyPlacedIds.add(prod.id);
                 assignedSlots++;
                 placedInThisBooth++;
                 filledBoothIds.add(b.boothId);
                 assignedProductIds.push(prod.id);
               }
+              const currentCount = occupied.size + placedInThisBooth;
+              boothNextOrder.set(b.boothId, currentCount);
               if (placedInThisBooth > 0) {
                 const cleanBoothTitle = `${targetCompanyObj.name} · ${group.categoryName} #${zoneBoothOrdinal}`;
                 updateBoothMetaStmt.run(
@@ -2202,6 +2479,23 @@ export class V28ExhibitionService {
                   targetCompanyObj.id,
                   targetCompanyObj.name
                 );
+              }
+            }
+            // Spillover > 6 products/booth within the same category's booths (pagination Page 2+)
+            if (cursor < unplaced.length && candidateBooths.length > 0) {
+              let rrIdx = 0;
+              while (cursor < unplaced.length) {
+                const b = candidateBooths[rrIdx % candidateBooths.length];
+                rrIdx++;
+                const nextOrd = boothNextOrder.get(b.boothId) ?? PHYSICAL_SLOTS_PER_PAGE;
+                const slotId = formatBoothSlotId(nextOrd);
+                const prod = unplaced[cursor++];
+                upsertDraftSlotStmt.run(versionId, b.boothId, slotId, prod.id, nextOrd);
+                boothNextOrder.set(b.boothId, nextOrd + 1);
+                alreadyPlacedIds.add(prod.id);
+                assignedSlots++;
+                filledBoothIds.add(b.boothId);
+                assignedProductIds.push(prod.id);
               }
             }
           }
@@ -2235,14 +2529,14 @@ export class V28ExhibitionService {
           continue;
         }
 
-        const freeSlotsByBooth: Array<{ boothId: string; freeSlots: string[] }> = [];
+        const freeSlotsByBooth: Array<{ boothId: string; freeSlots: string[]; totalCount: number }> = [];
         for (const b of compBooths) {
           const currentRows = this.db
             .prepare('SELECT slot_id FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ?')
             .all(versionId, b.boothId) as Array<{ slot_id: string }>;
           const occupiedSlotIds = new Set(currentRows.map((r) => r.slot_id));
           const freeSlots = SLOT_KEYS.filter((k) => !occupiedSlotIds.has(k));
-          freeSlotsByBooth.push({ boothId: b.boothId, freeSlots });
+          freeSlotsByBooth.push({ boothId: b.boothId, freeSlots, totalCount: currentRows.length });
         }
 
         freeSlotsByBooth.sort((a, b) => b.freeSlots.length - a.freeSlots.length);
@@ -2252,7 +2546,9 @@ export class V28ExhibitionService {
           for (const slotId of entry.freeSlots) {
             if (prodCursor >= orderedProducts.length) break;
             const prod = orderedProducts[prodCursor++];
-            upsertDraftSlotStmt.run(versionId, entry.boothId, slotId, prod.id);
+            const ord = parseBoothSlotOrder(slotId);
+            upsertDraftSlotStmt.run(versionId, entry.boothId, slotId, prod.id, ord);
+            entry.totalCount++;
             placedNow.add(prod.id);
             assignedSlots++;
             filledBoothIds.add(entry.boothId);
@@ -2261,8 +2557,23 @@ export class V28ExhibitionService {
           if (prodCursor >= orderedProducts.length) break;
         }
 
-        while (prodCursor < orderedProducts.length) {
-          overflowProductIds.push(orderedProducts[prodCursor++].id);
+        // Round-robin overflow (> 6 products/booth) across company booths without 288-slot cap
+        if (prodCursor < orderedProducts.length && freeSlotsByBooth.length > 0) {
+          freeSlotsByBooth.sort((a, b) => a.totalCount - b.totalCount);
+          let rr = 0;
+          while (prodCursor < orderedProducts.length) {
+            const entry = freeSlotsByBooth[rr % freeSlotsByBooth.length];
+            rr++;
+            const prod = orderedProducts[prodCursor++];
+            const nextOrd = Math.max(PHYSICAL_SLOTS_PER_PAGE, entry.totalCount);
+            const slotId = formatBoothSlotId(nextOrd);
+            upsertDraftSlotStmt.run(versionId, entry.boothId, slotId, prod.id, nextOrd);
+            entry.totalCount = nextOrd + 1;
+            placedNow.add(prod.id);
+            assignedSlots++;
+            filledBoothIds.add(entry.boothId);
+            assignedProductIds.push(prod.id);
+          }
         }
       }
     });

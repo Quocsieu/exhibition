@@ -68,6 +68,38 @@ export const EDGE_NEURAL_VOICES: readonly TtsVoiceOption[] = [
     region: 'north',
     description: 'Giọng nam Neural tiếng Việt.',
   },
+  {
+    id: 'en-US-JennyNeural',
+    label: 'Microsoft Jenny Neural (English US)',
+    provider: 'edge',
+    language: 'en-US',
+    gender: 'female',
+    description: 'Native US English Neural voice for AI Live MC.',
+  },
+  {
+    id: 'zh-CN-XiaoxiaoNeural',
+    label: 'Microsoft Xiaoxiao Neural (中文)',
+    provider: 'edge',
+    language: 'zh-CN',
+    gender: 'female',
+    description: 'Native Mandarin Chinese Neural voice for AI Live MC.',
+  },
+  {
+    id: 'ko-KR-SunHiNeural',
+    label: 'Microsoft SunHi Neural (한국어)',
+    provider: 'edge',
+    language: 'ko-KR',
+    gender: 'female',
+    description: 'Native Korean Neural voice for AI Live MC.',
+  },
+  {
+    id: 'th-TH-PremwadeeNeural',
+    label: 'Microsoft Premwadee Neural (ภาษาไทย)',
+    provider: 'edge',
+    language: 'th-TH',
+    gender: 'female',
+    description: 'Native Thai Neural voice for AI Live MC.',
+  },
 ];
 
 function escapeXml(raw: string): string {

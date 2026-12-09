@@ -20,12 +20,19 @@ export class V28AssetLifecycleCoordinator {
   private inFlightTick: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private tickCount = 0;
+  private onBoothPlacementsFlushed?: (placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }>) => void;
 
   constructor(
     private readonly db: V28CatalogDatabase,
     private readonly imageWorker: V28ImageAssetWorker,
     private readonly audioWorker: V28DualVoiceAudioWorker
   ) {}
+
+  setOnBoothPlacementsFlushed(
+    cb: (placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }>) => void
+  ): void {
+    this.onBoothPlacementsFlushed = cb;
+  }
 
   isKilled(): boolean {
     return this.killed;
@@ -201,6 +208,10 @@ export class V28AssetLifecycleCoordinator {
         limit: 5,
         requestPacingMs: opts?.audioRequestPacingMs,
       });
+    }
+    const flushed = this.db.flushReadyBoothPlacements();
+    if (flushed.length > 0) {
+      this.onBoothPlacementsFlushed?.(flushed);
     }
     return { skippedDueToKillOrShutdown: false, reclaimed };
   }

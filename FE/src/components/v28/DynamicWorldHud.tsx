@@ -62,6 +62,12 @@ export interface DynamicWorldHudProps {
   rewardStatus?: V28VisitorRewardStatusResponse | null;
   onRewardStatusUpdated?: (next: V28VisitorRewardStatusResponse) => void;
   focusedBooth: V28BoothPlacementView | null;
+  boothPagination?: {
+    currentPage: number;
+    totalPages: number;
+    totalProducts: number;
+    onChangePage: (nextPageZeroBased: number) => void;
+  } | null;
   selectedProduct: { booth: V28BoothPlacementView; product: V28Product; slotId: string } | null;
   npcPanelOpen: boolean;
   npcChatOpen?: boolean;
@@ -136,6 +142,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   rewardStatus = null,
   onRewardStatusUpdated,
   focusedBooth,
+  boothPagination = null,
   selectedProduct,
   npcPanelOpen: _npcPanelOpen,
   npcChatOpen = false,
@@ -1684,6 +1691,114 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               </div>
             </aside>
           )
+        )}
+
+        {/* Booth Product Pagination Bar (shown ONLY in Focus Mode when booth has > 6 products) */}
+        {cameraMode === 'focus' && focusedBooth && boothPagination && boothPagination.totalPages > 1 && (
+          <nav
+            data-testid="v28-booth-pagination-bar"
+            aria-label="Phân trang sản phẩm gian hàng"
+            onClick={(e) => e.stopPropagation()}
+            onPointerDown={(e) => e.stopPropagation()}
+            onWheel={(e) => e.stopPropagation()}
+            style={{
+              position: 'fixed',
+              left: '50%',
+              transform: 'translateX(-50%)',
+              bottom: isMobileUi ? 'max(14px, env(safe-area-inset-bottom, 14px))' : 18,
+              zIndex: 27,
+              pointerEvents: 'auto',
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: isMobileUi ? 6 : 8,
+              padding: isMobileUi ? '5px 8px' : '6px 10px',
+              borderRadius: 999,
+              background: 'rgba(15, 23, 42, 0.86)',
+              backdropFilter: 'blur(12px)',
+              border: '1px solid rgba(148, 163, 184, 0.32)',
+              boxShadow: '0 8px 24px rgba(15, 23, 42, 0.28)',
+              color: '#f8fafc',
+              whiteSpace: 'nowrap',
+            }}
+          >
+            <button
+              type="button"
+              data-testid="v28-booth-page-prev"
+              aria-label="Trang trước"
+              title="Trang trước"
+              disabled={boothPagination.currentPage <= 1}
+              onClick={() => boothPagination.onChangePage(Math.max(0, boothPagination.currentPage - 2))}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                border: '1px solid rgba(148, 163, 184, 0.35)',
+                background: boothPagination.currentPage <= 1 ? 'rgba(30, 41, 59, 0.45)' : 'rgba(30, 41, 59, 0.9)',
+                color: '#f8fafc',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: boothPagination.currentPage <= 1 ? 'not-allowed' : 'pointer',
+                opacity: boothPagination.currentPage <= 1 ? 0.38 : 1,
+                transition: 'transform 120ms ease, background 120ms ease',
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="15 18 9 12 15 6" />
+              </svg>
+            </button>
+
+            <span
+              data-testid="v28-booth-page-indicator"
+              style={{
+                fontSize: isMobileUi ? 12 : 12.5,
+                fontWeight: 700,
+                letterSpacing: '0.01em',
+                padding: '0 4px',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <span>
+                Trang {boothPagination.currentPage}/{boothPagination.totalPages}
+              </span>
+              <span style={{ opacity: 0.45 }} aria-hidden="true">|</span>
+              <span style={{ color: '#93c5fd', fontWeight: 600 }}>
+                {boothPagination.totalProducts} SP
+              </span>
+            </span>
+
+            <button
+              type="button"
+              data-testid="v28-booth-page-next"
+              aria-label="Trang tiếp"
+              title="Trang tiếp"
+              disabled={boothPagination.currentPage >= boothPagination.totalPages}
+              onClick={() => boothPagination.onChangePage(Math.min(boothPagination.totalPages - 1, boothPagination.currentPage))}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: '50%',
+                border: '1px solid rgba(148, 163, 184, 0.35)',
+                background:
+                  boothPagination.currentPage >= boothPagination.totalPages
+                    ? 'rgba(30, 41, 59, 0.45)'
+                    : 'rgba(30, 41, 59, 0.9)',
+                color: '#f8fafc',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                cursor: boothPagination.currentPage >= boothPagination.totalPages ? 'not-allowed' : 'pointer',
+                opacity: boothPagination.currentPage >= boothPagination.totalPages ? 0.38 : 1,
+                transition: 'transform 120ms ease, background 120ms ease',
+              }}
+            >
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <polyline points="9 18 15 12 9 6" />
+              </svg>
+            </button>
+          </nav>
         )}
 
         {/* User-initiated NPC Chat Modal (fitted cleanly into right-side box between favorite heart above and 3D NPC below) */}

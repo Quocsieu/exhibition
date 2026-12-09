@@ -22,6 +22,8 @@ import {
 
 export interface BoothInspectorPanelProps {
   booth: V28BoothPlacementView;
+  exhibitionId?: string;
+  versionId?: string;
   isDraft: boolean;
   archetypes?: V28ArchetypeSpec[];
   onClose: () => void;
@@ -35,10 +37,12 @@ export interface BoothInspectorPanelProps {
   onRequestDeleteBooth?: (booth: V28BoothPlacementView) => void;
 }
 
-type InspectorSubMode = 'slots' | 'picker' | 'edit' | 'create' | 'import_url';
+type InspectorSubMode = 'slots' | 'picker' | 'multi_picker' | 'edit' | 'create' | 'import_url';
 
 export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
   booth,
+  exhibitionId,
+  versionId,
   isDraft,
   archetypes = [],
   onClose,
@@ -50,6 +54,8 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
 }) => {
   const [subMode, setSubMode] = useState<InspectorSubMode>('slots');
   const [activeSlotId, setActiveSlotId] = useState<string | null>(null);
+  const [inspectorPage, setInspectorPage] = useState<number>(1);
+  const [multiSelectedIds, setMultiSelectedIds] = useState<string[]>([]);
   const [busy, setBusy] = useState<boolean>(false);
   const [panelError, setPanelError] = useState<string>('');
   const [panelNotice, setPanelNotice] = useState<string>('');
@@ -161,10 +167,15 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
   }, [booth.companyId, pickerQuery, pickerPage]);
 
   useEffect(() => {
-    if (subMode === 'picker') {
+    if (subMode === 'picker' || subMode === 'multi_picker') {
       void loadPickerProducts();
     }
   }, [subMode, loadPickerProducts]);
+
+  useEffect(() => {
+    setInspectorPage(1);
+    setMultiSelectedIds([]);
+  }, [booth.boothId]);
 
   const openPickerForSlot = (slotId: string) => {
     setActiveSlotId(slotId);
@@ -236,6 +247,68 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
       setPanelNotice(`Đã gỡ sản phẩm khỏi ${slotId}.`);
     } catch (e) {
       setPanelError((e as Error).message || 'Không thể gỡ sản phẩm.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const canUseMultiPageApi = Boolean(isDraft && exhibitionId && versionId);
+  const assignedProductIds = booth.slots
+    .filter((s): s is { slotId: string; displayOrder?: number; product: V28Product } => s.product !== null)
+    .map((s) => s.product.id);
+  const totalBoothProducts = booth.totalProducts ?? assignedProductIds.length;
+  const totalBoothPages = booth.totalPages ?? Math.ceil(totalBoothProducts / 6);
+
+  const handleReorderProduct = async (productId: string, direction: -1 | 1) => {
+    if (!exhibitionId || !versionId) return;
+    const idx = assignedProductIds.indexOf(productId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= assignedProductIds.length) return;
+    const nextOrder = [...assignedProductIds];
+    [nextOrder[idx], nextOrder[targetIdx]] = [nextOrder[targetIdx], nextOrder[idx]];
+    setBusy(true);
+    setPanelError('');
+    setPanelNotice('');
+    try {
+      await v28Api.reorderDraftBoothProducts(exhibitionId, versionId, booth.boothId, nextOrder);
+      await onProductMutated();
+      setPanelNotice('Đã cập nhật thứ tự hiển thị sản phẩm.');
+    } catch (e) {
+      setPanelError((e as Error).message || 'Không thể đổi thứ tự sản phẩm.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRemoveMultiProduct = async (productId: string) => {
+    if (!exhibitionId || !versionId) return;
+    setBusy(true);
+    setPanelError('');
+    setPanelNotice('');
+    try {
+      await v28Api.removeProductFromDraftBooth(exhibitionId, versionId, booth.boothId, productId);
+      await onProductMutated();
+      setPanelNotice('Đã gỡ sản phẩm khỏi gian hàng (sản phẩm vẫn còn trong Kho).');
+    } catch (e) {
+      setPanelError((e as Error).message || 'Không thể gỡ sản phẩm.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleBatchAddProducts = async () => {
+    if (!exhibitionId || !versionId || multiSelectedIds.length === 0) return;
+    setBusy(true);
+    setPanelError('');
+    setPanelNotice('');
+    try {
+      const res = await v28Api.addProductsToDraftBooth(exhibitionId, versionId, booth.boothId, multiSelectedIds);
+      await onProductMutated();
+      setMultiSelectedIds([]);
+      setSubMode('slots');
+      setPanelNotice(`Đã thêm ${res.addedCount} sản phẩm vào gian hàng.`);
+    } catch (e) {
+      setPanelError((e as Error).message || 'Không thể thêm sản phẩm vào gian hàng.');
     } finally {
       setBusy(false);
     }
@@ -499,7 +572,7 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
       <div className="v28-inspector-header">
         <div style={{ minWidth: 0, flex: 1 }}>
           <div style={{ fontSize: 11.5, fontWeight: 700, color: '#0284c7' }}>
-            {booth.zoneName} · {booth.assignedSlotCount}/6 vị trí
+            {booth.zoneName} · {totalBoothProducts > 6 ? `${totalBoothProducts} SP · ${totalBoothPages} trang` : `${booth.assignedSlotCount}/6 vị trí`}
           </div>
           <h3
             title={booth.boothName}
@@ -543,20 +616,80 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
         </div>
       )}
 
-      {/* VIEW 1: 6 DISPLAY SLOTS */}
-      {subMode === 'slots' && (
+      {/* VIEW 1: DISPLAY SLOTS (supports > 6 products & multi-page preview) */}
+      {subMode === 'slots' && (() => {
+        const clampedPage = totalBoothPages > 0 && inspectorPage > totalBoothPages ? totalBoothPages : inspectorPage;
+        const visibleSlots =
+          totalBoothPages > 1 && clampedPage > 0
+            ? booth.slots.slice((clampedPage - 1) * 6, clampedPage * 6)
+            : booth.slots;
+        const pageOffset = totalBoothPages > 1 && clampedPage > 0 ? (clampedPage - 1) * 6 : 0;
+
+        return (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <strong style={{ fontSize: 13, color: '#111827' }}>6 vị trí trưng bày</strong>
-            <span style={{ fontSize: 11.5, color: '#526071', fontVariantNumeric: 'tabular-nums' }}>
-              {booth.assignedSlotCount}/6 đã gắn
-            </span>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div>
+              <strong style={{ fontSize: 13, color: '#111827' }}>
+                {totalBoothProducts > 6 ? 'Sản phẩm trưng bày' : '6 vị trí trưng bày'}
+              </strong>
+              <div style={{ fontSize: 11.5, color: '#526071', fontVariantNumeric: 'tabular-nums' }}>
+                {totalBoothProducts > 6
+                  ? `${totalBoothProducts} SP · ${totalBoothPages} trang (6 SP/trang)`
+                  : `${booth.assignedSlotCount}/6 đã gắn · ${Math.max(1, totalBoothPages)} trang`}
+              </div>
+            </div>
+            {canUseMultiPageApi && (
+              <button
+                type="button"
+                className="v28-btn v28-btn--primary"
+                disabled={busy}
+                onClick={() => {
+                  setPanelError('');
+                  setPanelNotice('');
+                  setMultiSelectedIds([]);
+                  setPickerPage(1);
+                  setSubMode('multi_picker');
+                }}
+                style={{ minHeight: 28, padding: '0 10px', fontSize: 11.5 }}
+                data-testid="v28-inspector-multi-add-btn"
+              >
+                + Thêm nhiều SP
+              </button>
+            )}
           </div>
 
-          {booth.slots.map((slot, idx) => {
+          {totalBoothPages > 1 && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexWrap: 'wrap' }} data-testid="v28-inspector-page-tabs">
+              {Array.from({ length: totalBoothPages }, (_, i) => i + 1).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  className={`v28-btn ${clampedPage === p ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
+                  onClick={() => setInspectorPage(p)}
+                  style={{ minHeight: 26, padding: '0 8px', fontSize: 11 }}
+                >
+                  Trang {p}
+                </button>
+              ))}
+              <button
+                type="button"
+                className={`v28-btn ${clampedPage === 0 ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
+                onClick={() => setInspectorPage(0)}
+                style={{ minHeight: 26, padding: '0 8px', fontSize: 11 }}
+              >
+                Tất cả ({totalBoothProducts})
+              </button>
+            </div>
+          )}
+
+          {visibleSlots.map((slot, localIdx) => {
+            const idx = pageOffset + localIdx;
             const prod = slot.product;
             const slotPriceText = prod ? formatV28ProductPrice(prod) : '';
             const isContact = slotPriceText === 'Liên hệ';
+            const globalOrderIdx = prod ? assignedProductIds.indexOf(prod.id) : -1;
+            const itemPageNum = Math.floor(idx / 6) + 1;
+            const physicalPosNum = (idx % 6) + 1;
             return (
               <div
                 key={slot.slotId}
@@ -594,7 +727,9 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
                   <div style={{ minWidth: 0, flex: 1 }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
                       <span style={{ fontSize: 10.5, fontWeight: 700, color: '#64748b' }}>
-                        Vị trí {String(idx + 1).padStart(2, '0')}
+                        {totalBoothPages > 1
+                          ? `Tr.${itemPageNum} · Vị trí ${String(physicalPosNum).padStart(2, '0')} (#${idx + 1})`
+                          : `Vị trí ${String(idx + 1).padStart(2, '0')}`}
                       </span>
                       {prod && (
                         <span style={{ fontSize: 11.5, fontWeight: 700, color: isContact ? '#0369a1' : '#059669', fontVariantNumeric: 'tabular-nums', flexShrink: 0 }}>
@@ -652,11 +787,41 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
                           type="button"
                           className="v28-btn v28-btn--danger"
                           disabled={busy}
-                          onClick={() => void handleClearSlot(slot.slotId)}
+                          onClick={() =>
+                            canUseMultiPageApi && totalBoothProducts > 6
+                              ? void handleRemoveMultiProduct(prod.id)
+                              : void handleClearSlot(slot.slotId)
+                          }
                           style={{ minHeight: 28, padding: '0 9px', fontSize: 11.5 }}
                         >
                           Gỡ
                         </button>
+                        {canUseMultiPageApi && assignedProductIds.length > 1 && globalOrderIdx >= 0 && (
+                          <>
+                            <button
+                              type="button"
+                              className="v28-btn v28-btn--secondary"
+                              disabled={busy || globalOrderIdx === 0}
+                              title="Đưa lên trước"
+                              aria-label="Đưa sản phẩm lên trước"
+                              onClick={() => void handleReorderProduct(prod.id, -1)}
+                              style={{ minHeight: 28, padding: '0 7px', display: 'inline-flex', alignItems: 'center' }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="18 15 12 9 6 15" /></svg>
+                            </button>
+                            <button
+                              type="button"
+                              className="v28-btn v28-btn--secondary"
+                              disabled={busy || globalOrderIdx >= assignedProductIds.length - 1}
+                              title="Đưa xuống sau"
+                              aria-label="Đưa sản phẩm xuống sau"
+                              onClick={() => void handleReorderProduct(prod.id, 1)}
+                              style={{ minHeight: 28, padding: '0 7px', display: 'inline-flex', alignItems: 'center' }}
+                            >
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>
+                            </button>
+                          </>
+                        )}
                       </>
                     ) : (
                       <button
@@ -747,6 +912,125 @@ export const BoothInspectorPanel: React.FC<BoothInspectorPanelProps> = ({
               )}
             </div>
           </details>
+        </div>
+        );
+      })()}
+
+      {/* VIEW 1B: MULTI-SELECT PRODUCT PICKER FOR PAGINATED BOOTHS */}
+      {subMode === 'multi_picker' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+            <strong style={{ fontSize: 13.5, color: '#111827' }}>
+              Thêm nhiều sản phẩm vào gian hàng
+            </strong>
+            <button
+              type="button"
+              className="v28-btn v28-btn--secondary"
+              onClick={() => setSubMode('slots')}
+              style={{ minHeight: 30, padding: '0 10px', fontSize: 12 }}
+            >
+              ← Quay lại
+            </button>
+          </div>
+
+          <input
+            type="text"
+            className="v28-input"
+            placeholder="Tìm theo tên, SKU..."
+            value={pickerQuery}
+            onChange={(e) => {
+              setPickerQuery(e.target.value);
+              setPickerPage(1);
+            }}
+          />
+
+          {pickerLoading ? (
+            <div style={{ fontSize: 13, color: '#526071', padding: '12px 0' }}>Đang tải kho sản phẩm...</div>
+          ) : pickerItems.length === 0 ? (
+            <div style={{ fontSize: 13, color: '#526071', padding: '12px 0' }}>
+              Chưa có sản phẩm phù hợp trong kho của {booth.companyName}.
+            </div>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 360, overflowY: 'auto' }}>
+              {pickerItems.map((p) => {
+                const alreadyAssigned = assignedProductIds.includes(p.id);
+                const checked = multiSelectedIds.includes(p.id);
+                return (
+                  <label
+                    key={p.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 10,
+                      padding: 8,
+                      borderRadius: 10,
+                      border: checked ? '1.5px solid #0284c7' : '1px solid rgba(17,24,39,0.1)',
+                      background: alreadyAssigned ? '#f8fafc' : '#fff',
+                      opacity: alreadyAssigned ? 0.72 : 1,
+                      cursor: alreadyAssigned ? 'not-allowed' : 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      disabled={alreadyAssigned || busy}
+                      checked={alreadyAssigned || checked}
+                      onChange={() => {
+                        if (alreadyAssigned) return;
+                        setMultiSelectedIds((prev) =>
+                          prev.includes(p.id) ? prev.filter((id) => id !== p.id) : [...prev, p.id]
+                        );
+                      }}
+                    />
+                    <div style={{ minWidth: 0, flex: 1 }}>
+                      <div style={{ fontSize: 12.5, fontWeight: 700, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {p.name}
+                      </div>
+                      <div style={{ fontSize: 11, color: '#64748b' }}>
+                        {formatV28ProductPrice(p)} {alreadyAssigned ? '· Đã có trong gian' : ''}
+                      </div>
+                    </div>
+                  </label>
+                );
+              })}
+            </div>
+          )}
+
+          {pickerTotalPages > 1 && (
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
+              <button
+                type="button"
+                className="v28-btn v28-btn--secondary"
+                disabled={pickerPage <= 1 || pickerLoading}
+                onClick={() => setPickerPage((p) => Math.max(1, p - 1))}
+                style={{ minHeight: 28, padding: '0 10px', fontSize: 11.5 }}
+              >
+                ← Trước
+              </button>
+              <span style={{ fontSize: 11.5, color: '#526071' }}>
+                Trang {pickerPage}/{pickerTotalPages} ({pickerTotal} SP)
+              </span>
+              <button
+                type="button"
+                className="v28-btn v28-btn--secondary"
+                disabled={pickerPage >= pickerTotalPages || pickerLoading}
+                onClick={() => setPickerPage((p) => Math.min(pickerTotalPages, p + 1))}
+                style={{ minHeight: 28, padding: '0 10px', fontSize: 11.5 }}
+              >
+                Sau →
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            className="v28-btn v28-btn--primary"
+            disabled={busy || multiSelectedIds.length === 0}
+            onClick={() => void handleBatchAddProducts()}
+            style={{ width: '100%', minHeight: 36, fontSize: 13 }}
+            data-testid="v28-inspector-batch-add-confirm"
+          >
+            {busy ? 'Đang thêm...' : `Thêm ${multiSelectedIds.length} sản phẩm vào gian hàng`}
+          </button>
         </div>
       )}
 

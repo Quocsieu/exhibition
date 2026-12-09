@@ -16,6 +16,11 @@ import {
   type V28PlayerState,
 } from '../scene/v28/DynamicExhibitionScene';
 import { DynamicWorldHud } from '../components/v28/DynamicWorldHud';
+import {
+  buildPrototypeBoothProductList,
+  preloadNextBoothPageImages,
+  sliceBoothSlotsForPage,
+} from '../services/v28BoothPaginationPrototype';
 import { setCachedLiveTtsConfigured } from '../services/npcAudioClipGuard';
 import {
   FloatingJoystickOverlay,
@@ -92,6 +97,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const [cameraMode, setCameraMode] = useState<V28CameraMode>('explore');
   const previousExteriorModeRef = useRef<'overview' | 'explore'>('explore');
   const [focusedBooth, setFocusedBooth] = useState<V28BoothPlacementView | null>(null);
+  const [boothPageIndex, setBoothPageIndex] = useState<number>(0);
   const [guidedTargetBooth, setGuidedTargetBooth] = useState<V28BoothPlacementView | null>(null);
   const [guidedTargetZone, setGuidedTargetZone] = useState<V28ZoneRecord | null>(null);
   const [autoWalkRequest, setAutoWalkRequest] = useState<{
@@ -120,6 +126,34 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const similarBooths = useMemo(
     () => findSimilarBooths(focusedBooth, world?.booths || [], 3),
     [focusedBooth, world?.booths]
+  );
+
+  useEffect(() => {
+    setBoothPageIndex(0);
+  }, [focusedBooth?.boothId, cameraMode]);
+
+  const focusedBoothProducts = useMemo(() => {
+    if (!focusedBooth || cameraMode !== 'focus') return [];
+    return buildPrototypeBoothProductList(focusedBooth, world);
+  }, [focusedBooth, cameraMode, world]);
+
+  const boothPaginationState = useMemo(() => {
+    if (!focusedBooth || cameraMode !== 'focus') return null;
+    return sliceBoothSlotsForPage(focusedBooth, focusedBoothProducts, boothPageIndex);
+  }, [focusedBooth, cameraMode, focusedBoothProducts, boothPageIndex]);
+
+  useEffect(() => {
+    if (!boothPaginationState || boothPaginationState.totalPages <= 1) return;
+    preloadNextBoothPageImages(focusedBoothProducts, boothPageIndex);
+  }, [boothPaginationState, focusedBoothProducts, boothPageIndex]);
+
+  const handleChangeBoothPage = useCallback(
+    (nextZeroBased: number) => {
+      npcSession.stopSession();
+      setSelectedProduct(null);
+      setBoothPageIndex(nextZeroBased);
+    },
+    [npcSession]
   );
 
   const handleCameraYawChange = useCallback((nextYaw: number) => {
@@ -1453,6 +1487,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         world={world}
         cameraMode={cameraMode}
         focusedBooth={focusedBooth}
+        paginatedBooth={boothPaginationState?.pageBooth ?? null}
         playerTarget={playerTarget}
         autoWalkRequest={autoWalkRequest}
         activeTargetBoothId={guidedTargetBooth?.boothId ?? null}
@@ -1517,6 +1552,16 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         rewardStatus={rewardStatus}
         onRewardStatusUpdated={setRewardStatus}
         focusedBooth={focusedBooth}
+        boothPagination={
+          boothPaginationState
+            ? {
+                currentPage: boothPaginationState.currentPage,
+                totalPages: boothPaginationState.totalPages,
+                totalProducts: boothPaginationState.totalProducts,
+                onChangePage: handleChangeBoothPage,
+              }
+            : null
+        }
         selectedProduct={selectedProduct}
         npcPanelOpen={false}
         npcChatOpen={npcChatOpen}

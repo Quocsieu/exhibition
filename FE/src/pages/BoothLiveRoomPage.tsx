@@ -1,5 +1,9 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useThree } from '@react-three/fiber';
 import { API_BASE_URL } from '../config/apiConfig';
+import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
+import { computeNpcPlacement } from '../services/npcPresentationService';
+import type { Booth } from '../types/expo';
 import {
   AiLiveLanguage,
   V28AiLiveLoopItem,
@@ -40,6 +44,14 @@ function formatPriceVnd(price: number | null | undefined, currency?: string): st
   return `${price.toLocaleString('en-US')} ${currency}`;
 }
 
+function LiveNpcCameraAim() {
+  const { camera } = useThree();
+  useEffect(() => {
+    camera.lookAt(0, 0.86, 0);
+  }, [camera]);
+  return null;
+}
+
 export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, onBackToExpo }) => {
   const [data, setData] = useState<V28BoothLiveRoomData | null>(null);
   const [loading, setLoading] = useState(true);
@@ -48,6 +60,10 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [selectedProduct, setSelectedProduct] = useState<V28Product | null>(null);
 
   const [comments, setComments] = useState<V28BoothLiveComment[]>([]);
+  const [viewerCount, setViewerCount] = useState<number>(1);
+  const viewerIdRef = useRef<string>(
+    `v-${Math.random().toString(36).slice(2, 10)}-${Date.now().toString(36)}`
+  );
   const [authorName, setAuthorName] = useState('');
   const [commentText, setCommentText] = useState('');
   const [posting, setPosting] = useState(false);
@@ -56,8 +72,16 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [aiLang, setAiLang] = useState<AiLiveLanguage>('vi-south');
   const [aiLoopActive, setAiLoopActive] = useState(false);
   const [aiLoopItems, setAiLoopItems] = useState<V28AiLiveLoopItem[]>([]);
+  const aiLoopItemsRef = useRef<V28AiLiveLoopItem[]>([]);
+  aiLoopItemsRef.current = aiLoopItems;
+  const [loopVersion, setLoopVersion] = useState(0);
   const [aiLoopIdx, setAiLoopIdx] = useState(0);
   const [aiSubtitle, setAiSubtitle] = useState('');
+  const [aiSpeakingNow, setAiSpeakingNow] = useState(false);
+  const [aiLangLoading, setAiLangLoading] = useState(false);
+  const [aiMuted, setAiMuted] = useState(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState(false);
+  const [aiPlayNotice, setAiPlayNotice] = useState('');
   const [askingAi, setAskingAi] = useState(false);
   const [loopVideoIdx, setLoopVideoIdx] = useState(0);
   const [isDucking, setIsDucking] = useState(false);
@@ -92,6 +116,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       window.speechSynthesis.cancel();
     }
     setIsDucking(false);
+    setAiSpeakingNow(false);
   }, []);
 
   useEffect(() => {
@@ -104,70 +129,220 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     (text: string, audioUrl: string | null, langCode: AiLiveLanguage, onEnded?: () => void) => {
       stopAiSpeech();
       setAiSubtitle(text);
+      setAiPlayNotice('');
       setIsDucking(true);
-      const finish = () => {
-        setIsDucking(false);
-        onEnded?.();
-      };
+      if (aiMuted) {
+        setAiSpeakingNow(true);
+        const timer = globalThis.setTimeout(() => {
+          setIsDucking(false);
+          setAiSpeakingNow(false);
+          onEnded?.();
+        }, 4500);
+        return () => globalThis.clearTimeout(timer);
+      }
       if (audioUrl) {
         const audio = new Audio(resolveAssetUrl(audioUrl));
         audioRef.current = audio;
-        audio.onended = finish;
-        audio.onerror = finish;
-        audio.play().catch(finish);
+        setAiSpeakingNow(true);
+        audio.onended = () => {
+          setIsDucking(false);
+          setAiSpeakingNow(false);
+          onEnded?.();
+        };
+        audio.onerror = () => {
+          setIsDucking(false);
+          setAiSpeakingNow(false);
+          globalThis.setTimeout(() => onEnded?.(), 2500);
+        };
+        audio.play()
+          .then(() => {
+            setAutoplayBlocked(false);
+          })
+          .catch(() => {
+            setAutoplayBlocked(true);
+            setAiSpeakingNow(true);
+            globalThis.setTimeout(() => {
+              setIsDucking(false);
+              setAiSpeakingNow(false);
+              onEnded?.();
+            }, 4500);
+          });
         return;
       }
       if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        const utter = new SpeechSynthesisUtterance(text);
+        const voices = window.speechSynthesis.getVoices();
         const meta = AI_LIVE_LANG_OPTIONS.find((l) => l.code === langCode);
-        utter.lang = meta?.speechLang || 'vi-VN';
-        utter.onend = finish;
-        utter.onerror = finish;
-        window.speechSynthesis.speak(utter);
-        return;
+        const targetLang = meta?.speechLang || 'vi-VN';
+        const hasVoice = voices.some((v) => v.lang.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase()));
+        if (hasVoice) {
+          const utter = new SpeechSynthesisUtterance(text);
+          utter.lang = targetLang;
+          setAiSpeakingNow(true);
+          utter.onend = () => {
+            setIsDucking(false);
+            setAiSpeakingNow(false);
+            onEnded?.();
+          };
+          utter.onerror = () => {
+            setIsDucking(false);
+            setAiSpeakingNow(false);
+            globalThis.setTimeout(() => onEnded?.(), 3500);
+          };
+          window.speechSynthesis.speak(utter);
+          return;
+        }
       }
-      const timer = globalThis.setTimeout(finish, 4000);
+      setAiSpeakingNow(true);
+      const timer = globalThis.setTimeout(() => {
+        setIsDucking(false);
+        setAiSpeakingNow(false);
+        onEnded?.();
+      }, 4500);
       return () => globalThis.clearTimeout(timer);
     },
-    [stopAiSpeech]
+    [aiMuted, stopAiSpeech]
   );
 
+  // Preload AI Live MC playlist on mount & language change; keep 3D MC & product card visible while switching
+  const prevBoothIdRef = useRef<string>(boothId);
   useEffect(() => {
-    if (!aiLoopActive) {
-      stopAiSpeech();
-      return;
-    }
     let cancelled = false;
+    const isSameBooth = prevBoothIdRef.current === boothId;
+    prevBoothIdRef.current = boothId;
+    stopAiSpeech();
+    setAiLangLoading(true);
+    setAiSubtitle('Đang chuyển ngôn ngữ...');
     v28Api
       .getBoothAiLiveLoop(boothId, aiLang)
       .then((res) => {
         if (!cancelled) {
-          setAiLoopItems(res.items || []);
-          setAiLoopIdx(0);
+          const nextItems = res.items || [];
+          aiLoopItemsRef.current = nextItems;
+          setAiLoopItems(nextItems);
+          setLoopVersion((v) => v + 1);
+          if (!isSameBooth) {
+            setAiLoopIdx(0);
+          } else {
+            setAiLoopIdx((prev) => (nextItems.length > 0 ? prev % nextItems.length : 0));
+          }
+          setAiLangLoading(false);
         }
       })
       .catch(() => {
-        if (!cancelled) setAiLoopActive(false);
+        if (!cancelled) {
+          setAiLangLoading(false);
+        }
       });
     return () => {
       cancelled = true;
     };
-  }, [aiLoopActive, aiLang, boothId, stopAiSpeech]);
+  }, [aiLang, boothId, stopAiSpeech]);
+
+  // Auto-start AI Live MC 24/7 continuously when booth is configured for ai_247
+  useEffect(() => {
+    const livePlat = data?.liveConfig?.livePlatform;
+    if (livePlat === 'ai_247' && aiLoopItems.length > 0 && !aiLoopActive) {
+      setAiLoopActive(true);
+    }
+  }, [data?.liveConfig?.livePlatform, aiLoopItems.length, aiLoopActive]);
 
   useEffect(() => {
-    if (!aiLoopActive || aiLoopItems.length === 0 || askingAi) return;
-    const item = aiLoopItems[aiLoopIdx % aiLoopItems.length];
-    speakLine(item.scriptText, item.audioUrl, aiLang, () => {
-      setAiLoopIdx((prev) => (prev + 1) % aiLoopItems.length);
-    });
-  }, [aiLoopActive, aiLoopItems, aiLoopIdx, aiLang, askingAi, speakLine]);
+    const items = aiLoopItemsRef.current;
+    if (!aiLoopActive || items.length === 0 || askingAi || aiLangLoading) return;
+    let cancelled = false;
+    const currentIdx = aiLoopIdx % items.length;
+    const item = items[currentIdx];
+    const advance = () => {
+      if (!cancelled) {
+        setAiLoopIdx((prev) => (prev + 1) % aiLoopItemsRef.current.length);
+      }
+    };
+
+    // Background-preload next product's audio while current product is speaking (never interrupts current effect!)
+    const nextIdx = (currentIdx + 1) % items.length;
+    const nextItem = items[nextIdx];
+    if (nextItem && !nextItem.audioUrl && nextItem.productId && !aiMuted) {
+      v28Api
+        .getBoothAiLiveItemAudio(boothId, nextItem.productId, aiLang)
+        .then((res) => {
+          if (cancelled || !res.audioUrl) return;
+          setAiLoopItems((prev) =>
+            prev.map((it, i) =>
+              i === nextIdx ? { ...it, audioUrl: res.audioUrl, scriptText: res.scriptText || it.scriptText, cached: res.cached } : it
+            )
+          );
+        })
+        .catch(() => {});
+    }
+
+    if (!item.audioUrl && item.productId && !aiMuted) {
+      v28Api
+        .getBoothAiLiveItemAudio(boothId, item.productId, aiLang)
+        .then((res) => {
+          if (cancelled) return;
+          const nextUrl = res.audioUrl || null;
+          if (nextUrl || res.scriptText) {
+            setAiLoopItems((prev) =>
+              prev.map((it, i) =>
+                i === currentIdx
+                  ? {
+                    ...it,
+                    audioUrl: nextUrl || it.audioUrl,
+                    scriptText: res.scriptText || it.scriptText,
+                    cached: res.cached,
+                  }
+                  : it
+              )
+            );
+          }
+          speakLine(res.scriptText || item.scriptText, nextUrl, aiLang, advance);
+        })
+        .catch(() => {
+          if (!cancelled) speakLine(item.scriptText, null, aiLang, advance);
+        });
+    } else {
+      const cleanup = speakLine(item.scriptText, item.audioUrl, aiLang, advance);
+      return () => {
+        cancelled = true;
+        if (typeof cleanup === 'function') cleanup();
+      };
+    }
+
+    return () => {
+      cancelled = true;
+    };
+  }, [aiLoopActive, loopVersion, aiLoopIdx, aiLang, aiLangLoading, aiMuted, askingAi, boothId, speakLine]);
 
   useEffect(() => () => stopAiSpeech(), [stopAiSpeech]);
+
+  // Multi-viewer presence & real-time comment sync every 3.5s
+  useEffect(() => {
+    let cancelled = false;
+    const syncPulse = () => {
+      v28Api
+        .pulseBoothLiveRoom(boothId, viewerIdRef.current)
+        .then((res) => {
+          if (cancelled) return;
+          if (typeof res.viewerCount === 'number') setViewerCount(res.viewerCount);
+          if (Array.isArray(res.comments)) setComments(res.comments);
+        })
+        .catch(() => {
+          // ignore transient pulse errors
+        });
+    };
+    syncPulse();
+    const timer = window.setInterval(syncPulse, 3500);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [boothId]);
 
   const handleAskAiMc = async () => {
     if (!commentText.trim() || askingAi) return;
     setAskingAi(true);
     stopAiSpeech();
+    let safetyTimer: number | null = null;
     try {
       const visitor = authorName.trim() || 'Khách';
       const question = commentText.trim();
@@ -190,10 +365,17 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       ]);
       setCommentText('');
       setFeaturedProductId(res.matchedProductId || null);
-      speakLine(res.answerText, res.audioUrl, res.detectedLanguage, () => {
+      let finished = false;
+      const resumeLoop = () => {
+        if (finished) return;
+        finished = true;
+        if (safetyTimer !== null) window.clearTimeout(safetyTimer);
         setAskingAi(false);
-      });
+      };
+      safetyTimer = window.setTimeout(resumeLoop, 15000);
+      speakLine(res.answerText, res.audioUrl, res.detectedLanguage, resumeLoop);
     } catch (err) {
+      if (safetyTimer !== null) window.clearTimeout(safetyTimer);
       setError((err as Error).message);
       setAskingAi(false);
     }
@@ -604,6 +786,20 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                       ? 'HLS Stream'
                       : 'AI Live 24/7'}
               </span>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 700,
+                  background: 'rgba(15, 23, 42, 0.72)',
+                  border: '1px solid rgba(255,255,255,0.2)',
+                  color: '#e2e8f0',
+                }}
+                title="Số người đang xem phòng Live"
+              >
+                {viewerCount} đang xem
+              </span>
             </div>
             <h1 style={{ margin: '2px 0 0', fontSize: 18, fontWeight: 800 }}>{campaignTitle}</h1>
             <div style={{ fontSize: 12, color: '#e2e8f0' }}>
@@ -786,42 +982,227 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   style={{
                     padding: '6px 14px',
                     borderRadius: 999,
-                    background: isLive ? '#dc2626' : 'rgba(15,23,42,0.85)',
+                    background: aiLoopActive ? '#059669' : isLive ? '#dc2626' : 'rgba(15,23,42,0.85)',
                     border: '1px solid rgba(255,255,255,0.2)',
                     fontSize: 12,
                     fontWeight: 800,
                     marginBottom: 12,
                   }}
                 >
-                  {platform === 'tiktok'
-                    ? 'TIKTOK LIVE STUDIO'
-                    : isLive
-                      ? '● ĐANG PHÁT TRỰC TIẾP'
-                      : 'SÂN KHẤU LIVESTREAM GIAN HÀNG'}
+                  {aiLoopActive
+                    ? aiSpeakingNow
+                      ? `🎙️ MC AI ĐANG GIỚI THIỆU (${(aiLoopIdx % Math.max(1, aiLoopItems.length)) + 1}/${aiLoopItems.length})`
+                      : '🤖 AI LIVE MC 24/24'
+                    : platform === 'tiktok'
+                      ? 'TIKTOK LIVE STUDIO'
+                      : isLive
+                        ? '● ĐANG PHÁT TRỰC TIẾP'
+                        : 'SÂN KHẤU LIVESTREAM GIAN HÀNG'}
                 </div>
-                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>{shopName}</h2>
-                <p style={{ margin: '8px 0 16px', fontSize: 14, color: '#e2e8f0', maxWidth: 520 }}>
-                  {liveUrl
-                    ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
-                    : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu và trợ lý AI Live 24/7.'}
-                </p>
-                {liveUrl && (
-                  <a
-                    href={liveUrl}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      padding: '10px 20px',
-                      borderRadius: 10,
-                      background: platform === 'tiktok' ? '#fe2c55' : '#1877f2',
-                      color: '#fff',
-                      textDecoration: 'none',
-                      fontWeight: 800,
-                      fontSize: 14,
-                    }}
-                  >
-                    Mở trên {platform === 'tiktok' ? 'TikTok' : 'Facebook'} ↗
-                  </a>
+
+                {aiLoopActive && aiLoopItems.length > 0 ? (() => {
+                  const activeItem = aiLoopItems[aiLoopIdx % aiLoopItems.length];
+                  const activeProd = (data?.products || []).find((p) => p.id === activeItem.productId) || null;
+                  const prodImg = activeProd?.images?.[0] ? resolveAssetUrl(activeProd.images[0]) : '';
+                  return (
+                    <div
+                      style={{
+                        display: 'flex',
+                        alignItems: 'flex-end',
+                        justifyContent: 'center',
+                        gap: 18,
+                        flexWrap: 'wrap',
+                        maxWidth: 740,
+                        width: '100%',
+                      }}
+                    >
+                      {/* Real 3D Female MC Presenter standing beside the product */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 6,
+                          padding: '10px 12px',
+                          borderRadius: 16,
+                          background: 'rgba(15, 23, 42, 0.85)',
+                          border: aiSpeakingNow ? '1.5px solid #10b981' : '1px solid rgba(255,255,255,0.16)',
+                          minWidth: 168,
+                        }}
+                      >
+                        <div style={{ width: 176, height: 236, borderRadius: 12, overflow: 'hidden', background: 'radial-gradient(circle at 50% 35%, rgba(16,185,129,0.22), rgba(2,6,23,0.72))' }}>
+                          {(() => {
+                            const mockBooth: Booth = {
+                              id: boothId,
+                              name: shopName,
+                              companyName: shopName,
+                              tagline: '',
+                              description: '',
+                              category: 'General',
+                              color: primaryColor,
+                              logoUrl: '',
+                              bannerUrl: '',
+                              contactEmail: '',
+                              contactUrl: '',
+                              positionX: 0,
+                              positionZ: 0,
+                              rotationY: 0,
+                              width: 4,
+                              depth: 4,
+                            };
+                            const npcOffset = computeNpcPlacement(mockBooth);
+                            return (
+                              <Canvas
+                                camera={{ position: [0, 0.96, 2.7], fov: 38 }}
+                                gl={{ alpha: true, antialias: true }}
+                                style={{ width: '100%', height: '100%' }}
+                              >
+                                <LiveNpcCameraAim />
+                                <ambientLight intensity={1.3} />
+                                <directionalLight position={[2, 4, 3]} intensity={1.45} />
+                                <directionalLight position={[-2, 2, 1]} intensity={0.6} />
+                                <Suspense fallback={null}>
+                                  <group rotation={[0, -npcOffset.localRotationY, 0]}>
+                                    <group position={[-npcOffset.localX, -npcOffset.localY, -npcOffset.localZ]}>
+                                      <SalesAssistantNpc
+                                        booth={mockBooth}
+                                        isActiveSession={true}
+                                        activeAnimation={aiSpeakingNow && !aiMuted ? 'TALKING' : 'IDLE'}
+                                        onActivate={() => { }}
+                                      />
+                                    </group>
+                                  </group>
+                                </Suspense>
+                              </Canvas>
+                            );
+                          })()}
+                        </div>
+                        <div style={{ fontSize: 11, fontWeight: 800, color: '#34d399' }}>
+                          {aiSpeakingNow && !aiMuted ? '● MC AI Đang giới thiệu' : 'MC AI Live 24/7'}
+                        </div>
+                        {autoplayBlocked && !aiMuted && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setAutoplayBlocked(false);
+                              setAiLoopIdx((prev) => prev);
+                              speakLine(activeItem.scriptText, activeItem.audioUrl, aiLang, () => {
+                                setAiLoopIdx((prev) => (prev + 1) % aiLoopItems.length);
+                              });
+                            }}
+                            style={{
+                              padding: '5px 10px',
+                              borderRadius: 999,
+                              border: 'none',
+                              background: '#f59e0b',
+                              color: '#0f172a',
+                              fontWeight: 800,
+                              fontSize: 11,
+                              cursor: 'pointer',
+                            }}
+                          >
+                            🔊 Bấm để bật tiếng
+                          </button>
+                        )}
+                      </div>
+
+                      {/* Product Spotlight Card */}
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexDirection: 'column',
+                          alignItems: 'center',
+                          gap: 10,
+                          flex: '1 1 320px',
+                          maxWidth: 520,
+                          background: 'rgba(15, 23, 42, 0.82)',
+                          border: '1px solid rgba(16, 185, 129, 0.45)',
+                          borderRadius: 16,
+                          padding: 16,
+                        }}
+                      >
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 14, width: '100%', textAlign: 'left' }}>
+                          {prodImg && (
+                            <img
+                              src={prodImg}
+                              alt={activeItem.productName}
+                              style={{ width: 76, height: 76, borderRadius: 10, objectFit: 'cover', flexShrink: 0, border: '1px solid rgba(255,255,255,0.2)' }}
+                            />
+                          )}
+                          <div style={{ minWidth: 0, flex: 1 }}>
+                            <div style={{ fontSize: 11, color: '#34d399', fontWeight: 700 }}>
+                              Sản phẩm {(aiLoopIdx % aiLoopItems.length) + 1} / {aiLoopItems.length}
+                            </div>
+                            <div style={{ fontSize: 16, fontWeight: 800, color: '#fff', marginTop: 2 }}>
+                              {activeItem.productName}
+                            </div>
+                            {activeProd && (
+                              <div style={{ fontSize: 14, fontWeight: 700, color: '#fbbf24', marginTop: 2 }}>
+                                {formatPriceVnd(activeProd.price, activeProd.currency)}
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                        <div style={{ fontSize: 13, color: '#e2e8f0', lineHeight: 1.5, textAlign: 'left', width: '100%' }}>
+                          {aiSubtitle || activeItem.scriptText}
+                        </div>
+                        {aiPlayNotice && (
+                          <div style={{ fontSize: 12, color: '#fde68a', width: '100%', textAlign: 'left' }}>
+                            {aiPlayNotice}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })() : (
+                  <>
+                    <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>{shopName}</h2>
+                    <p style={{ margin: '8px 0 16px', fontSize: 14, color: '#e2e8f0', maxWidth: 520 }}>
+                      {aiLoopItems.length > 0
+                        ? `Sẵn sàng ${aiLoopItems.length} sản phẩm — bấm "▶ Bật AI MC Live 24/24" để MC giới thiệu lần lượt từng sản phẩm bằng giọng nói.`
+                        : liveUrl
+                          ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
+                          : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu và trợ lý AI Live 24/7.'}
+                    </p>
+                    <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
+                      {aiLoopItems.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setAiLoopActive(true)}
+                          style={{
+                            padding: '10px 20px',
+                            borderRadius: 10,
+                            border: 'none',
+                            background: '#10b981',
+                            color: '#fff',
+                            fontWeight: 800,
+                            fontSize: 13,
+                            cursor: 'pointer',
+                          }}
+                        >
+                          ▶ Bật AI MC Live 24/24 ({aiLoopItems.length} SP)
+                        </button>
+                      )}
+                      {liveUrl && (
+                        <a
+                          href={liveUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          style={{
+                            padding: '10px 20px',
+                            borderRadius: 10,
+                            background: platform === 'tiktok' ? '#fe2c55' : '#1877f2',
+                            color: '#fff',
+                            textDecoration: 'none',
+                            fontWeight: 800,
+                            fontSize: 14,
+                          }}
+                        >
+                          Mở trên {platform === 'tiktok' ? 'TikTok' : 'Facebook'} ↗
+                        </a>
+                      )}
+                    </div>
+                  </>
                 )}
               </div>
             )}
@@ -932,22 +1313,44 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   ))}
                 </select>
               </div>
-              <button
-                type="button"
-                onClick={() => setAiLoopActive((prev) => !prev)}
-                style={{
-                  padding: '6px 14px',
-                  borderRadius: 8,
-                  border: 'none',
-                  background: aiLoopActive ? '#dc2626' : '#10b981',
-                  color: '#fff',
-                  fontWeight: 800,
-                  fontSize: 12,
-                  cursor: 'pointer',
-                }}
-              >
-                {aiLoopActive ? '⏹ Tạm dừng AI MC' : '▶ Bật AI MC Live 24/24'}
-              </button>
+              {platform === 'ai_247' ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setAiMuted((prev) => !prev);
+                    setAutoplayBlocked(false);
+                  }}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: aiMuted ? '#475569' : '#10b981',
+                    color: '#fff',
+                    fontWeight: 800,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {aiMuted ? '🔇 Đang tắt tiếng (Bấm bật)' : '🔊 Đang phát tiếng 24/7'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setAiLoopActive((prev) => !prev)}
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 8,
+                    border: 'none',
+                    background: aiLoopActive ? '#dc2626' : '#10b981',
+                    color: '#fff',
+                    fontWeight: 800,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {aiLoopActive ? '⏹ Tạm dừng AI MC' : '▶ Bật AI MC Live 24/24'}
+                </button>
+              )}
             </div>
             {aiSubtitle && (
               <div
@@ -1065,7 +1468,14 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               </div>
 
               <form
-                onSubmit={handlePostComment}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (platform === 'ai_247' || aiLoopActive) {
+                    void handleAskAiMc();
+                  } else {
+                    void handlePostComment(e);
+                  }
+                }}
                 style={{
                   padding: 12,
                   borderTop: '1px solid #1e293b',
@@ -1108,7 +1518,10 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   />
                   <button
                     type="submit"
-                    disabled={posting || !authorName.trim() || !commentText.trim()}
+                    disabled={
+                      (platform === 'ai_247' || aiLoopActive ? askingAi : posting || !authorName.trim()) ||
+                      !commentText.trim()
+                    }
                     style={{
                       padding: '8px 12px',
                       borderRadius: 8,

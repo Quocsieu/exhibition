@@ -157,6 +157,7 @@ export interface DynamicExhibitionSceneProps {
   onFloatingJoystickVisual?: (state: FloatingJoystickVisualState) => void;
   renderRoof?: (props: { cameraMode: V28CameraMode; isMobilePortrait: boolean }) => React.ReactNode;
   renderFarProxies?: () => React.ReactNode;
+  paginatedBooth?: V28BoothPlacementView | null;
 }
 
 function createZoneBannerTexture(code: string, displayName: string): THREE.CanvasTexture {
@@ -221,6 +222,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   world,
   cameraMode,
   focusedBooth,
+  paginatedBooth = null,
   playerTarget,
   autoWalkRequest = null,
   activeTargetBoothId = null,
@@ -1080,11 +1082,13 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
 
       {/* Dynamic Booths (6 V27.4 GLB Archetypes reused via shared cache; V28-AUDIT-026: omit unused npcAnimState to preserve React.memo) */}
       {world.booths.map((booth) => {
+        const effectiveBooth =
+          paginatedBooth && paginatedBooth.boothId === booth.boothId ? paginatedBooth : booth;
         const isBoothHighlighted = highlightedProduct?.boothId === booth.boothId;
         return (
           <DynamicBooth3D
             key={booth.boothId}
-            booth={booth}
+            booth={effectiveBooth}
             lodTier={boothLodMap ? (boothLodMap[booth.boothId] ?? 0) : 0}
             isFocused={focusedBooth?.boothId === booth.boothId}
             isVisited={Boolean(visitedBoothIds?.has(booth.boothId))}

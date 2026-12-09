@@ -595,6 +595,86 @@ export const v28Api = {
         method: 'DELETE',
       }
     ),
+  getDraftBoothProducts: (
+    exhibitionId: string,
+    versionId: string,
+    boothId: string,
+    options?: { page?: number; limit?: number }
+  ) => {
+    const qs = new URLSearchParams();
+    if (options?.page) qs.set('page', String(options.page));
+    if (options?.limit) qs.set('limit', String(options.limit));
+    const qStr = qs.toString();
+    return v28Request<{
+      versionId: string;
+      boothId: string;
+      totalProducts: number;
+      totalPages: number;
+      page: number;
+      limit: number;
+      items: Array<{
+        slotId: string;
+        displayOrder: number;
+        pageIndex: number;
+        physicalSlotIndex: number;
+        product: V28Product;
+      }>;
+    }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/booths/${encodeURIComponent(boothId)}/products${qStr ? `?${qStr}` : ''}`
+    );
+  },
+  addProductsToDraftBooth: (
+    exhibitionId: string,
+    versionId: string,
+    boothId: string,
+    productIds: string[]
+  ) =>
+    v28Request<{ version: V28ExhibitionVersionDetail; addedCount: number; skippedCount: number }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/booths/${encodeURIComponent(boothId)}/products`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ productIds }),
+      }
+    ),
+  removeProductFromDraftBooth: (
+    exhibitionId: string,
+    versionId: string,
+    boothId: string,
+    productId: string
+  ) =>
+    v28Request<{ version: V28ExhibitionVersionDetail }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/booths/${encodeURIComponent(boothId)}/products/${encodeURIComponent(productId)}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+  reorderDraftBoothProducts: (
+    exhibitionId: string,
+    versionId: string,
+    boothId: string,
+    productIds: string[]
+  ) =>
+    v28Request<{ version: V28ExhibitionVersionDetail }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/booths/${encodeURIComponent(boothId)}/products/reorder`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ productIds }),
+      }
+    ),
+  moveProductBetweenDraftBooths: (
+    exhibitionId: string,
+    versionId: string,
+    boothId: string,
+    productId: string,
+    targetBoothId: string
+  ) =>
+    v28Request<{ version: V28ExhibitionVersionDetail }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/versions/${encodeURIComponent(versionId)}/booths/${encodeURIComponent(boothId)}/products/move`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ productId, targetBoothId }),
+      }
+    ),
 
   // Excel Import
   previewExcel: (payload: { companyId: string; filename: string; fileBase64: string }) =>
@@ -1175,6 +1255,11 @@ export const v28Api = {
   getBoothLiveRoom: (boothId: string) =>
     v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
 
+  pulseBoothLiveRoom: (boothId: string, viewerId: string) =>
+    v28Request<{ boothId: string; viewerCount: number; comments: V28BoothLiveComment[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
+    ),
+
   listBoothLiveComments: (boothId: string) =>
     v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
 
@@ -1194,6 +1279,11 @@ export const v28Api = {
       language: AiLiveLanguage;
       items: V28AiLiveLoopItem[];
     }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  getBoothAiLiveItemAudio: (boothId: string, productId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{ audioUrl: string | null; scriptText?: string; cached: boolean }>(
+      `/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`
+    ),
 
   askBoothAiLiveMc: (
     boothId: string,
@@ -1238,6 +1328,7 @@ export const v28Api = {
       boothId: string | null;
       createdCount: number;
       skippedCount: number;
+      placementStatus?: 'placed' | 'waiting_assets' | 'catalog_only';
     }>(`/admin/onboarding/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       body: JSON.stringify(payload || {}),
@@ -1678,8 +1769,10 @@ export interface V28BoothPlacementView {
   approachPoint: { x: number; z: number };
   focusCameraPoint: { x: number; z: number };
   placementStatus: string;
-  slots: Array<{ slotId: string; product: V28Product | null }>;
+  slots: Array<{ slotId: string; displayOrder?: number; product: V28Product | null }>;
   assignedSlotCount: number;
+  totalProducts?: number;
+  totalPages?: number;
   liveConfig?: {
     livePlatform: string;
     liveStatus: string;
@@ -2285,6 +2378,11 @@ export const v28RewardApi = {
   getBoothLiveRoom: (boothId: string) =>
     v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
 
+  pulseBoothLiveRoom: (boothId: string, viewerId: string) =>
+    v28Request<{ boothId: string; viewerCount: number; comments: V28BoothLiveComment[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
+    ),
+
   listBoothLiveComments: (boothId: string) =>
     v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
 
@@ -2304,6 +2402,11 @@ export const v28RewardApi = {
       language: AiLiveLanguage;
       items: V28AiLiveLoopItem[];
     }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  getBoothAiLiveItemAudio: (boothId: string, productId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{ audioUrl: string | null; scriptText?: string; cached: boolean }>(
+      `/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`
+    ),
 
   askBoothAiLiveMc: (
     boothId: string,

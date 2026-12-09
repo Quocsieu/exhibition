@@ -303,7 +303,7 @@ export const AdminMultiShopView: React.FC<{
         )}
       </div>
 
-      <DomainOnboardingPanel mode="admin" onApproved={onWorldUpdated} />
+      <DomainOnboardingPanel mode="admin" booths={booths} onApproved={onWorldUpdated} />
     </div>
   );
 };
