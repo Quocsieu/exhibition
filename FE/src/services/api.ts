@@ -172,15 +172,27 @@ export const apiClient = {
     return res;
   },
 
-  async loginAdmin(username: string, password: string): Promise<{ token: string; username: string }> {
-    return requestJson<{ token: string; username: string }>('/api/admin/login', {
+  async loginAdmin(username: string, password: string): Promise<{
+    token: string;
+    username: string;
+    role?: 'admin' | 'exhibitor';
+    companyId?: string | null;
+    boothId?: string | null;
+  }> {
+    return requestJson('/api/admin/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
     });
   },
 
-  async verifyAdmin(): Promise<{ authenticated: boolean; username?: string }> {
-    return requestJson<{ authenticated: boolean; username?: string }>('/api/admin/me');
+  async verifyAdmin(): Promise<{
+    authenticated: boolean;
+    username?: string;
+    role?: 'admin' | 'exhibitor';
+    companyId?: string | null;
+    boothId?: string | null;
+  }> {
+    return requestJson('/api/admin/me');
   },
 
   async createBooth(input: CreateBoothInput): Promise<Booth> {

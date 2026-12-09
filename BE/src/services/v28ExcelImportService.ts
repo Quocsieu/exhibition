@@ -478,9 +478,10 @@ export class V28ExcelImportService {
     const lifecycleService = new V28ProductAssetLifecycleService(this.db);
 
     this.db.runInTransaction(() => {
+      const maxProducts = this.db.getCompanyMaxProducts(companyId);
       let remainingQuota = Math.max(
         0,
-        MAX_PRODUCTS_PER_COMPANY - this.db.countActiveProductsByCompany(companyId)
+        maxProducts - this.db.countActiveProductsByCompany(companyId)
       );
 
       for (const row of job.rows) {
@@ -553,7 +554,7 @@ export class V28ExcelImportService {
           errors.push({
             rowNumber: row.rowNumber,
             sku: row.data.sku,
-            reason: `Bỏ qua (skippedCapacity): doanh nghiệp đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
+            reason: `Bỏ qua (skippedCapacity): doanh nghiệp đã đạt giới hạn tối đa ${maxProducts} sản phẩm đang hoạt động.`,
           });
           continue;
         }

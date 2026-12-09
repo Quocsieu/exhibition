@@ -26,6 +26,103 @@ import {
 } from '../schemas/v28Schemas.js';
 
 export const MAX_PRODUCTS_PER_COMPANY = 300;
+export const DEFAULT_EXHIBITOR_MAX_PRODUCTS = 50;
+
+export interface V28CompanyAccount {
+  id: string;
+  username: string;
+  companyId: string;
+  companyName?: string;
+  boothId: string | null;
+  boothName?: string | null;
+  maxProducts: number;
+  status: 'active' | 'disabled';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface V28BoothLiveConfig {
+  boothId: string;
+  companyId: string | null;
+  livePlatform: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+  liveUrl: string;
+  liveStatus: 'off' | 'scheduled' | 'live';
+  liveTitle: string;
+  backdropConfig: {
+    templateStyle: 'agri_green' | 'ocop_gold' | 'tech_blue';
+    campaignTitle: string;
+    shopName: string;
+    scheduleText: string;
+    hotline: string;
+    websiteText: string;
+    primaryColor: string;
+    accentColor: string;
+    promoTags: Array<{ label: string; price: string }>;
+    showQr: boolean;
+  };
+  backdropImageUrl: string;
+  updatedAt: string;
+}
+
+export interface V28BoothLiveComment {
+  id: string;
+  boothId: string;
+  authorName: string;
+  message: string;
+  replyText: string | null;
+  language: string;
+  createdAt: string;
+}
+
+export interface V28DomainOnboardingProduct {
+  name: string;
+  sku: string;
+  price: number;
+  currency: string;
+  description: string;
+  images: string[];
+  sourceUrl: string;
+}
+
+export interface V28DomainOnboardingRequest {
+  id: string;
+  domainUrl: string;
+  companyName: string;
+  companyIntro: string;
+  companyId: string | null;
+  boothId: string | null;
+  submittedBy: string;
+  requestedProductsCount: number;
+  extractedProducts: V28DomainOnboardingProduct[];
+  status: 'pending_approval' | 'approved' | 'rejected';
+  reviewNote: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export interface V28BoothSubmission {
+  id: string;
+  companyId: string;
+  companyName?: string;
+  boothId: string;
+  boothName?: string;
+  submittedBy: string;
+  status: 'pending' | 'approved' | 'rejected';
+  payload: {
+    boothName?: string;
+    tagline?: string;
+    description?: string;
+    color?: string;
+    logoUrl?: string;
+    contactEmail?: string;
+    contactUrl?: string;
+    slotProductIds?: Array<string | null>;
+  };
+  reviewerNote: string;
+  createdAt: string;
+  reviewedAt: string | null;
+}
 
 export interface V28BoothRecord extends Booth {
   companyId: string | null;
@@ -878,6 +975,91 @@ export class V28CatalogDatabase {
         ON reward_redemptions(version_id, status, created_at);
       CREATE INDEX IF NOT EXISTS idx_rral_redemption
         ON reward_redemption_audit_logs(redemption_id, created_at);
+
+      -- Multi-Shop Phase 1: Exhibitor Accounts & Per-Booth Submissions (additive, idempotent)
+      CREATE TABLE IF NOT EXISTS company_accounts (
+        id TEXT PRIMARY KEY,
+        username TEXT NOT NULL UNIQUE,
+        password_hash TEXT NOT NULL,
+        company_id TEXT NOT NULL,
+        booth_id TEXT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+        FOREIGN KEY (booth_id) REFERENCES booths(id) ON DELETE SET NULL
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_company_accounts_company
+        ON company_accounts(company_id);
+
+      CREATE TABLE IF NOT EXISTS booth_submissions (
+        id TEXT PRIMARY KEY,
+        company_id TEXT NOT NULL,
+        booth_id TEXT NOT NULL,
+        submitted_by TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+        payload_json TEXT NOT NULL DEFAULT '{}',
+        reviewer_note TEXT NOT NULL DEFAULT '',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        reviewed_at TEXT NULL,
+        FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE CASCADE,
+        FOREIGN KEY (booth_id) REFERENCES booths(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_booth_submissions_status
+        ON booth_submissions(status, created_at);
+
+      -- Phase 2: Per-Booth Livestream & Backdrop Studio Config (additive, idempotent)
+      CREATE TABLE IF NOT EXISTS booth_live_configs (
+        booth_id TEXT PRIMARY KEY,
+        company_id TEXT NULL,
+        live_platform TEXT NOT NULL DEFAULT 'off' CHECK (live_platform IN ('off', 'facebook', 'tiktok', 'hls', 'ai_247')),
+        live_url TEXT NOT NULL DEFAULT '',
+        live_status TEXT NOT NULL DEFAULT 'off' CHECK (live_status IN ('off', 'scheduled', 'live')),
+        live_title TEXT NOT NULL DEFAULT '',
+        backdrop_config_json TEXT NOT NULL DEFAULT '{}',
+        backdrop_image_url TEXT NOT NULL DEFAULT '',
+        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (booth_id) REFERENCES booths(id) ON DELETE CASCADE,
+        FOREIGN KEY (company_id) REFERENCES companies(id) ON DELETE SET NULL
+      );
+
+      -- Phase 3: Per-Booth Livestream Room Comments (additive, idempotent)
+      CREATE TABLE IF NOT EXISTS booth_live_comments (
+        id TEXT PRIMARY KEY,
+        booth_id TEXT NOT NULL,
+        author_name TEXT NOT NULL,
+        message TEXT NOT NULL,
+        reply_text TEXT NULL,
+        language TEXT NOT NULL DEFAULT 'vi-south',
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        FOREIGN KEY (booth_id) REFERENCES booths(id) ON DELETE CASCADE
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_booth_live_comments_booth
+        ON booth_live_comments(booth_id, created_at);
+
+      -- Phase 5: Domain Onboarding Pending Approval Queue (additive, idempotent)
+      CREATE TABLE IF NOT EXISTS domain_onboarding_requests (
+        id TEXT PRIMARY KEY,
+        domain_url TEXT NOT NULL,
+        company_name TEXT NOT NULL,
+        company_intro TEXT NOT NULL DEFAULT '',
+        company_id TEXT NULL,
+        booth_id TEXT NULL,
+        submitted_by TEXT NOT NULL,
+        requested_products_count INTEGER NOT NULL DEFAULT 50,
+        extracted_products_json TEXT NOT NULL DEFAULT '[]',
+        status TEXT NOT NULL DEFAULT 'pending_approval' CHECK (status IN ('pending_approval', 'approved', 'rejected')),
+        review_note TEXT NOT NULL DEFAULT '',
+        reviewed_by TEXT NULL,
+        reviewed_at TEXT NULL,
+        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+      );
+
+      CREATE INDEX IF NOT EXISTS idx_domain_onboarding_status
+        ON domain_onboarding_requests(status, created_at);
     `);
 
     // Phase 2 Booth Pagination Migration: user_version -> 6 (additive display_order & unique product-per-booth)
@@ -946,6 +1128,14 @@ export class V28CatalogDatabase {
         this.db.exec('ROLLBACK;');
         throw err;
       }
+    }
+
+    // Ensure companies.max_products column exists (additive, nullable -> defaults to MAX_PRODUCTS_PER_COMPANY=300 for legacy)
+    const companyCols = (this.db.prepare('PRAGMA table_info(companies)').all() as Array<{ name: string }>).map(
+      (c) => c.name
+    );
+    if (!companyCols.includes('max_products')) {
+      this.db.exec('ALTER TABLE companies ADD COLUMN max_products INTEGER NULL;');
     }
 
     const fkRows = this.db.prepare('PRAGMA foreign_key_check').all();
@@ -1537,16 +1727,29 @@ export class V28CatalogDatabase {
     return Number(row?.total || 0);
   }
 
+  getCompanyMaxProducts(companyId: string): number {
+    const row = this.db
+      .prepare('SELECT max_products FROM companies WHERE id = ?')
+      .get(companyId) as { max_products?: number | null } | undefined;
+    const raw = Number(row?.max_products);
+    if (Number.isFinite(raw) && raw > 0) {
+      return Math.floor(raw);
+    }
+    return MAX_PRODUCTS_PER_COMPANY;
+  }
+
   getRemainingProductQuota(companyId: string): number {
-    return Math.max(0, MAX_PRODUCTS_PER_COMPANY - this.countActiveProductsByCompany(companyId));
+    const maxAllowed = this.getCompanyMaxProducts(companyId);
+    return Math.max(0, maxAllowed - this.countActiveProductsByCompany(companyId));
   }
 
   assertProductQuotaAvailable(companyId: string, additionalActive = 1): void {
     if (additionalActive <= 0) return;
+    const maxAllowed = this.getCompanyMaxProducts(companyId);
     const current = this.countActiveProductsByCompany(companyId);
-    if (current + additionalActive > MAX_PRODUCTS_PER_COMPANY) {
+    if (current + additionalActive > maxAllowed) {
       const err = new Error(
-        `Doanh nghiệp đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động (hiện có ${current}/${MAX_PRODUCTS_PER_COMPANY}).`
+        `Doanh nghiệp đã đạt giới hạn tối đa ${maxAllowed} sản phẩm đang hoạt động (hiện có ${current}/${maxAllowed}).`
       ) as Error & { statusCode?: number; code?: string };
       err.statusCode = 409;
       err.code = 'PRODUCT_QUOTA_EXCEEDED';
@@ -1746,6 +1949,733 @@ export class V28CatalogDatabase {
       errors,
       createdAt: String(row.created_at || ''),
     };
+  }
+
+  // ============================================================================
+  // MULTI-SHOP PHASE 1: EXHIBITOR ACCOUNTS, BOOTH ASSIGNMENT & SUBMISSIONS
+  // ============================================================================
+  private hashAccountPassword(password: string): string {
+    const salt = crypto.randomBytes(16).toString('hex');
+    const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+    return `${salt}:${derived}`;
+  }
+
+  private verifyAccountPassword(password: string, storedHash: string): boolean {
+    const [salt, expectedHex] = String(storedHash || '').split(':');
+    if (!salt || !expectedHex) return false;
+    const derived = crypto.scryptSync(password, salt, 64);
+    const expected = Buffer.from(expectedHex, 'hex');
+    return derived.length === expected.length && crypto.timingSafeEqual(derived, expected);
+  }
+
+  setCompanyMaxProducts(companyId: string, maxProducts: number | null): void {
+    const normalized =
+      maxProducts !== null && Number.isFinite(maxProducts) && maxProducts > 0
+        ? Math.floor(maxProducts)
+        : null;
+    this.db
+      .prepare('UPDATE companies SET max_products = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
+      .run(normalized, companyId);
+  }
+
+  assignBoothToCompany(boothId: string, companyId: string): V28BoothRecord {
+    const booth = this.getBoothById(boothId);
+    if (!booth) {
+      throw Object.assign(new Error(`Gian hàng '${boothId}' không tồn tại.`), { statusCode: 404 });
+    }
+    const company = this.getCompanyById(companyId);
+    if (!company) {
+      throw Object.assign(new Error(`Doanh nghiệp '${companyId}' không tồn tại.`), { statusCode: 404 });
+    }
+
+    this.runInTransaction(() => {
+      this.db
+        .prepare(
+          `UPDATE booths
+           SET company_id = ?, company_name = ?
+           WHERE id = ?`
+        )
+        .run(companyId, company.name, boothId);
+
+      // Update latest draft version metadata if present (do not touch other booths)
+      const latestDraft = this.db
+        .prepare("SELECT id FROM exhibition_versions WHERE status = 'draft' ORDER BY created_at DESC, rowid DESC LIMIT 1")
+        .get() as { id?: string } | undefined;
+      if (latestDraft?.id) {
+        this.db
+          .prepare(
+            `UPDATE exhibition_version_booth_meta
+             SET company_id = ?, company_name = ?
+             WHERE version_id = ? AND booth_id = ?`
+          )
+          .run(companyId, company.name, latestDraft.id, boothId);
+      }
+    });
+
+    return this.getBoothById(boothId)!;
+  }
+
+  createCompanyAccount(input: {
+    username: string;
+    password: string;
+    companyId: string;
+    boothId?: string | null;
+  }): V28CompanyAccount {
+    const cleanUser = input.username.trim();
+    if (cleanUser.length < 3) {
+      throw Object.assign(new Error('Tên đăng nhập phải có ít nhất 3 ký tự.'), { statusCode: 400 });
+    }
+    if (input.password.length < 6) {
+      throw Object.assign(new Error('Mật khẩu phải có ít nhất 6 ký tự.'), { statusCode: 400 });
+    }
+    const company = this.getCompanyById(input.companyId);
+    if (!company) {
+      throw Object.assign(new Error(`Doanh nghiệp '${input.companyId}' không tồn tại.`), { statusCode: 404 });
+    }
+    if (input.boothId) {
+      this.assignBoothToCompany(input.boothId, input.companyId);
+    }
+
+    const id = `acc-${crypto.randomUUID().slice(0, 8)}`;
+    const passwordHash = this.hashAccountPassword(input.password);
+    try {
+      this.db
+        .prepare(
+          `INSERT INTO company_accounts (
+            id, username, password_hash, company_id, booth_id, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, 'active', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)`
+        )
+        .run(id, cleanUser, passwordHash, input.companyId, input.boothId || null);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/UNIQUE/i.test(msg)) {
+        throw Object.assign(new Error(`Tên đăng nhập '${cleanUser}' đã tồn tại.`), { statusCode: 409 });
+      }
+      throw err;
+    }
+
+    return this.listCompanyAccounts().find((a) => a.id === id)!;
+  }
+
+  authenticateCompanyAccount(username: string, password: string): V28CompanyAccount | null {
+    const cleanUser = String(username || '').trim();
+    if (!cleanUser || typeof password !== 'string' || !password) return null;
+    const row = this.db
+      .prepare('SELECT * FROM company_accounts WHERE username = ?')
+      .get(cleanUser) as Record<string, unknown> | undefined;
+    if (!row || row.status !== 'active') return null;
+    if (!this.verifyAccountPassword(password, String(row.password_hash || ''))) {
+      return null;
+    }
+    return this.listCompanyAccounts().find((a) => a.id === String(row.id)) || null;
+  }
+
+  listCompanyAccounts(): V28CompanyAccount[] {
+    const rows = this.db
+      .prepare(
+        `SELECT a.id, a.username, a.company_id, c.name AS company_name, c.max_products,
+                a.booth_id, b.name AS booth_name, a.status, a.created_at, a.updated_at
+         FROM company_accounts a
+         LEFT JOIN companies c ON c.id = a.company_id
+         LEFT JOIN booths b ON b.id = a.booth_id
+         ORDER BY a.created_at DESC`
+      )
+      .all() as Array<Record<string, unknown>>;
+    return rows.map((r) => ({
+      id: String(r.id),
+      username: String(r.username),
+      companyId: String(r.company_id),
+      companyName: r.company_name ? String(r.company_name) : undefined,
+      boothId: r.booth_id ? String(r.booth_id) : null,
+      boothName: r.booth_name ? String(r.booth_name) : null,
+      maxProducts:
+        Number.isFinite(Number(r.max_products)) && Number(r.max_products) > 0
+          ? Number(r.max_products)
+          : MAX_PRODUCTS_PER_COMPANY,
+      status: r.status === 'disabled' ? 'disabled' : 'active',
+      createdAt: String(r.created_at || ''),
+      updatedAt: String(r.updated_at || ''),
+    }));
+  }
+
+  updateCompanyAccount(
+    accountId: string,
+    patch: { status?: 'active' | 'disabled'; password?: string; boothId?: string | null }
+  ): V28CompanyAccount | null {
+    const existing = this.db
+      .prepare('SELECT * FROM company_accounts WHERE id = ?')
+      .get(accountId) as Record<string, unknown> | undefined;
+    if (!existing) return null;
+
+    if (patch.boothId !== undefined && patch.boothId !== null) {
+      this.assignBoothToCompany(patch.boothId, String(existing.company_id));
+    }
+
+    const nextStatus = patch.status ?? (existing.status === 'disabled' ? 'disabled' : 'active');
+    const nextBoothId = patch.boothId !== undefined ? patch.boothId : (existing.booth_id ? String(existing.booth_id) : null);
+    const nextHash =
+      typeof patch.password === 'string' && patch.password.length >= 6
+        ? this.hashAccountPassword(patch.password)
+        : String(existing.password_hash);
+
+    this.db
+      .prepare(
+        `UPDATE company_accounts
+         SET status = ?, booth_id = ?, password_hash = ?, updated_at = CURRENT_TIMESTAMP
+         WHERE id = ?`
+      )
+      .run(nextStatus, nextBoothId, nextHash, accountId);
+
+    return this.listCompanyAccounts().find((a) => a.id === accountId) || null;
+  }
+
+  createBoothSubmission(input: {
+    companyId: string;
+    boothId: string;
+    submittedBy: string;
+    payload: V28BoothSubmission['payload'];
+  }): V28BoothSubmission {
+    const booth = this.getBoothById(input.boothId);
+    if (!booth || booth.companyId !== input.companyId) {
+      throw Object.assign(new Error('Gian hàng không thuộc doanh nghiệp hiện tại.'), { statusCode: 403 });
+    }
+    // Validate slotProductIds belong to this company
+    if (Array.isArray(input.payload.slotProductIds)) {
+      if (input.payload.slotProductIds.length > 6) {
+        throw Object.assign(new Error('Mỗi gian hàng chỉ có tối đa 6 slot sản phẩm.'), { statusCode: 400 });
+      }
+      for (const pid of input.payload.slotProductIds) {
+        if (!pid) continue;
+        const prod = this.getProductById(pid);
+        if (!prod || prod.companyId !== input.companyId || prod.status !== 'active') {
+          throw Object.assign(new Error(`Sản phẩm '${pid}' không hợp lệ hoặc không thuộc doanh nghiệp này.`), {
+            statusCode: 400,
+          });
+        }
+      }
+    }
+    const id = `sub-${crypto.randomUUID().slice(0, 8)}`;
+    this.db
+      .prepare(
+        `INSERT INTO booth_submissions (
+          id, company_id, booth_id, submitted_by, status, payload_json, created_at
+        ) VALUES (?, ?, ?, ?, 'pending', ?, CURRENT_TIMESTAMP)`
+      )
+      .run(id, input.companyId, input.boothId, input.submittedBy, JSON.stringify(input.payload || {}));
+
+    return this.listBoothSubmissions().find((s) => s.id === id)!;
+  }
+
+  listBoothSubmissions(filter?: { companyId?: string; status?: 'pending' | 'approved' | 'rejected' }): V28BoothSubmission[] {
+    const where: string[] = [];
+    const params: string[] = [];
+    if (filter?.companyId) {
+      where.push('s.company_id = ?');
+      params.push(filter.companyId);
+    }
+    if (filter?.status) {
+      where.push('s.status = ?');
+      params.push(filter.status);
+    }
+    const sql = `
+      SELECT s.*, c.name AS company_name, b.name AS booth_name
+      FROM booth_submissions s
+      LEFT JOIN companies c ON c.id = s.company_id
+      LEFT JOIN booths b ON b.id = s.booth_id
+      ${where.length ? `WHERE ${where.join(' AND ')}` : ''}
+      ORDER BY s.created_at DESC, s.rowid DESC
+    `;
+    const rows = this.db.prepare(sql).all(...params) as Array<Record<string, unknown>>;
+    return rows.map((r) => {
+      let payload: V28BoothSubmission['payload'] = {};
+      try {
+        payload = JSON.parse(String(r.payload_json || '{}'));
+      } catch {
+        payload = {};
+      }
+      return {
+        id: String(r.id),
+        companyId: String(r.company_id),
+        companyName: r.company_name ? String(r.company_name) : undefined,
+        boothId: String(r.booth_id),
+        boothName: r.booth_name ? String(r.booth_name) : undefined,
+        submittedBy: String(r.submitted_by || ''),
+        status: r.status === 'approved' || r.status === 'rejected' ? r.status : 'pending',
+        payload,
+        reviewerNote: String(r.reviewer_note || ''),
+        createdAt: String(r.created_at || ''),
+        reviewedAt: r.reviewed_at ? String(r.reviewed_at) : null,
+      };
+    });
+  }
+
+  reviewBoothSubmission(
+    submissionId: string,
+    decision: 'approved' | 'rejected',
+    reviewerNote = ''
+  ): V28BoothSubmission {
+    const sub = this.listBoothSubmissions().find((s) => s.id === submissionId);
+    if (!sub) {
+      throw Object.assign(new Error('Không tìm thấy yêu cầu duyệt gian hàng.'), { statusCode: 404 });
+    }
+    if (sub.status !== 'pending') {
+      throw Object.assign(new Error(`Yêu cầu '${submissionId}' đã được xử lý (${sub.status}).`), { statusCode: 409 });
+    }
+
+    this.runInTransaction(() => {
+      if (decision === 'approved') {
+        const booth = this.getBoothById(sub.boothId);
+        const company = this.getCompanyById(sub.companyId);
+        if (!booth || !company) {
+          throw new Error('Gian hàng hoặc doanh nghiệp không tồn tại.');
+        }
+
+        const p = sub.payload || {};
+        const nextName = p.boothName?.trim() || booth.name;
+        this.db
+          .prepare(
+            `UPDATE booths
+             SET name = ?, company_id = ?, company_name = ?, tagline = ?, description = ?,
+                 color = ?, logo_url = ?, contact_email = ?, contact_url = ?
+             WHERE id = ?`
+          )
+          .run(
+            nextName,
+            sub.companyId,
+            company.name,
+            p.tagline ?? booth.tagline,
+            p.description ?? booth.description,
+            p.color ?? booth.color,
+            p.logoUrl ?? booth.logoUrl,
+            p.contactEmail ?? booth.contactEmail,
+            p.contactUrl ?? booth.contactUrl,
+            sub.boothId
+          );
+
+        const slotIds = Array.isArray(p.slotProductIds) ? p.slotProductIds.slice(0, 6) : null;
+        if (slotIds) {
+          this.db.prepare('DELETE FROM booth_slot_assignments WHERE booth_id = ?').run(sub.boothId);
+          for (let i = 0; i < slotIds.length; i++) {
+            const pid = slotIds[i];
+            if (!pid) continue;
+            const slotId = `slot-${i + 1}`;
+            this.db
+              .prepare(
+                `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at)
+                 VALUES (?, ?, ?, CURRENT_TIMESTAMP)`
+              )
+              .run(sub.boothId, slotId, pid);
+          }
+        }
+
+        // Apply ONLY to this booth inside active published and latest draft versions (never overwrite other 47 booths)
+        const targetVersions = this.db
+          .prepare("SELECT id FROM exhibition_versions WHERE status IN ('published', 'draft')")
+          .all() as Array<{ id: string }>;
+        for (const { id: verId } of targetVersions) {
+          const inVer = this.db
+            .prepare('SELECT 1 FROM exhibition_version_booths WHERE version_id = ? AND booth_id = ?')
+            .get(verId, sub.boothId);
+          if (!inVer) continue;
+          this.db
+            .prepare(
+              `INSERT INTO exhibition_version_booth_meta (version_id, booth_id, booth_name, category, company_id, company_name)
+               VALUES (?, ?, ?, ?, ?, ?)
+               ON CONFLICT(version_id, booth_id) DO UPDATE SET
+                 booth_name = excluded.booth_name,
+                 company_id = excluded.company_id,
+                 company_name = excluded.company_name`
+            )
+            .run(verId, sub.boothId, nextName, booth.category, sub.companyId, company.name);
+
+          if (slotIds) {
+            this.db
+              .prepare('DELETE FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ?')
+              .run(verId, sub.boothId);
+            for (let i = 0; i < slotIds.length; i++) {
+              const pid = slotIds[i];
+              if (!pid) continue;
+              this.db
+                .prepare(
+                  `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at)
+                   VALUES (?, ?, ?, ?, CURRENT_TIMESTAMP)`
+                )
+                .run(verId, sub.boothId, `slot-${i + 1}`, pid);
+            }
+          }
+        }
+      }
+
+      this.db
+        .prepare(
+          `UPDATE booth_submissions
+           SET status = ?, reviewer_note = ?, reviewed_at = CURRENT_TIMESTAMP
+           WHERE id = ?`
+        )
+        .run(decision, reviewerNote || '', submissionId);
+    });
+
+    return this.listBoothSubmissions().find((s) => s.id === submissionId)!;
+  }
+
+  getBoothLiveConfig(boothId: string): V28BoothLiveConfig | null {
+    const booth = this.getBoothById(boothId);
+    if (!booth) return null;
+    const company = booth.companyId ? this.getCompanyById(booth.companyId) : null;
+    const row = this.db
+      .prepare('SELECT * FROM booth_live_configs WHERE booth_id = ?')
+      .get(boothId) as Record<string, unknown> | undefined;
+
+    // Auto-build sensible defaults from booth, company, and up to 4 assigned/company products
+    const slotProds = this.db
+      .prepare(
+        `SELECT p.name, p.price, p.currency
+         FROM booth_slot_assignments s
+         JOIN products p ON p.id = s.product_id
+         WHERE s.booth_id = ? AND p.status = 'active'
+         ORDER BY s.slot_id ASC LIMIT 4`
+      )
+      .all(boothId) as Array<{ name: string; price: number; currency: string }>;
+
+    const defaultPromoTags = slotProds.map((p) => ({
+      label: p.name.slice(0, 18),
+      price: p.price > 0 ? `${Math.round(p.price / 1000)}k` : 'Liên hệ',
+    }));
+
+    const defaultBackdrop: V28BoothLiveConfig['backdropConfig'] = {
+      templateStyle: 'agri_green',
+      campaignTitle: 'MEGA LIVE · TRIỂN LÃM SỐ',
+      shopName: company?.name || booth.companyName || booth.name,
+      scheduleText: 'Phát trực tiếp hàng ngày',
+      hotline: company?.contactPhone || '',
+      websiteText: company?.contactUrl || booth.contactUrl || '3dtrienlamso.mbws.vn',
+      primaryColor: booth.color || '#15803d',
+      accentColor: '#facc15',
+      promoTags: defaultPromoTags,
+      showQr: true,
+    };
+
+    if (!row) {
+      return {
+        boothId: booth.id,
+        companyId: booth.companyId,
+        livePlatform: 'off',
+        liveUrl: '',
+        liveStatus: 'off',
+        liveTitle: `${defaultBackdrop.shopName} — Phiên Live Trực Tiếp`,
+        backdropConfig: defaultBackdrop,
+        backdropImageUrl: '',
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    let parsedBackdrop = defaultBackdrop;
+    try {
+      const rawCfg = JSON.parse(String(row.backdrop_config_json || '{}'));
+      if (rawCfg && typeof rawCfg === 'object') {
+        parsedBackdrop = {
+          ...defaultBackdrop,
+          ...rawCfg,
+          promoTags: Array.isArray(rawCfg.promoTags) ? rawCfg.promoTags.slice(0, 4) : defaultPromoTags,
+        };
+      }
+    } catch {
+      parsedBackdrop = defaultBackdrop;
+    }
+
+    return {
+      boothId: String(row.booth_id),
+      companyId: row.company_id ? String(row.company_id) : booth.companyId,
+      livePlatform: (row.live_platform as V28BoothLiveConfig['livePlatform']) || 'off',
+      liveUrl: String(row.live_url || ''),
+      liveStatus: (row.live_status as V28BoothLiveConfig['liveStatus']) || 'off',
+      liveTitle: String(row.live_title || `${defaultBackdrop.shopName} — Phiên Live Trực Tiếp`),
+      backdropConfig: parsedBackdrop,
+      backdropImageUrl: String(row.backdrop_image_url || ''),
+      updatedAt: String(row.updated_at || ''),
+    };
+  }
+
+  upsertBoothLiveConfig(
+    boothId: string,
+    patch: {
+      livePlatform?: V28BoothLiveConfig['livePlatform'];
+      liveUrl?: string;
+      liveStatus?: V28BoothLiveConfig['liveStatus'];
+      liveTitle?: string;
+      backdropConfig?: Partial<V28BoothLiveConfig['backdropConfig']>;
+      backdropImageUrl?: string;
+    }
+  ): V28BoothLiveConfig {
+    const current = this.getBoothLiveConfig(boothId);
+    if (!current) {
+      throw Object.assign(new Error(`Gian hàng '${boothId}' không tồn tại.`), { statusCode: 404 });
+    }
+    const nextPlatform = patch.livePlatform ?? current.livePlatform;
+    const nextUrl = patch.liveUrl !== undefined ? patch.liveUrl.trim() : current.liveUrl;
+    const nextStatus = patch.liveStatus ?? current.liveStatus;
+    const nextTitle = patch.liveTitle !== undefined ? patch.liveTitle.trim() : current.liveTitle;
+    const nextBackdrop: V28BoothLiveConfig['backdropConfig'] = {
+      ...current.backdropConfig,
+      ...(patch.backdropConfig || {}),
+      promoTags: Array.isArray(patch.backdropConfig?.promoTags)
+        ? patch.backdropConfig.promoTags.slice(0, 4)
+        : current.backdropConfig.promoTags,
+    };
+    const nextImageUrl =
+      patch.backdropImageUrl !== undefined ? patch.backdropImageUrl.trim() : current.backdropImageUrl;
+
+    this.db
+      .prepare(
+        `INSERT INTO booth_live_configs (
+          booth_id, company_id, live_platform, live_url, live_status, live_title,
+          backdrop_config_json, backdrop_image_url, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)
+        ON CONFLICT(booth_id) DO UPDATE SET
+          company_id = excluded.company_id,
+          live_platform = excluded.live_platform,
+          live_url = excluded.live_url,
+          live_status = excluded.live_status,
+          live_title = excluded.live_title,
+          backdrop_config_json = excluded.backdrop_config_json,
+          backdrop_image_url = excluded.backdrop_image_url,
+          updated_at = CURRENT_TIMESTAMP`
+      )
+      .run(
+        boothId,
+        current.companyId,
+        nextPlatform,
+        nextUrl,
+        nextStatus,
+        nextTitle,
+        JSON.stringify(nextBackdrop),
+        nextImageUrl
+      );
+
+    return this.getBoothLiveConfig(boothId)!;
+  }
+
+  getBoothLiveConfigsMap(
+    boothIds: string[]
+  ): Map<
+    string,
+    {
+      livePlatform: V28BoothLiveConfig['livePlatform'];
+      liveStatus: V28BoothLiveConfig['liveStatus'];
+      liveTitle: string;
+      liveUrl: string;
+      backdropImageUrl: string;
+      promoTags: Array<{ label: string; price: string }>;
+    }
+  > {
+    const result = new Map<
+      string,
+      {
+        livePlatform: V28BoothLiveConfig['livePlatform'];
+        liveStatus: V28BoothLiveConfig['liveStatus'];
+        liveTitle: string;
+        liveUrl: string;
+        backdropImageUrl: string;
+        promoTags: Array<{ label: string; price: string }>;
+      }
+    >();
+    if (boothIds.length === 0) return result;
+    const placeholders = boothIds.map(() => '?').join(', ');
+    const rows = this.db
+      .prepare(
+        `SELECT booth_id, live_platform, live_status, live_title, live_url, backdrop_image_url, backdrop_config_json
+         FROM booth_live_configs
+         WHERE booth_id IN (${placeholders})`
+      )
+      .all(...boothIds) as Array<Record<string, unknown>>;
+    for (const row of rows) {
+      let promoTags: Array<{ label: string; price: string }> = [];
+      try {
+        const parsed = JSON.parse(String(row.backdrop_config_json || '{}'));
+        if (Array.isArray(parsed?.promoTags)) promoTags = parsed.promoTags;
+      } catch {
+        promoTags = [];
+      }
+      result.set(String(row.booth_id), {
+        livePlatform: (row.live_platform as V28BoothLiveConfig['livePlatform']) || 'off',
+        liveStatus: (row.live_status as V28BoothLiveConfig['liveStatus']) || 'off',
+        liveTitle: String(row.live_title || ''),
+        liveUrl: String(row.live_url || ''),
+        backdropImageUrl: String(row.backdrop_image_url || ''),
+        promoTags,
+      });
+    }
+    return result;
+  }
+
+  listBoothLiveComments(boothId: string, limit = 50): V28BoothLiveComment[] {
+    const safeLimit = Math.max(1, Math.min(200, Math.floor(limit)));
+    const rows = this.db
+      .prepare(
+        `SELECT id, booth_id, author_name, message, reply_text, language, created_at
+         FROM booth_live_comments
+         WHERE booth_id = ?
+         ORDER BY created_at DESC, rowid DESC
+         LIMIT ?`
+      )
+      .all(boothId, safeLimit) as Array<Record<string, unknown>>;
+    return rows.reverse().map((r) => ({
+      id: String(r.id),
+      boothId: String(r.booth_id),
+      authorName: String(r.author_name),
+      message: String(r.message),
+      replyText: r.reply_text ? String(r.reply_text) : null,
+      language: String(r.language || 'vi-south'),
+      createdAt: String(r.created_at),
+    }));
+  }
+
+  addBoothLiveComment(
+    boothId: string,
+    input: { authorName: string; message: string; language?: string; replyText?: string | null }
+  ): V28BoothLiveComment {
+    const booth = this.getBoothById(boothId);
+    if (!booth) {
+      throw Object.assign(new Error(`Gian hàng '${boothId}' không tồn tại.`), { statusCode: 404 });
+    }
+    const id = `lc-${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO booth_live_comments (id, booth_id, author_name, message, reply_text, language, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run(
+        id,
+        boothId,
+        input.authorName.trim().slice(0, 60),
+        input.message.trim().slice(0, 400),
+        input.replyText ? input.replyText.trim().slice(0, 500) : null,
+        (input.language || 'vi-south').trim(),
+        now
+      );
+    return {
+      id,
+      boothId,
+      authorName: input.authorName.trim().slice(0, 60),
+      message: input.message.trim().slice(0, 400),
+      replyText: input.replyText ? input.replyText.trim().slice(0, 500) : null,
+      language: (input.language || 'vi-south').trim(),
+      createdAt: now,
+    };
+  }
+
+  private mapOnboardingRow(row: Record<string, unknown>): V28DomainOnboardingRequest {
+    let extractedProducts: V28DomainOnboardingProduct[] = [];
+    try {
+      const parsed = JSON.parse(String(row.extracted_products_json || '[]'));
+      if (Array.isArray(parsed)) extractedProducts = parsed;
+    } catch {
+      extractedProducts = [];
+    }
+    return {
+      id: String(row.id),
+      domainUrl: String(row.domain_url),
+      companyName: String(row.company_name),
+      companyIntro: String(row.company_intro || ''),
+      companyId: row.company_id ? String(row.company_id) : null,
+      boothId: row.booth_id ? String(row.booth_id) : null,
+      submittedBy: String(row.submitted_by),
+      requestedProductsCount: Number(row.requested_products_count || 50),
+      extractedProducts,
+      status: (row.status as V28DomainOnboardingRequest['status']) || 'pending_approval',
+      reviewNote: String(row.review_note || ''),
+      reviewedBy: row.reviewed_by ? String(row.reviewed_by) : null,
+      reviewedAt: row.reviewed_at ? String(row.reviewed_at) : null,
+      createdAt: String(row.created_at),
+    };
+  }
+
+  createDomainOnboardingRequest(input: {
+    domainUrl: string;
+    companyName: string;
+    companyIntro: string;
+    companyId?: string | null;
+    boothId?: string | null;
+    submittedBy: string;
+    requestedProductsCount: number;
+    extractedProducts: V28DomainOnboardingProduct[];
+  }): V28DomainOnboardingRequest {
+    const id = `onb-${crypto.randomUUID().slice(0, 12)}`;
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `INSERT INTO domain_onboarding_requests (
+          id, domain_url, company_name, company_intro, company_id, booth_id,
+          submitted_by, requested_products_count, extracted_products_json, status, created_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending_approval', ?)`
+      )
+      .run(
+        id,
+        input.domainUrl,
+        input.companyName,
+        input.companyIntro,
+        input.companyId || null,
+        input.boothId || null,
+        input.submittedBy,
+        Math.min(DEFAULT_EXHIBITOR_MAX_PRODUCTS, Math.max(1, input.requestedProductsCount)),
+        JSON.stringify(input.extractedProducts),
+        now
+      );
+    return this.getDomainOnboardingRequestById(id)!;
+  }
+
+  getDomainOnboardingRequestById(id: string): V28DomainOnboardingRequest | null {
+    const row = this.db
+      .prepare('SELECT * FROM domain_onboarding_requests WHERE id = ?')
+      .get(id) as Record<string, unknown> | undefined;
+    return row ? this.mapOnboardingRow(row) : null;
+  }
+
+  listDomainOnboardingRequests(status?: V28DomainOnboardingRequest['status']): V28DomainOnboardingRequest[] {
+    const rows = status
+      ? (this.db
+          .prepare('SELECT * FROM domain_onboarding_requests WHERE status = ? ORDER BY created_at DESC')
+          .all(status) as Array<Record<string, unknown>>)
+      : (this.db
+          .prepare('SELECT * FROM domain_onboarding_requests ORDER BY created_at DESC')
+          .all() as Array<Record<string, unknown>>);
+    return rows.map((r) => this.mapOnboardingRow(r));
+  }
+
+  updateDomainOnboardingDecision(
+    id: string,
+    decision: {
+      status: 'approved' | 'rejected';
+      reviewedBy: string;
+      reviewNote?: string;
+      companyId?: string | null;
+      boothId?: string | null;
+    }
+  ): V28DomainOnboardingRequest {
+    const existing = this.getDomainOnboardingRequestById(id);
+    if (!existing) {
+      throw Object.assign(new Error(`Yêu cầu onboarding '${id}' không tồn tại.`), { statusCode: 404 });
+    }
+    const now = new Date().toISOString();
+    this.db
+      .prepare(
+        `UPDATE domain_onboarding_requests
+         SET status = ?, reviewed_by = ?, review_note = ?, reviewed_at = ?,
+             company_id = COALESCE(?, company_id),
+             booth_id = COALESCE(?, booth_id)
+         WHERE id = ?`
+      )
+      .run(
+        decision.status,
+        decision.reviewedBy,
+        decision.reviewNote || '',
+        now,
+        decision.companyId ?? null,
+        decision.boothId ?? null,
+        id
+      );
+    return this.getDomainOnboardingRequestById(id)!;
   }
 
   close(): void {

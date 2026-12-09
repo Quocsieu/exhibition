@@ -321,10 +321,14 @@ export class V28DualVoiceAudioWorker {
             .all(companyId, nowIso, limit) as Array<{ id: string }>)
         : (this.db.rawDb
             .prepare(
-              `SELECT id FROM product_asset_jobs
-               WHERE asset_type IN ('audio_north', 'audio_south') AND status = 'pending'
-                 AND (next_retry_at IS NULL OR next_retry_at <= ?)
-               ORDER BY priority ASC, created_at ASC
+              `SELECT id FROM (
+                 SELECT id, priority, created_at,
+                        ROW_NUMBER() OVER (PARTITION BY company_id ORDER BY priority ASC, created_at ASC, id ASC) AS company_rn
+                 FROM product_asset_jobs
+                 WHERE asset_type IN ('audio_north', 'audio_south') AND status = 'pending'
+                   AND (next_retry_at IS NULL OR next_retry_at <= ?)
+               )
+               ORDER BY company_rn ASC, priority ASC, created_at ASC, id ASC
                LIMIT ?`
             )
             .all(nowIso, limit) as Array<{ id: string }>);

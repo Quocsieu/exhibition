@@ -1,0 +1,930 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { API_BASE_URL } from '../config/apiConfig';
+import {
+  AiLiveLanguage,
+  V28AiLiveLoopItem,
+  V28BoothLiveComment,
+  V28BoothLiveRoomData,
+  V28Product,
+  v28Api,
+} from '../services/v28Api';
+
+const AI_LIVE_LANG_OPTIONS: Array<{ code: AiLiveLanguage; label: string; speechLang: string }> = [
+  { code: 'vi-south', label: '🇻🇳 Tiếng Việt (Nam)', speechLang: 'vi-VN' },
+  { code: 'vi-north', label: '🇻🇳 Tiếng Việt (Bắc)', speechLang: 'vi-VN' },
+  { code: 'en', label: '🇺🇸 English', speechLang: 'en-US' },
+  { code: 'zh', label: '🇨🇳 中文', speechLang: 'zh-CN' },
+  { code: 'ko', label: '🇰🇷 한국어', speechLang: 'ko-KR' },
+  { code: 'th', label: '🇹🇭 ภาษาไทย', speechLang: 'th-TH' },
+];
+
+interface BoothLiveRoomPageProps {
+  boothId: string;
+  onBackToExpo: () => void;
+}
+
+function resolveAssetUrl(raw: string): string {
+  if (!raw) return '';
+  if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
+    return raw;
+  }
+  const base = API_BASE_URL.replace(/\/api$/, '');
+  return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
+}
+
+function formatPriceVnd(price: number | null | undefined, currency?: string): string {
+  if (price === null || price === undefined || Number.isNaN(price)) return 'Liên hệ';
+  if ((currency || 'VND').toUpperCase() === 'VND') {
+    return `${price.toLocaleString('vi-VN')} đ`;
+  }
+  return `${price.toLocaleString('en-US')} ${currency}`;
+}
+
+export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, onBackToExpo }) => {
+  const [data, setData] = useState<V28BoothLiveRoomData | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [activeTab, setActiveTab] = useState<'comments' | 'products'>('comments');
+  const [selectedProduct, setSelectedProduct] = useState<V28Product | null>(null);
+
+  const [comments, setComments] = useState<V28BoothLiveComment[]>([]);
+  const [authorName, setAuthorName] = useState('');
+  const [commentText, setCommentText] = useState('');
+  const [posting, setPosting] = useState(false);
+
+  // Phase 4: AI Live 24/24 Multilingual MC
+  const [aiLang, setAiLang] = useState<AiLiveLanguage>('vi-south');
+  const [aiLoopActive, setAiLoopActive] = useState(false);
+  const [aiLoopItems, setAiLoopItems] = useState<V28AiLiveLoopItem[]>([]);
+  const [aiLoopIdx, setAiLoopIdx] = useState(0);
+  const [aiSubtitle, setAiSubtitle] = useState('');
+  const [askingAi, setAskingAi] = useState(false);
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const loadRoom = useCallback(async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const res = await v28Api.getBoothLiveRoom(boothId);
+      setData(res);
+      setComments(res.comments || []);
+    } catch (err) {
+      setError((err as Error).message || 'Không tải được phòng Livestream.');
+    } finally {
+      setLoading(false);
+    }
+  }, [boothId]);
+
+  useEffect(() => {
+    loadRoom();
+  }, [loadRoom]);
+
+  const stopAiSpeech = useCallback(() => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+  }, []);
+
+  const speakLine = useCallback(
+    (text: string, audioUrl: string | null, langCode: AiLiveLanguage, onEnded?: () => void) => {
+      stopAiSpeech();
+      setAiSubtitle(text);
+      if (audioUrl) {
+        const audio = new Audio(resolveAssetUrl(audioUrl));
+        audioRef.current = audio;
+        audio.onended = () => onEnded?.();
+        audio.onerror = () => onEnded?.();
+        audio.play().catch(() => onEnded?.());
+        return;
+      }
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        const utter = new SpeechSynthesisUtterance(text);
+        const meta = AI_LIVE_LANG_OPTIONS.find((l) => l.code === langCode);
+        utter.lang = meta?.speechLang || 'vi-VN';
+        utter.onend = () => onEnded?.();
+        utter.onerror = () => onEnded?.();
+        window.speechSynthesis.speak(utter);
+        return;
+      }
+      const timer = globalThis.setTimeout(() => onEnded?.(), 4000);
+      return () => globalThis.clearTimeout(timer);
+    },
+    [stopAiSpeech]
+  );
+
+  useEffect(() => {
+    if (!aiLoopActive) {
+      stopAiSpeech();
+      return;
+    }
+    let cancelled = false;
+    v28Api
+      .getBoothAiLiveLoop(boothId, aiLang)
+      .then((res) => {
+        if (!cancelled) {
+          setAiLoopItems(res.items || []);
+          setAiLoopIdx(0);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setAiLoopActive(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [aiLoopActive, aiLang, boothId, stopAiSpeech]);
+
+  useEffect(() => {
+    if (!aiLoopActive || aiLoopItems.length === 0 || askingAi) return;
+    const item = aiLoopItems[aiLoopIdx % aiLoopItems.length];
+    speakLine(item.scriptText, item.audioUrl, aiLang, () => {
+      setAiLoopIdx((prev) => (prev + 1) % aiLoopItems.length);
+    });
+  }, [aiLoopActive, aiLoopItems, aiLoopIdx, aiLang, askingAi, speakLine]);
+
+  useEffect(() => () => stopAiSpeech(), [stopAiSpeech]);
+
+  const handleAskAiMc = async () => {
+    if (!commentText.trim() || askingAi) return;
+    setAskingAi(true);
+    stopAiSpeech();
+    try {
+      const visitor = authorName.trim() || 'Khách';
+      const question = commentText.trim();
+      const res = await v28Api.askBoothAiLiveMc(boothId, {
+        visitorName: visitor,
+        question,
+        language: aiLang,
+      });
+      setComments((prev) => [
+        ...prev,
+        {
+          id: res.commentId,
+          boothId,
+          authorName: visitor,
+          message: question,
+          replyText: res.answerText,
+          language: res.detectedLanguage,
+          createdAt: new Date().toISOString(),
+        },
+      ]);
+      setCommentText('');
+      speakLine(res.answerText, res.audioUrl, res.detectedLanguage, () => {
+        setAskingAi(false);
+      });
+    } catch (err) {
+      setError((err as Error).message);
+      setAskingAi(false);
+    }
+  };
+
+  const handlePostComment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authorName.trim() || !commentText.trim() || posting) return;
+    setPosting(true);
+    try {
+      const res = await v28Api.postBoothLiveComment(boothId, {
+        authorName: authorName.trim(),
+        message: commentText.trim(),
+        language: 'vi-south',
+      });
+      setComments((prev) => [...prev, res.comment]);
+      setCommentText('');
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const liveCfg = data?.liveConfig;
+  const backdropCfg = liveCfg?.backdropConfig;
+  const primaryColor = backdropCfg?.primaryColor || '#15803d';
+  const accentColor = backdropCfg?.accentColor || '#f59e0b';
+  const backdropImg = useMemo(
+    () => (liveCfg?.backdropImageUrl ? resolveAssetUrl(liveCfg.backdropImageUrl) : ''),
+    [liveCfg?.backdropImageUrl]
+  );
+
+  const platform = liveCfg?.livePlatform || 'off';
+  const liveUrl = liveCfg?.liveUrl || '';
+  const isLive = liveCfg?.liveStatus === 'live';
+  const isHlsUrl = /\.m3u8(\?|$)/i.test(liveUrl);
+
+  const facebookEmbedUrl = useMemo(() => {
+    if (platform !== 'facebook' || !liveUrl) return '';
+    return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(liveUrl)}&show_text=false&autoplay=true`;
+  }, [platform, liveUrl]);
+
+  if (loading) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#0f172a',
+          color: '#f8fafc',
+          fontFamily: 'system-ui, sans-serif',
+        }}
+      >
+        Đang mở phòng Livestream gian hàng...
+      </div>
+    );
+  }
+
+  if (error && !data) {
+    return (
+      <div
+        style={{
+          minHeight: '100dvh',
+          display: 'flex',
+          flexDirection: 'column',
+          gap: 12,
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: '#0f172a',
+          color: '#f8fafc',
+          fontFamily: 'system-ui, sans-serif',
+          padding: 24,
+        }}
+      >
+        <div style={{ fontSize: 18, fontWeight: 700 }}>{error}</div>
+        <button
+          type="button"
+          onClick={onBackToExpo}
+          style={{
+            padding: '10px 18px',
+            borderRadius: 10,
+            border: 'none',
+            background: '#0284c7',
+            color: '#fff',
+            fontWeight: 700,
+            cursor: 'pointer',
+          }}
+        >
+          ← Quay lại Triển lãm 3D
+        </button>
+      </div>
+    );
+  }
+
+  const shopName = backdropCfg?.shopName || data?.company?.name || data?.booth.name || boothId;
+  const campaignTitle = backdropCfg?.campaignTitle || liveCfg?.liveTitle || `Phiên Live ${shopName}`;
+  const promoTags = backdropCfg?.promoTags || [];
+
+  return (
+    <div
+      style={{
+        minHeight: '100dvh',
+        background: '#0b1120',
+        color: '#f8fafc',
+        fontFamily: 'system-ui, -apple-system, sans-serif',
+        display: 'flex',
+        flexDirection: 'column',
+      }}
+    >
+      {/* Top Promo-Tag Banner */}
+      <header
+        style={{
+          background: `linear-gradient(135deg, ${primaryColor} 0%, #0f172a 100%)`,
+          borderBottom: `2px solid ${accentColor}`,
+          padding: '12px 20px',
+          display: 'flex',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: 12,
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            onClick={onBackToExpo}
+            style={{
+              padding: '8px 14px',
+              borderRadius: 10,
+              border: '1px solid rgba(255,255,255,0.28)',
+              background: 'rgba(15, 23, 42, 0.55)',
+              color: '#fff',
+              fontWeight: 700,
+              fontSize: 13,
+              cursor: 'pointer',
+            }}
+          >
+            ← Triển lãm 3D
+          </button>
+
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <span
+                style={{
+                  padding: '2px 8px',
+                  borderRadius: 999,
+                  fontSize: 11,
+                  fontWeight: 800,
+                  background: isLive ? '#dc2626' : '#334155',
+                  color: '#fff',
+                }}
+              >
+                {isLive ? '● ĐANG LIVE' : liveCfg?.liveStatus === 'scheduled' ? 'SẮP PHÁT SÓNG' : 'PHÒNG LIVE 24/7'}
+              </span>
+              <span style={{ fontSize: 12, color: '#cbd5e1', fontWeight: 600 }}>
+                {platform === 'facebook'
+                  ? 'Facebook Live'
+                  : platform === 'tiktok'
+                    ? 'TikTok Live Studio'
+                    : platform === 'hls'
+                      ? 'HLS Stream'
+                      : 'AI Live 24/7'}
+              </span>
+            </div>
+            <h1 style={{ margin: '2px 0 0', fontSize: 18, fontWeight: 800 }}>{campaignTitle}</h1>
+            <div style={{ fontSize: 12, color: '#e2e8f0' }}>
+              {shopName}
+              {backdropCfg?.scheduleText ? ` · ${backdropCfg.scheduleText}` : ''}
+              {backdropCfg?.hotline ? ` · Hotline: ${backdropCfg.hotline}` : ''}
+            </div>
+          </div>
+        </div>
+
+        {/* Promo Tags Strip (like Megalive reference) */}
+        {promoTags.length > 0 && (
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+            {promoTags.map((tag, idx) => (
+              <div
+                key={`${tag.label}-${idx}`}
+                style={{
+                  background: 'rgba(255,255,255,0.94)',
+                  color: '#0f172a',
+                  padding: '6px 12px',
+                  borderRadius: 10,
+                  border: `2px solid ${accentColor}`,
+                  display: 'flex',
+                  alignItems: 'baseline',
+                  gap: 6,
+                }}
+              >
+                <span style={{ fontSize: 14, fontWeight: 900, color: '#b91c1c' }}>{tag.price}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#334155' }}>{tag.label}</span>
+              </div>
+            ))}
+          </div>
+        )}
+      </header>
+
+      {/* Main Content Grid */}
+      <main
+        style={{
+          flex: 1,
+          display: 'grid',
+          gridTemplateColumns: 'minmax(0, 1fr) 360px',
+          gap: 16,
+          padding: 16,
+          maxWidth: 1440,
+          width: '100%',
+          margin: '0 auto',
+          boxSizing: 'border-box',
+        }}
+      >
+        {/* Left: Video / Livestream Stage */}
+        <section
+          style={{
+            background: '#111827',
+            borderRadius: 16,
+            border: '1px solid #1e293b',
+            overflow: 'hidden',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          <div
+            style={{
+              position: 'relative',
+              width: '100%',
+              aspectRatio: '16 / 9',
+              background: '#020617',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            {platform === 'facebook' && facebookEmbedUrl ? (
+              <iframe
+                title={`Facebook Live - ${shopName}`}
+                src={facebookEmbedUrl}
+                style={{ width: '100%', height: '100%', border: 'none' }}
+                allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                allowFullScreen
+              />
+            ) : (platform === 'hls' || (platform === 'tiktok' && isHlsUrl)) && liveUrl ? (
+              <video
+                src={liveUrl}
+                controls
+                autoPlay
+                muted
+                playsInline
+                poster={backdropImg || undefined}
+                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+              />
+            ) : (
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  height: '100%',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 24,
+                  textAlign: 'center',
+                  background: backdropImg
+                    ? `linear-gradient(rgba(2,6,23,0.45), rgba(2,6,23,0.75)), url("${backdropImg}") center/cover no-repeat`
+                    : `linear-gradient(135deg, ${primaryColor} 0%, #0f172a 100%)`,
+                }}
+              >
+                <div
+                  style={{
+                    padding: '6px 14px',
+                    borderRadius: 999,
+                    background: isLive ? '#dc2626' : 'rgba(15,23,42,0.85)',
+                    border: '1px solid rgba(255,255,255,0.2)',
+                    fontSize: 12,
+                    fontWeight: 800,
+                    marginBottom: 12,
+                  }}
+                >
+                  {platform === 'tiktok'
+                    ? 'TIKTOK LIVE STUDIO'
+                    : isLive
+                      ? '● ĐANG PHÁT TRỰC TIẾP'
+                      : 'SÂN KHẤU LIVESTREAM GIAN HÀNG'}
+                </div>
+                <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>{shopName}</h2>
+                <p style={{ margin: '8px 0 16px', fontSize: 14, color: '#e2e8f0', maxWidth: 520 }}>
+                  {liveUrl
+                    ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
+                    : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu và trợ lý AI Live 24/7.'}
+                </p>
+                {liveUrl && (
+                  <a
+                    href={liveUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    style={{
+                      padding: '10px 20px',
+                      borderRadius: 10,
+                      background: platform === 'tiktok' ? '#fe2c55' : '#1877f2',
+                      color: '#fff',
+                      textDecoration: 'none',
+                      fontWeight: 800,
+                      fontSize: 14,
+                    }}
+                  >
+                    Mở trên {platform === 'tiktok' ? 'TikTok' : 'Facebook'} ↗
+                  </a>
+                )}
+              </div>
+            )}
+          </div>
+
+          {/* Action Bar below player */}
+          <div
+            style={{
+              padding: '12px 16px',
+              borderTop: '1px solid #1e293b',
+              display: 'flex',
+              flexWrap: 'wrap',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              fontSize: 13,
+            }}
+          >
+            <div style={{ color: '#cbd5e1' }}>
+              Gian hàng: <strong style={{ color: '#fff' }}>{data?.booth.name}</strong> ·{' '}
+              <span>{data?.products.length || 0} sản phẩm trưng bày</span>
+            </div>
+            {liveUrl && (
+              <a
+                href={liveUrl}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  background: '#1e293b',
+                  color: '#38bdf8',
+                  textDecoration: 'none',
+                  fontWeight: 700,
+                  fontSize: 12,
+                }}
+              >
+                Mở liên kết Live gốc ↗
+              </a>
+            )}
+          </div>
+
+          {/* Phase 4: AI Live 24/24 Multilingual MC Controls */}
+          <div
+            style={{
+              padding: '12px 16px',
+              borderTop: '1px solid #1e293b',
+              background: '#0f172a',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 8,
+            }}
+          >
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 12, fontWeight: 800, color: '#10b981' }}>🤖 AI MC LIVE 24/24</span>
+                <select
+                  aria-label="Ngôn ngữ AI MC"
+                  value={aiLang}
+                  onChange={(e) => setAiLang(e.target.value as AiLiveLanguage)}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #334155',
+                    background: '#1e293b',
+                    color: '#f8fafc',
+                    fontSize: 12,
+                  }}
+                >
+                  {AI_LIVE_LANG_OPTIONS.map((opt) => (
+                    <option key={opt.code} value={opt.code}>
+                      {opt.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAiLoopActive((prev) => !prev)}
+                style={{
+                  padding: '6px 14px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: aiLoopActive ? '#dc2626' : '#10b981',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                {aiLoopActive ? '⏹ Tạm dừng AI MC' : '▶ Bật AI MC Live 24/24'}
+              </button>
+            </div>
+            {aiSubtitle && (
+              <div
+                style={{
+                  padding: '8px 12px',
+                  borderRadius: 8,
+                  background: 'rgba(16, 185, 129, 0.12)',
+                  border: '1px solid rgba(16, 185, 129, 0.3)',
+                  fontSize: 12,
+                  color: '#d1fae5',
+                }}
+              >
+                {aiSubtitle}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* Right: Comments & Products Sidebar */}
+        <aside
+          style={{
+            background: '#111827',
+            borderRadius: 16,
+            border: '1px solid #1e293b',
+            display: 'flex',
+            flexDirection: 'column',
+            minHeight: 480,
+            maxHeight: 'calc(100dvh - 130px)',
+          }}
+        >
+          <div style={{ display: 'flex', borderBottom: '1px solid #1e293b' }}>
+            <button
+              type="button"
+              onClick={() => setActiveTab('comments')}
+              style={{
+                flex: 1,
+                padding: '12px 10px',
+                border: 'none',
+                background: activeTab === 'comments' ? '#1e293b' : 'transparent',
+                color: activeTab === 'comments' ? '#38bdf8' : '#94a3b8',
+                fontWeight: 800,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              Bình luận ({comments.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('products')}
+              style={{
+                flex: 1,
+                padding: '12px 10px',
+                border: 'none',
+                background: activeTab === 'products' ? '#1e293b' : 'transparent',
+                color: activeTab === 'products' ? '#38bdf8' : '#94a3b8',
+                fontWeight: 800,
+                fontSize: 13,
+                cursor: 'pointer',
+              }}
+            >
+              Sản phẩm ({data?.products.length || 0})
+            </button>
+          </div>
+
+          {activeTab === 'comments' ? (
+            <>
+              <div
+                style={{
+                  flex: 1,
+                  overflowY: 'auto',
+                  padding: 12,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                {comments.length === 0 ? (
+                  <div style={{ color: '#64748b', fontSize: 13, textAlign: 'center', marginTop: 24 }}>
+                    Chưa có bình luận nào. Hãy đặt câu hỏi cho gian hàng!
+                  </div>
+                ) : (
+                  comments.map((c) => (
+                    <div
+                      key={c.id}
+                      style={{
+                        background: '#1e293b',
+                        borderRadius: 10,
+                        padding: '8px 10px',
+                        fontSize: 13,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, color: '#38bdf8', fontSize: 12 }}>
+                        {c.authorName}
+                      </div>
+                      <div style={{ color: '#f1f5f9', marginTop: 2 }}>{c.message}</div>
+                      {c.replyText && (
+                        <div
+                          style={{
+                            marginTop: 6,
+                            padding: '6px 8px',
+                            borderRadius: 8,
+                            background: 'rgba(16, 185, 129, 0.14)',
+                            borderLeft: '3px solid #10b981',
+                            color: '#d1fae5',
+                            fontSize: 12,
+                          }}
+                        >
+                          <strong>AI MC:</strong> {c.replyText}
+                        </div>
+                      )}
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <form
+                onSubmit={handlePostComment}
+                style={{
+                  padding: 12,
+                  borderTop: '1px solid #1e293b',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 8,
+                }}
+              >
+                <input
+                  type="text"
+                  placeholder="Tên của bạn..."
+                  value={authorName}
+                  onChange={(e) => setAuthorName(e.target.value)}
+                  maxLength={60}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: 8,
+                    border: '1px solid #334155',
+                    background: '#0f172a',
+                    color: '#f8fafc',
+                    fontSize: 12,
+                  }}
+                />
+                <div style={{ display: 'flex', gap: 6 }}>
+                  <input
+                    type="text"
+                    placeholder="Viết bình luận hoặc hỏi sản phẩm..."
+                    value={commentText}
+                    onChange={(e) => setCommentText(e.target.value)}
+                    maxLength={400}
+                    style={{
+                      flex: 1,
+                      padding: '8px 10px',
+                      borderRadius: 8,
+                      border: '1px solid #334155',
+                      background: '#0f172a',
+                      color: '#f8fafc',
+                      fontSize: 12,
+                    }}
+                  />
+                  <button
+                    type="submit"
+                    disabled={posting || !authorName.trim() || !commentText.trim()}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#0284c7',
+                      color: '#fff',
+                      fontWeight: 700,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {posting ? '...' : 'Gửi'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleAskAiMc}
+                    disabled={askingAi || !commentText.trim()}
+                    style={{
+                      padding: '8px 12px',
+                      borderRadius: 8,
+                      border: 'none',
+                      background: '#10b981',
+                      color: '#fff',
+                      fontWeight: 700,
+                      fontSize: 12,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    {askingAi ? '...' : 'Hỏi AI MC'}
+                  </button>
+                </div>
+              </form>
+            </>
+          ) : (
+            <div
+              style={{
+                flex: 1,
+                overflowY: 'auto',
+                padding: 12,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 8,
+              }}
+            >
+              {(data?.products || []).map((p) => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => setSelectedProduct(p)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: 8,
+                    borderRadius: 10,
+                    border: '1px solid #1e293b',
+                    background: '#0f172a',
+                    color: '#f8fafc',
+                    textAlign: 'left',
+                    cursor: 'pointer',
+                  }}
+                >
+                  {p.images?.[0] ? (
+                    <img
+                      src={resolveAssetUrl(p.images[0])}
+                      alt={p.name}
+                      style={{ width: 52, height: 52, objectFit: 'cover', borderRadius: 8 }}
+                    />
+                  ) : (
+                    <div
+                      style={{
+                        width: 52,
+                        height: 52,
+                        borderRadius: 8,
+                        background: '#1e293b',
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        fontSize: 11,
+                        color: '#64748b',
+                      }}
+                    >
+                      SP
+                    </div>
+                  )}
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div
+                      style={{
+                        fontSize: 13,
+                        fontWeight: 700,
+                        whiteSpace: 'nowrap',
+                        overflow: 'hidden',
+                        textOverflow: 'ellipsis',
+                      }}
+                    >
+                      {p.name}
+                    </div>
+                    <div style={{ fontSize: 12, fontWeight: 800, color: '#fbbf24', marginTop: 2 }}>
+                      {formatPriceVnd(p.price, p.currency)}
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </aside>
+      </main>
+
+      {/* Product Quick Modal */}
+      {selectedProduct && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setSelectedProduct(null)}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            background: 'rgba(2, 6, 23, 0.78)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: 16,
+            zIndex: 50,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: '#0f172a',
+              border: '1px solid #334155',
+              borderRadius: 16,
+              maxWidth: 460,
+              width: '100%',
+              padding: 20,
+              color: '#f8fafc',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+              <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800 }}>{selectedProduct.name}</h3>
+              <button
+                type="button"
+                onClick={() => setSelectedProduct(null)}
+                style={{
+                  border: 'none',
+                  background: '#1e293b',
+                  color: '#fff',
+                  borderRadius: 8,
+                  padding: '4px 10px',
+                  cursor: 'pointer',
+                }}
+              >
+                ✕
+              </button>
+            </div>
+            <div style={{ fontSize: 15, fontWeight: 800, color: '#fbbf24', marginTop: 6 }}>
+              {formatPriceVnd(selectedProduct.price, selectedProduct.currency)}
+            </div>
+            <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
+              {selectedProduct.description || 'Sản phẩm chính hãng trưng bày tại gian hàng.'}
+            </p>
+            {selectedProduct.contactUrl && (
+              <a
+                href={selectedProduct.contactUrl}
+                target="_blank"
+                rel="noreferrer"
+                style={{
+                  display: 'inline-block',
+                  marginTop: 8,
+                  padding: '8px 14px',
+                  borderRadius: 8,
+                  background: '#0284c7',
+                  color: '#fff',
+                  textDecoration: 'none',
+                  fontWeight: 700,
+                  fontSize: 13,
+                }}
+              >
+                Xem chi tiết / Đặt mua ↗
+              </a>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

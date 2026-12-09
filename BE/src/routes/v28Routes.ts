@@ -5,11 +5,14 @@ import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import {
   requireAdminAuth,
+  requireAuthenticatedUser,
+  assertExhibitorCompanyScope,
   isRequestAuthenticatedAdmin,
   getDemoAccountCredentials,
 } from '../middleware/adminAuth.js';
 import {
   MAX_PRODUCTS_PER_COMPANY,
+  DEFAULT_EXHIBITOR_MAX_PRODUCTS,
   type V28CatalogDatabase,
 } from '../database/v28Database.js';
 import {
@@ -21,6 +24,8 @@ import { V28DualVoiceAudioWorker } from '../services/v28DualVoiceAudioWorker.js'
 import { V28AssetLifecycleCoordinator } from '../services/v28AssetLifecycleCoordinator.js';
 import { V28PublishReadinessService } from '../services/v28PublishReadinessService.js';
 import { V28ExcelImportService, MAX_EXCEL_FILE_BYTES } from '../services/v28ExcelImportService.js';
+import { V28AiLiveMcService, AI_LIVE_LANGUAGES } from '../services/v28AiLiveMcService.js';
+import { V28DomainOnboardingService } from '../services/v28DomainOnboardingService.js';
 import {
   CreateCompanyInputSchema,
   UpdateCompanyInputSchema,
@@ -67,6 +72,10 @@ import {
   validateTargetCount,
 } from '../services/v28WebsiteCrawlerService.js';
 import { V28ProductImageService } from '../services/v28ProductImageService.js';
+import {
+  renderBackdropBuffer,
+  renderAndPersistBoothBackdrop,
+} from '../services/v28LiveBackdropService.js';
 import { z } from 'zod';
 
 export function sanitizePlainText(raw: string, maxLen = 2000): string {
@@ -154,6 +163,8 @@ export function createV28ApiRoutes(
     exhibitionService,
     audioCacheService
   );
+  const aiLiveMcService = new V28AiLiveMcService(v28Db, audioCacheService);
+  const domainOnboardingService = new V28DomainOnboardingService(v28Db, assetLifecycleService, assetCoordinator);
   const router = Router();
   // Phase 5 Hardening: Strict 512kb default for V28 routes; 8mb on /imports/excel/preview, 15mb on /admin/audio/upload
   const excelUploadJsonParser = express.json({ limit: '8mb' });
@@ -397,8 +408,9 @@ export function createV28ApiRoutes(
   });
 
   // Phase 6: Authenticated, owner-isolated Asset Lifecycle Progress & Retry API
-  router.get('/companies/:companyId/asset-progress', requireAdminAuth, (req: Request, res: Response) => {
+  router.get('/companies/:companyId/asset-progress', requireAuthenticatedUser, (req: Request, res: Response) => {
     const companyId = getParam(req.params.companyId);
+    if (!assertExhibitorCompanyScope(res, companyId)) return;
     const company = v28Db.getCompanyById(companyId);
     if (!company) {
       res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
@@ -408,8 +420,9 @@ export function createV28ApiRoutes(
     res.json({ progress });
   });
 
-  router.post('/companies/:companyId/asset-progress/retry', requireAdminAuth, (req: Request, res: Response) => {
+  router.post('/companies/:companyId/asset-progress/retry', requireAuthenticatedUser, (req: Request, res: Response) => {
     const companyId = getParam(req.params.companyId);
+    if (!assertExhibitorCompanyScope(res, companyId)) return;
     const company = v28Db.getCompanyById(companyId);
     if (!company) {
       res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
@@ -500,12 +513,13 @@ export function createV28ApiRoutes(
     res.json({ product });
   });
 
-  router.post('/products', requireAdminAuth, (req: Request, res: Response) => {
+  router.post('/products', requireAuthenticatedUser, (req: Request, res: Response) => {
     const parsed = CreateV28ProductInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu sản phẩm không hợp lệ.' });
       return;
     }
+    if (!assertExhibitorCompanyScope(res, parsed.data.companyId)) return;
     try {
       const result = v28Db.runInTransaction(() => {
         const product = v28Db.createProduct(parsed.data);
@@ -522,12 +536,14 @@ export function createV28ApiRoutes(
     }
   });
 
-  router.patch('/products/:id', requireAdminAuth, (req: Request, res: Response) => {
+  router.patch('/products/:id', requireAuthenticatedUser, (req: Request, res: Response) => {
     const parsed = UpdateV28ProductInputSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Dữ liệu cập nhật sản phẩm không hợp lệ.' });
       return;
     }
+    const existingTarget = v28Db.getProductById(getParam(req.params.id));
+    if (existingTarget && !assertExhibitorCompanyScope(res, existingTarget.companyId)) return;
     try {
       const txResult = v28Db.runInTransaction(() => {
         const prevProduct = v28Db.getProductById(getParam(req.params.id));
@@ -951,7 +967,7 @@ export function createV28ApiRoutes(
   });
 
   // Business Website Product Discovery (bounded pages & byte budget, SSRF/PrivateIP/Redirect/XSS/RateLimit guarded)
-  router.post('/imports/website', requireAdminAuth, async (req: Request, res: Response) => {
+  router.post('/imports/website', requireAuthenticatedUser, async (req: Request, res: Response) => {
     const actorKey = `${(res.locals.adminUsername as string | undefined) || 'admin'}:${req.ip || 'local'}`;
     if (!checkUrlImportRateLimit(actorKey)) {
       res.status(429).json({
@@ -1258,7 +1274,7 @@ export function createV28ApiRoutes(
   }
 
   // Phase 3 — Atomic Batch Product Create/Upsert in a single SQLite transaction (replaces non-atomic FE POST loops)
-  router.post('/products/batch', requireAdminAuth, async (req: Request, res: Response) => {
+  router.post('/products/batch', requireAuthenticatedUser, async (req: Request, res: Response) => {
     const body = (req.body || {}) as {
       companyId?: string;
       confirmCreateCompany?: boolean;
@@ -1290,6 +1306,10 @@ export function createV28ApiRoutes(
       }>;
     };
     let companyId = typeof body.companyId === 'string' ? body.companyId.trim() : '';
+    if (res.locals.userRole === 'exhibitor') {
+      if (companyId && !assertExhibitorCompanyScope(res, companyId)) return;
+      companyId = String(res.locals.companyId || '');
+    }
     const replaceCompanyCatalog =
       body.replaceCompanyCatalog === true ||
       Boolean(typeof body.exhibitionId === 'string' && body.exhibitionId.trim());
@@ -1455,7 +1475,7 @@ export function createV28ApiRoutes(
                 errors.push({
                   index: i,
                   name: cleanName,
-                  reason: `skippedCapacity: Đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
+                  reason: `skippedCapacity: Đã đạt giới hạn tối đa ${v28Db.getCompanyMaxProducts(companyId)} sản phẩm đang hoạt động.`,
                 });
                 continue;
               }
@@ -1500,7 +1520,7 @@ export function createV28ApiRoutes(
             errors.push({
               index: i,
               name: cleanName,
-              reason: `skippedCapacity: Đã đạt giới hạn tối đa ${MAX_PRODUCTS_PER_COMPANY} sản phẩm đang hoạt động.`,
+              reason: `skippedCapacity: Đã đạt giới hạn tối đa ${v28Db.getCompanyMaxProducts(companyId)} sản phẩm đang hoạt động.`,
             });
             continue;
           }
@@ -1557,6 +1577,7 @@ export function createV28ApiRoutes(
       }
 
       const activeCount = v28Db.countActiveProductsByCompany(companyId);
+      const companyMax = v28Db.getCompanyMaxProducts(companyId);
       if (assetJobsQueued > 0) assetCoordinator.notifyNewWork();
       res.status(201).json({
         createdCount,
@@ -1569,9 +1590,9 @@ export function createV28ApiRoutes(
         errors,
         assetJobsQueued,
         quota: {
-          max: MAX_PRODUCTS_PER_COMPANY,
+          max: companyMax,
           activeCount,
-          remaining: Math.max(0, MAX_PRODUCTS_PER_COMPANY - activeCount),
+          remaining: Math.max(0, companyMax - activeCount),
         },
         audioPipeline,
       });
@@ -4038,6 +4059,455 @@ export function createV28ApiRoutes(
         error: (err as Error).message || 'Supertonic 3 tạm thời không khả dụng.',
         fallback: 'hybrid-piper',
       });
+    }
+  });
+
+  // ============================================================================
+  // MULTI-SHOP PHASE 1: ADMIN EXHIBITOR ACCOUNTS & EXHIBITOR PORTAL
+  // ============================================================================
+  router.get('/admin/exhibitors', requireAdminAuth, (_req: Request, res: Response) => {
+    res.json({
+      accounts: v28Db.listCompanyAccounts(),
+      booths: v28Db.listBooths(),
+    });
+  });
+
+  router.post('/admin/exhibitors', requireAdminAuth, (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      companyId?: string;
+      companyName?: string;
+      category?: string;
+      boothId?: string | null;
+      username?: string;
+      password?: string;
+      maxProducts?: number;
+    };
+    const maxProducts =
+      typeof body.maxProducts === 'number' && Number.isFinite(body.maxProducts) && body.maxProducts > 0
+        ? Math.floor(body.maxProducts)
+        : DEFAULT_EXHIBITOR_MAX_PRODUCTS;
+
+    try {
+      let companyId = typeof body.companyId === 'string' && body.companyId.trim() ? body.companyId.trim() : '';
+      if (!companyId) {
+        const companyName = typeof body.companyName === 'string' ? body.companyName.trim() : '';
+        if (!companyName) {
+          res.status(400).json({ error: 'Vui lòng nhập tên doanh nghiệp hoặc chọn companyId.' });
+          return;
+        }
+        const createdCompany = v28Db.createCompany({
+          name: companyName,
+          category: typeof body.category === 'string' && body.category.trim() ? body.category.trim() : 'General',
+        });
+        companyId = createdCompany.id;
+      }
+      v28Db.setCompanyMaxProducts(companyId, maxProducts);
+
+      const account = v28Db.createCompanyAccount({
+        username: String(body.username || ''),
+        password: String(body.password || ''),
+        companyId,
+        boothId: typeof body.boothId === 'string' && body.boothId.trim() ? body.boothId.trim() : null,
+      });
+      res.status(201).json({ account });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.patch('/admin/exhibitors/:id', requireAdminAuth, (req: Request, res: Response) => {
+    const id = getParam(req.params.id);
+    const body = (req.body || {}) as {
+      status?: 'active' | 'disabled';
+      password?: string;
+      boothId?: string | null;
+      maxProducts?: number;
+    };
+    try {
+      const existing = v28Db.listCompanyAccounts().find((a) => a.id === id);
+      if (!existing) {
+        res.status(404).json({ error: 'Không tìm thấy tài khoản doanh nghiệp.' });
+        return;
+      }
+      if (typeof body.maxProducts === 'number' && Number.isFinite(body.maxProducts) && body.maxProducts > 0) {
+        v28Db.setCompanyMaxProducts(existing.companyId, Math.floor(body.maxProducts));
+      }
+      const updated = v28Db.updateCompanyAccount(id, {
+        status: body.status === 'disabled' ? 'disabled' : body.status === 'active' ? 'active' : undefined,
+        password: typeof body.password === 'string' ? body.password : undefined,
+        boothId: body.boothId !== undefined ? body.boothId : undefined,
+      });
+      res.json({ account: updated });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/admin/submissions', requireAdminAuth, (req: Request, res: Response) => {
+    const status =
+      req.query.status === 'pending' || req.query.status === 'approved' || req.query.status === 'rejected'
+        ? req.query.status
+        : undefined;
+    res.json({ submissions: v28Db.listBoothSubmissions({ status }) });
+  });
+
+  router.post('/admin/submissions/:id/review', requireAdminAuth, (req: Request, res: Response) => {
+    const id = getParam(req.params.id);
+    const body = (req.body || {}) as { decision?: string; reviewerNote?: string };
+    if (body.decision !== 'approved' && body.decision !== 'rejected') {
+      res.status(400).json({ error: 'decision phải là approved hoặc rejected.' });
+      return;
+    }
+    try {
+      const submission = v28Db.reviewBoothSubmission(id, body.decision, String(body.reviewerNote || ''));
+      invalidatePublishedWorldCache();
+      res.json({ submission });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/exhibitor/booth', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const requestedCompanyId =
+      typeof req.query.companyId === 'string' && req.query.companyId.trim()
+        ? req.query.companyId.trim()
+        : (res.locals.companyId as string | null);
+    if (!requestedCompanyId) {
+      res.status(400).json({ error: 'Thiếu companyId cho phiên làm việc.' });
+      return;
+    }
+    if (!assertExhibitorCompanyScope(res, requestedCompanyId)) return;
+
+    const company = v28Db.getCompanyById(requestedCompanyId);
+    if (!company) {
+      res.status(404).json({ error: 'Không tìm thấy doanh nghiệp.' });
+      return;
+    }
+    const assignedBoothId = (res.locals.boothId as string | null) || null;
+    const booths = v28Db.listBooths({ companyId: requestedCompanyId });
+    const booth = (assignedBoothId ? booths.find((b) => b.id === assignedBoothId) : booths[0]) || null;
+    const slots = booth
+      ? v28Db.rawDb
+          .prepare('SELECT slot_id AS slotId, product_id AS productId FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id')
+          .all(booth.id)
+      : [];
+    const maxProducts = v28Db.getCompanyMaxProducts(requestedCompanyId);
+    const activeCount = v28Db.countActiveProductsByCompany(requestedCompanyId);
+    const submissions = v28Db.listBoothSubmissions({ companyId: requestedCompanyId });
+
+    res.json({
+      company,
+      booth,
+      slots,
+      quota: {
+        max: maxProducts,
+        activeCount,
+        remaining: Math.max(0, maxProducts - activeCount),
+      },
+      submissions,
+    });
+  });
+
+  router.post('/exhibitor/booth/submit', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const companyId = (res.locals.companyId as string | null) || String((req.body as { companyId?: string })?.companyId || '');
+    const boothId = (res.locals.boothId as string | null) || String((req.body as { boothId?: string })?.boothId || '');
+    if (!companyId || !boothId) {
+      res.status(400).json({ error: 'Tài khoản chưa được gắn doanh nghiệp và gian hàng.' });
+      return;
+    }
+    if (!assertExhibitorCompanyScope(res, companyId)) return;
+
+    const body = (req.body || {}) as {
+      boothName?: string;
+      tagline?: string;
+      description?: string;
+      color?: string;
+      logoUrl?: string;
+      contactEmail?: string;
+      contactUrl?: string;
+      slotProductIds?: Array<string | null>;
+    };
+    try {
+      const submission = v28Db.createBoothSubmission({
+        companyId,
+        boothId,
+        submittedBy: String(res.locals.adminUsername || 'exhibitor'),
+        payload: {
+          boothName: typeof body.boothName === 'string' ? body.boothName : undefined,
+          tagline: typeof body.tagline === 'string' ? body.tagline : undefined,
+          description: typeof body.description === 'string' ? body.description : undefined,
+          color: typeof body.color === 'string' ? body.color : undefined,
+          logoUrl: typeof body.logoUrl === 'string' ? body.logoUrl : undefined,
+          contactEmail: typeof body.contactEmail === 'string' ? body.contactEmail : undefined,
+          contactUrl: typeof body.contactUrl === 'string' ? body.contactUrl : undefined,
+          slotProductIds: Array.isArray(body.slotProductIds) ? body.slotProductIds : undefined,
+        },
+      });
+      res.status(201).json({ submission });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  // ============================================================================
+  // PHASE 2: LIVE BACKDROP STUDIO & PER-BOOTH LIVE CONFIG
+  // ============================================================================
+  router.get('/booths/:boothId/live-config', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    if (!liveConfig) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    res.json({ liveConfig });
+  });
+
+  router.put('/booths/:boothId/live-config', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+    if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+      res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      livePlatform?: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+      liveUrl?: string;
+      liveStatus?: 'off' | 'scheduled' | 'live';
+      liveTitle?: string;
+      backdropConfig?: Record<string, unknown>;
+    };
+    try {
+      const liveConfig = v28Db.upsertBoothLiveConfig(boothId, {
+        livePlatform: body.livePlatform,
+        liveUrl: body.liveUrl,
+        liveStatus: body.liveStatus,
+        liveTitle: body.liveTitle,
+        backdropConfig: body.backdropConfig as never,
+      });
+      invalidatePublishedWorldCache();
+      res.json({ liveConfig });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/booths/:boothId/backdrop/render', requireAuthenticatedUser, async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+    try {
+      const body = (req.body || {}) as { backdropConfig?: Record<string, unknown> };
+      const updatedCfg = body.backdropConfig
+        ? v28Db.upsertBoothLiveConfig(boothId, { backdropConfig: body.backdropConfig as never })
+        : v28Db.getBoothLiveConfig(boothId)!;
+      const rendered = await renderAndPersistBoothBackdrop(
+        boothId,
+        updatedCfg.backdropConfig,
+        productImageService.getStore()
+      );
+      const liveConfig = v28Db.upsertBoothLiveConfig(boothId, { backdropImageUrl: rendered.imageUrl });
+      invalidatePublishedWorldCache();
+      res.json({ liveConfig, rendered });
+    } catch (err) {
+      res.status(getHttpStatus(err, 500)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/booths/:boothId/backdrop/download', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const cfg = v28Db.getBoothLiveConfig(boothId);
+    if (!cfg) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const ratio = req.query.ratio === '9:16' ? '9:16' : '16:9';
+    const format = req.query.format === 'png' ? 'png' : 'webp';
+    try {
+      const out = await renderBackdropBuffer(cfg.backdropConfig, { ratio, format });
+      res.setHeader('Content-Type', out.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="backdrop_${boothId}_${ratio.replace(':', 'x')}.${out.ext}"`);
+      res.send(out.buffer);
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
+  // ============================================================================
+  // PHASE 3: BOOTH LIVESTREAM ROOM & LIVE COMMENTS
+  // ============================================================================
+  router.get('/booths/:boothId/live-room', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const company = booth.companyId ? v28Db.getCompanyById(booth.companyId) : null;
+    const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    const products = booth.companyId
+      ? v28Db.listProducts({ companyId: booth.companyId, status: 'active', limit: 50 }).items
+      : [];
+    const comments = v28Db.listBoothLiveComments(boothId, 50);
+    res.json({
+      booth,
+      company: company
+        ? {
+            id: company.id,
+            name: company.name,
+            logoUrl: company.logoUrl,
+            contactUrl: company.contactUrl,
+            contactEmail: company.contactEmail,
+            contactPhone: company.contactPhone,
+          }
+        : null,
+      liveConfig,
+      products,
+      comments,
+    });
+  });
+
+  router.get('/booths/:boothId/live-comments', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const comments = v28Db.listBoothLiveComments(boothId, 50);
+    res.json({ comments });
+  });
+
+  router.post('/booths/:boothId/live-comments', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const body = (req.body || {}) as { authorName?: string; message?: string; language?: string };
+    const cleanText = (s: string) => s.replace(/<[^>]*>/g, '').trim();
+    const authorName = cleanText(String(body.authorName || ''));
+    const message = cleanText(String(body.message || ''));
+    if (!authorName || !message) {
+      res.status(400).json({ error: 'Vui lòng nhập tên và nội dung bình luận.' });
+      return;
+    }
+    try {
+      const comment = v28Db.addBoothLiveComment(boothId, {
+        authorName,
+        message,
+        language: body.language ? cleanText(String(body.language)) : 'vi-south',
+      });
+      res.status(201).json({ comment });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  // ============================================================================
+  // PHASE 4: AI LIVE 24/24 MULTILINGUAL MC
+  // ============================================================================
+  router.get('/booths/:boothId/ai-live/loop', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const lang = typeof req.query.lang === 'string' ? req.query.lang : 'vi-south';
+    try {
+      const result = await aiLiveMcService.getBoothLoop(boothId, lang);
+      res.json({ ...result, supportedLanguages: AI_LIVE_LANGUAGES });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/booths/:boothId/ai-live/ask', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const body = (req.body || {}) as { visitorName?: string; question?: string; language?: string };
+    try {
+      const result = await aiLiveMcService.askQuestion(boothId, {
+        visitorName: String(body.visitorName || 'Khách'),
+        question: String(body.question || ''),
+        language: body.language,
+        clientIp: req.ip || req.socket.remoteAddress || 'anon',
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  // ============================================================================
+  // PHASE 5: DOMAIN ONBOARDING & PENDING APPROVAL QUEUE
+  // ============================================================================
+  router.post('/onboarding/scan', requireAuthenticatedUser, async (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      domainUrl?: string;
+      companyName?: string;
+      targetCount?: number;
+      companyId?: string;
+      boothId?: string;
+    };
+    const isExhibitor = res.locals.userRole === 'exhibitor';
+    const companyId = isExhibitor ? (res.locals.exhibitorCompanyId as string) : body.companyId || null;
+    const boothId = isExhibitor ? (res.locals.exhibitorBoothId as string) : body.boothId || null;
+    try {
+      const requestRecord = await domainOnboardingService.scanDomain({
+        domainUrl: String(body.domainUrl || ''),
+        companyName: body.companyName,
+        targetCount: body.targetCount,
+        companyId,
+        boothId,
+        submittedBy: String(res.locals.adminUser || 'user'),
+      });
+      res.status(201).json({ request: requestRecord });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/admin/onboarding', requireAdminAuth, (req: Request, res: Response) => {
+    const rawStatus = typeof req.query.status === 'string' ? req.query.status : undefined;
+    const status =
+      rawStatus === 'pending_approval' || rawStatus === 'approved' || rawStatus === 'rejected'
+        ? rawStatus
+        : undefined;
+    res.json({ requests: v28Db.listDomainOnboardingRequests(status) });
+  });
+
+  router.post('/admin/onboarding/:id/approve', requireAdminAuth, (req: Request, res: Response) => {
+    const id = getParam(req.params.id);
+    const body = (req.body || {}) as { assignBoothId?: string; reviewNote?: string };
+    try {
+      const result = domainOnboardingService.approveRequest(
+        id,
+        String(res.locals.adminUser || 'admin'),
+        {
+          assignBoothId: body.assignBoothId,
+          reviewNote: body.reviewNote,
+        }
+      );
+      invalidatePublishedWorldCache();
+      res.json(result);
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/admin/onboarding/:id/reject', requireAdminAuth, (req: Request, res: Response) => {
+    const id = getParam(req.params.id);
+    const body = (req.body || {}) as { reviewNote?: string };
+    try {
+      const requestRecord = domainOnboardingService.rejectRequest(
+        id,
+        String(res.locals.adminUser || 'admin'),
+        String(body.reviewNote || 'Không đạt yêu cầu kiểm duyệt.')
+      );
+      res.json({ request: requestRecord });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
   });
 

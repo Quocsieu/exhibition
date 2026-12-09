@@ -14,6 +14,7 @@ import {
 import {
   authenticateAdminCredentials,
   checkAdminLoginAllowed,
+  issueAdminToken,
   recordAdminLoginOutcome,
   verifyAdminToken,
 } from '../middleware/adminAuth.js';
@@ -67,14 +68,40 @@ export class ExpoController {
     }
 
     const { username, password } = req.body || {};
-    const token = authenticateAdminCredentials(username, password);
+    let token = authenticateAdminCredentials(username, password);
+    let role: 'admin' | 'exhibitor' = 'admin';
+    let companyId: string | null = null;
+    let boothId: string | null = null;
+
+    if (!token && typeof username === 'string' && typeof password === 'string') {
+      const v28Db = req.app?.locals?.v28Db as
+        | {
+            authenticateCompanyAccount?: (
+              u: string,
+              p: string
+            ) => { username: string; companyId: string; boothId: string | null } | null;
+          }
+        | undefined;
+      const account = v28Db?.authenticateCompanyAccount?.(username, password) ?? null;
+      if (account) {
+        role = 'exhibitor';
+        companyId = account.companyId;
+        boothId = account.boothId;
+        token = issueAdminToken(account.username, {
+          role: 'exhibitor',
+          companyId: account.companyId,
+          boothId: account.boothId,
+        });
+      }
+    }
+
     if (!token) {
       recordAdminLoginOutcome(clientIp, false);
-      res.status(401).json({ error: 'Sai tên đăng nhập hoặc mật khẩu quản trị.' });
+      res.status(401).json({ error: 'Sai tên đăng nhập hoặc mật khẩu.' });
       return;
     }
     recordAdminLoginOutcome(clientIp, true);
-    res.json({ token, username: String(username) });
+    res.json({ token, username: String(username), role, companyId, boothId });
   };
 
   verifyAdmin = (req: Request, res: Response): void => {
@@ -87,6 +114,16 @@ export class ExpoController {
     const verified = verifyAdminToken(token);
     if (!verified.valid) {
       res.status(401).json({ authenticated: false });
+      return;
+    }
+    if (verified.role === 'exhibitor') {
+      res.json({
+        authenticated: true,
+        username: verified.username,
+        role: 'exhibitor',
+        companyId: verified.companyId ?? null,
+        boothId: verified.boothId ?? null,
+      });
       return;
     }
     res.json({ authenticated: true, username: verified.username });
