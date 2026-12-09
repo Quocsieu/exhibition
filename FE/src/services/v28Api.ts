@@ -1255,6 +1255,11 @@ export const v28Api = {
   getBoothLiveRoom: (boothId: string) =>
     v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
 
+  pulseBoothLiveRoom: (boothId: string, viewerId: string) =>
+    v28Request<{ boothId: string; viewerCount: number; comments: V28BoothLiveComment[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
+    ),
+
   listBoothLiveComments: (boothId: string) =>
     v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
 
@@ -1274,6 +1279,11 @@ export const v28Api = {
       language: AiLiveLanguage;
       items: V28AiLiveLoopItem[];
     }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  getBoothAiLiveItemAudio: (boothId: string, productId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{ audioUrl: string | null; scriptText?: string; cached: boolean }>(
+      `/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`
+    ),
 
   askBoothAiLiveMc: (
     boothId: string,
@@ -1318,6 +1328,7 @@ export const v28Api = {
       boothId: string | null;
       createdCount: number;
       skippedCount: number;
+      placementStatus?: 'placed' | 'waiting_assets' | 'catalog_only';
     }>(`/admin/onboarding/${encodeURIComponent(id)}/approve`, {
       method: 'POST',
       body: JSON.stringify(payload || {}),
@@ -2310,6 +2321,11 @@ export const v28RewardApi = {
   getBoothLiveRoom: (boothId: string) =>
     v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
 
+  pulseBoothLiveRoom: (boothId: string, viewerId: string) =>
+    v28Request<{ boothId: string; viewerCount: number; comments: V28BoothLiveComment[] }>(
+      `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
+    ),
+
   listBoothLiveComments: (boothId: string) =>
     v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
 
@@ -2329,6 +2345,11 @@ export const v28RewardApi = {
       language: AiLiveLanguage;
       items: V28AiLiveLoopItem[];
     }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  getBoothAiLiveItemAudio: (boothId: string, productId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{ audioUrl: string | null; scriptText?: string; cached: boolean }>(
+      `/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`
+    ),
 
   askBoothAiLiveMc: (
     boothId: string,

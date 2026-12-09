@@ -7,7 +7,10 @@ import {
 } from '../database/v28Database.js';
 import { crawlWebsiteForProducts, type WebsiteCrawlDeps } from './v28WebsiteCrawlerService.js';
 import type { V28AssetLifecycleCoordinator } from './v28AssetLifecycleCoordinator.js';
-import type { V28ProductAssetLifecycleService } from './v28ProductAssetLifecycleService.js';
+import {
+  isAutoAssetWorkerEnabled,
+  type V28ProductAssetLifecycleService,
+} from './v28ProductAssetLifecycleService.js';
 
 export function normalizeDomainUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
@@ -178,6 +181,7 @@ export class V28DomainOnboardingService {
     boothId: string | null;
     createdCount: number;
     skippedCount: number;
+    placementStatus: 'placed' | 'waiting_assets' | 'catalog_only';
   } {
     const reqRecord = this.db.getDomainOnboardingRequestById(requestId);
     if (!reqRecord) {
@@ -187,7 +191,15 @@ export class V28DomainOnboardingService {
       throw Object.assign(new Error(`Yêu cầu đã được xử lý (${reqRecord.status}).`), { statusCode: 409 });
     }
 
+    const targetBoothId = options?.assignBoothId || reqRecord.boothId || null;
     let companyId = reqRecord.companyId;
+    if (targetBoothId) {
+      const existingBooth = this.db.getBoothById(targetBoothId);
+      if (!existingBooth) {
+        throw Object.assign(new Error(`Gian hàng '${targetBoothId}' không tồn tại.`), { statusCode: 404 });
+      }
+    }
+
     if (!companyId) {
       const created = this.db.createCompany({
         name: reqRecord.companyName,
@@ -197,9 +209,20 @@ export class V28DomainOnboardingService {
       companyId = created.id;
     }
 
-    const targetBoothId = options?.assignBoothId || reqRecord.boothId || null;
     if (targetBoothId) {
+      const prevBooth = this.db.getBoothById(targetBoothId);
       this.db.assignBoothToCompany(targetBoothId, companyId);
+      // Enforce single-company-per-booth invariant: if booth switched owner company, clear old company's slot assignments
+      if (prevBooth?.companyId && prevBooth.companyId !== companyId) {
+        this.db.rawDb.prepare('DELETE FROM booth_slot_assignments WHERE booth_id = ?').run(targetBoothId);
+        this.db.rawDb
+          .prepare(
+            `DELETE FROM exhibition_version_booth_slots
+             WHERE booth_id = ?
+               AND version_id IN (SELECT id FROM exhibition_versions WHERE status IN ('published', 'draft'))`
+          )
+          .run(targetBoothId);
+      }
     }
 
     const maxAllowed = this.db.getCompanyMaxProducts(companyId);
@@ -245,6 +268,22 @@ export class V28DomainOnboardingService {
       }
     }
 
+    let placementStatus: 'placed' | 'waiting_assets' | 'catalog_only' = 'catalog_only';
+    if (targetBoothId && createdProductIds.length > 0) {
+      if (isAutoAssetWorkerEnabled() && this.db.hasPendingAssetJobsForProducts(createdProductIds)) {
+        this.db.enqueuePendingBoothPlacement({
+          boothId: targetBoothId,
+          companyId,
+          productIds: createdProductIds,
+          replaceExisting: false,
+        });
+        placementStatus = 'waiting_assets';
+      } else {
+        this.db.appendProductsToBooth(targetBoothId, createdProductIds);
+        placementStatus = 'placed';
+      }
+    }
+
     if (createdCount > 0 && this.assetCoordinator) {
       this.assetCoordinator.notifyNewWork();
     }
@@ -263,6 +302,7 @@ export class V28DomainOnboardingService {
       boothId: targetBoothId,
       createdCount,
       skippedCount,
+      placementStatus,
     };
   }
 

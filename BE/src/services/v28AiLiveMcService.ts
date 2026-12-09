@@ -6,14 +6,19 @@ type V28Product = ReturnType<V28CatalogDatabase['listProducts']>['items'][number
 
 export type AiLiveLanguage = 'vi-south' | 'vi-north' | 'en' | 'zh' | 'ko' | 'th';
 
-export const AI_LIVE_LANGUAGES: Array<{ code: AiLiveLanguage; label: string; speechLang: string }> = [
-  { code: 'vi-south', label: 'Tiếng Việt (Miền Nam)', speechLang: 'vi-VN' },
-  { code: 'vi-north', label: 'Tiếng Việt (Miền Bắc)', speechLang: 'vi-VN' },
-  { code: 'en', label: 'English', speechLang: 'en-US' },
-  { code: 'zh', label: '中文 (Chinese)', speechLang: 'zh-CN' },
-  { code: 'ko', label: '한국어 (Korean)', speechLang: 'ko-KR' },
-  { code: 'th', label: 'ภาษาไทย (Thai)', speechLang: 'th-TH' },
-];
+export const AI_LIVE_LANGUAGES: Array<{
+  code: AiLiveLanguage;
+  label: string;
+  speechLang: string;
+  edgeVoiceId: string;
+}> = [
+    { code: 'vi-south', label: 'Tiếng Việt (Miền Nam)', speechLang: 'vi-VN', edgeVoiceId: 'vi-VN-NamMinhNeural' },
+    { code: 'vi-north', label: 'Tiếng Việt (Miền Bắc)', speechLang: 'vi-VN', edgeVoiceId: 'vi-VN-HoaiMyNeural' },
+    { code: 'en', label: 'English', speechLang: 'en-US', edgeVoiceId: 'en-US-JennyNeural' },
+    { code: 'zh', label: '中文 (Chinese)', speechLang: 'zh-CN', edgeVoiceId: 'zh-CN-XiaoxiaoNeural' },
+    { code: 'ko', label: '한국어 (Korean)', speechLang: 'ko-KR', edgeVoiceId: 'ko-KR-SunHiNeural' },
+    { code: 'th', label: 'ภาษาไทย (Thai)', speechLang: 'th-TH', edgeVoiceId: 'th-TH-PremwadeeNeural' },
+  ];
 
 export interface AiLiveLoopItem {
   itemKey: string;
@@ -31,6 +36,51 @@ export interface AiLiveAskResult {
   audioUrl: string | null;
   commentId: string;
   matchedProductId: string | null;
+}
+
+const TRANSLATION_TARGET_MAP: Record<AiLiveLanguage, string | null> = {
+  'vi-south': null,
+  'vi-north': null,
+  en: 'en',
+  zh: 'zh-CN',
+  ko: 'ko',
+  th: 'th',
+};
+
+const translationMemoryCache = new Map<string, string>();
+
+async function translateTextFromVi(text: string, targetLang: AiLiveLanguage): Promise<string> {
+  const tl = TRANSLATION_TARGET_MAP[targetLang];
+  const clean = String(text || '').trim();
+  if (!tl || !clean || process.env.VITEST) return clean;
+
+  const cacheKey = `${tl}::${clean}`;
+  const cached = translationMemoryCache.get(cacheKey);
+  if (cached) return cached;
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=vi&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(clean)}`;
+    const res = await fetch(url, { signal: controller.signal });
+    clearTimeout(timer);
+    if (!res.ok) return clean;
+    const json = (await res.json()) as unknown;
+    if (Array.isArray(json) && Array.isArray(json[0])) {
+      const translated = (json[0] as Array<unknown>)
+        .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+        .join('')
+        .trim();
+      if (translated) {
+        if (translationMemoryCache.size > 2000) translationMemoryCache.clear();
+        translationMemoryCache.set(cacheKey, translated);
+        return translated;
+      }
+    }
+  } catch {
+    // Fallback gracefully to original text if offline
+  }
+  return clean;
 }
 
 export function normalizeAiLiveLanguage(raw?: string): AiLiveLanguage {
@@ -175,7 +225,7 @@ export class V28AiLiveMcService {
   constructor(
     private readonly db: V28CatalogDatabase,
     private readonly audioCacheService?: V28AudioCacheService
-  ) {}
+  ) { }
 
   async getBoothLoop(boothId: string, rawLang?: string): Promise<{
     boothId: string;
@@ -193,32 +243,71 @@ export class V28AiLiveMcService {
       ? this.db.listProducts({ companyId: booth.companyId, status: 'active', limit: 20 }).items
       : [];
 
+    // Translate all items in parallel when non-Vietnamese so 100% of scriptText is in target language immediately
+    const translatedProductMap = new Map<string, { name: string; description: string }>();
+    if (TRANSLATION_TARGET_MAP[language] && products.length > 0) {
+      await Promise.all(
+        products.map(async (p) => {
+          const [tName, tDesc] = await Promise.all([
+            translateTextFromVi(p.name, language),
+            p.description ? translateTextFromVi(p.description.slice(0, 140), language) : Promise.resolve(''),
+          ]);
+          translatedProductMap.set(p.id, { name: tName, description: tDesc });
+        })
+      );
+    }
+
     const items: AiLiveLoopItem[] = [];
     for (const p of products) {
-      const scriptText = buildProductLoopScript(shopName, p, language);
+      const tr = translatedProductMap.get(p.id);
+      let scriptText = tr
+        ? buildProductLoopScript(shopName, { ...p, name: tr.name, description: tr.description }, language)
+        : buildProductLoopScript(shopName, p, language);
       const hash = crypto.createHash('sha1').update(`${boothId}:${p.id}:${language}:${scriptText}`).digest('hex').slice(0, 12);
       const cacheKey = `${boothId}:${p.id}:${language}:${hash}`;
       let audioUrl = this.loopAudioCache.get(cacheKey) || null;
       let cached = Boolean(audioUrl);
 
-      if (!audioUrl && this.audioCacheService && process.env.GEMINI_API_KEY) {
+      const logicalVoiceId =
+        language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+
+      // Priority 1: Reuse existing cached/pre-generated Dual-Voice MP3 or exact language AI-Live slot audio (0ms)
+      if (!audioUrl && this.audioCacheService) {
         try {
-          const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === language);
-          const synth = await this.audioCacheService.synthesizeRealtimeCached({
-            text: scriptText,
+          const exactSlotKey = `ai_live_${language}`;
+          const existingAiLive = await this.audioCacheService.resolveAudioFirst({
             entityType: 'product',
             entityId: p.id,
-            slotKey: `ai_live_${language}`,
-            language: langMeta?.speechLang || 'vi-VN',
-            logicalVoiceId: language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined,
+            slotKey: exactSlotKey,
+            logicalVoiceId,
           });
-          if (synth?.asset?.audioUrl) {
-            audioUrl = synth.asset.audioUrl;
+          const matchedExactAiLive =
+            existingAiLive?.asset?.slotKey === exactSlotKey ? existingAiLive : null;
+          const existingProductVoice =
+            matchedExactAiLive ||
+            (logicalVoiceId
+              ? await this.audioCacheService.resolveAudioFirst({
+                entityType: 'product',
+                entityId: p.id,
+                logicalVoiceId,
+              })
+              : null);
+          const candidateTranscript = existingProductVoice?.asset?.transcript?.trim() || '';
+          const hasStaleVietnamese =
+            Boolean(TRANSLATION_TARGET_MAP[language]) &&
+            /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
+              candidateTranscript.replace(shopName, '')
+            );
+          if (existingProductVoice?.asset?.audioUrl && !hasStaleVietnamese) {
+            audioUrl = existingProductVoice.asset.audioUrl;
+            if (candidateTranscript && TRANSLATION_TARGET_MAP[language]) {
+              scriptText = candidateTranscript;
+            }
             this.loopAudioCache.set(cacheKey, audioUrl);
-            cached = Boolean(synth.cacheHit);
+            cached = true;
           }
         } catch {
-          audioUrl = null;
+          // ignore lookup errors
         }
       }
 
@@ -234,6 +323,59 @@ export class V28AiLiveMcService {
     }
 
     return { boothId, language, items };
+  }
+
+  async synthesizeLoopItemAudio(
+    boothId: string,
+    productId: string,
+    rawLang?: string
+  ): Promise<{ audioUrl: string | null; scriptText: string; cached: boolean }> {
+    const booth = this.db.getBoothById(boothId);
+    if (!booth) {
+      throw Object.assign(new Error(`Gian hàng '${boothId}' không tồn tại.`), { statusCode: 404 });
+    }
+    const product = this.db.getProductById(productId);
+    if (!product) {
+      throw Object.assign(new Error(`Sản phẩm '${productId}' không tồn tại.`), { statusCode: 404 });
+    }
+    const language = normalizeAiLiveLanguage(rawLang);
+    const company = booth.companyId ? this.db.getCompanyById(booth.companyId) : null;
+    const shopName = company?.name || booth.name;
+    let scriptText = buildProductLoopScript(shopName, product, language);
+    if (TRANSLATION_TARGET_MAP[language]) {
+      const [tName, tDesc] = await Promise.all([
+        translateTextFromVi(product.name, language),
+        product.description ? translateTextFromVi(product.description.slice(0, 140), language) : Promise.resolve(''),
+      ]);
+      scriptText = buildProductLoopScript(shopName, { ...product, name: tName, description: tDesc }, language);
+    }
+    const hash = crypto.createHash('sha1').update(`${boothId}:${product.id}:${language}:${scriptText}`).digest('hex').slice(0, 12);
+    const cacheKey = `${boothId}:${product.id}:${language}:${hash}`;
+    const memHit = this.loopAudioCache.get(cacheKey);
+    if (memHit) return { audioUrl: memHit, scriptText, cached: true };
+
+    if (!this.audioCacheService) return { audioUrl: null, scriptText, cached: false };
+    const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === language);
+    const logicalVoiceId =
+      language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+    try {
+      const synth = await this.audioCacheService.synthesizeRealtimeCached({
+        text: scriptText,
+        entityType: 'product',
+        entityId: product.id,
+        slotKey: `ai_live_${language}`,
+        language: langMeta?.speechLang || 'vi-VN',
+        logicalVoiceId,
+        voiceId: langMeta?.edgeVoiceId,
+        preferredProvider: 'edge',
+        bypassPermissionCooldown: true,
+      });
+      const url = synth?.asset?.audioUrl || null;
+      if (url) this.loopAudioCache.set(cacheKey, url);
+      return { audioUrl: url, scriptText, cached: Boolean(synth?.cacheHit) };
+    } catch {
+      return { audioUrl: null, scriptText, cached: false };
+    }
   }
 
   async askQuestion(
@@ -263,20 +405,34 @@ export class V28AiLiveMcService {
     this.askRateMap.set(rateKey, recent);
 
     const fallbackLang = normalizeAiLiveLanguage(input.language);
-    const detectedLanguage = detectVisitorLanguage(question, fallbackLang);
+    const detectedLanguage = input.language
+      ? fallbackLang
+      : detectVisitorLanguage(question, fallbackLang);
     const company = booth.companyId ? this.db.getCompanyById(booth.companyId) : null;
     const shopName = company?.name || booth.name;
     const products = booth.companyId
       ? this.db.listProducts({ companyId: booth.companyId, status: 'active', limit: 50 }).items
       : [];
 
-    const { answerText, matchedProduct } = buildGroundedAnswer(
+    const grounded = buildGroundedAnswer(
       visitorName,
       question,
       shopName,
       products,
       detectedLanguage
     );
+    const matchedProduct = grounded.matchedProduct;
+    let answerText = grounded.answerText;
+    if (TRANSLATION_TARGET_MAP[detectedLanguage] && matchedProduct) {
+      const translatedProdName = await translateTextFromVi(matchedProduct.name, detectedLanguage);
+      answerText = buildGroundedAnswer(
+        visitorName,
+        question,
+        shopName,
+        [{ ...matchedProduct, name: translatedProdName }],
+        detectedLanguage
+      ).answerText;
+    }
 
     const comment = this.db.addBoothLiveComment(boothId, {
       authorName: visitorName,
@@ -286,16 +442,25 @@ export class V28AiLiveMcService {
     });
 
     let audioUrl: string | null = null;
-    if (this.audioCacheService && process.env.GEMINI_API_KEY) {
+    if (this.audioCacheService) {
       try {
         const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === detectedLanguage);
+        const logicalVoiceId =
+          detectedLanguage === 'vi-north'
+            ? 'vi-north'
+            : detectedLanguage === 'vi-south'
+              ? 'vi-south'
+              : undefined;
         const synth = await this.audioCacheService.synthesizeRealtimeCached({
           text: answerText,
           entityType: 'faq',
           entityId: boothId,
           slotKey: `ai_live_ask_${detectedLanguage}`,
           language: langMeta?.speechLang || 'vi-VN',
-          logicalVoiceId: detectedLanguage === 'vi-north' ? 'vi-north' : detectedLanguage === 'vi-south' ? 'vi-south' : undefined,
+          logicalVoiceId,
+          voiceId: langMeta?.edgeVoiceId,
+          preferredProvider: 'edge',
+          bypassPermissionCooldown: true,
         });
         audioUrl = synth?.asset?.audioUrl || null;
       } catch {
