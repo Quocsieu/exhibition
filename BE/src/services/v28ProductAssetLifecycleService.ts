@@ -348,7 +348,8 @@ export class V28ProductAssetLifecycleService {
   getCompanyAssetProgress(companyId: string): CompanyAssetProgressSnapshot {
     const raw = this.db.rawDb;
     const activeProducts = this.db.countActiveProductsByCompany(companyId);
-    const remainingQuota = Math.max(0, MAX_PRODUCTS_PER_COMPANY - activeProducts);
+    const maxProducts = this.db.getCompanyMaxProducts(companyId);
+    const remainingQuota = Math.max(0, maxProducts - activeProducts);
 
     // Count active products of this company not assigned to any slot in latest draft version (overflow)
     const latestDraft = raw
@@ -455,7 +456,7 @@ export class V28ProductAssetLifecycleService {
 
     return {
       companyId,
-      maxProducts: MAX_PRODUCTS_PER_COMPANY,
+      maxProducts,
       activeProducts,
       remainingQuota,
       unallocatedOverflowCount,

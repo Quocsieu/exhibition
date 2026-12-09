@@ -12,6 +12,9 @@ const DynamicExhibitionPage = lazy(() =>
 const AdminV28Page = lazy(() =>
   import('./pages/AdminV28Page').then((m) => ({ default: m.AdminV28Page }))
 );
+const BoothLiveRoomPage = lazy(() =>
+  import('./pages/BoothLiveRoomPage').then((m) => ({ default: m.BoothLiveRoomPage }))
+);
 
 const RouteLoadingFallback: React.FC = () => (
   <div
@@ -40,15 +43,26 @@ const RouteLoadingFallback: React.FC = () => (
 );
 
 interface ParsedRoute {
-  view: 'expo' | 'admin' | 'admin_v28' | 'dynamic';
+  view: 'expo' | 'admin' | 'admin_v28' | 'dynamic' | 'live_room';
   adminBoothId: string | null;
   previewBoothId?: string | null;
+  liveBoothId?: string | null;
 }
 
 function parseCurrentLocation(): ParsedRoute {
   const hash = window.location.hash || '';
   const pathname = window.location.pathname || '/';
   const worldParam = new URLSearchParams(window.location.search).get('world');
+
+  // 0. Per-Booth Livestream Room (/live/:boothId, #/live/:boothId)
+  const liveHashMatch = hash.match(/^#\/?live\/([^/?#]+)\/?$/i);
+  if (liveHashMatch) {
+    return { view: 'live_room', adminBoothId: null, liveBoothId: decodeURIComponent(liveHashMatch[1]) };
+  }
+  const livePathMatch = pathname.match(/^\/live\/([^/?#]+)\/?$/i);
+  if (livePathMatch) {
+    return { view: 'live_room', adminBoothId: null, liveBoothId: decodeURIComponent(livePathMatch[1]) };
+  }
 
   // 1. Legacy V27.5 Admin Portal (/v27/admin, #/v27/admin, /admin/v27, /admin/booths, /admin/booths/:id/slots)
   const hashSlotMatch = hash.match(/^#\/?(?:v27\/)?admin\/booths\/([^/]+)(?:\/slots)?$/i);
@@ -147,7 +161,9 @@ export const App: React.FC = () => {
 
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      {route.view === 'admin_v28' ? (
+      {route.view === 'live_room' && route.liveBoothId ? (
+        <BoothLiveRoomPage boothId={route.liveBoothId} onBackToExpo={openDynamicWorld} />
+      ) : route.view === 'admin_v28' ? (
         <AdminV28Page
           onOpenDynamicWorld={openDynamicWorld}
           onOpenLegacyAdmin={() => {

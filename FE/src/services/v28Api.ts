@@ -1007,7 +1007,346 @@ export const v28Api = {
         body: JSON.stringify(payload || {}),
       }
     ),
+
+  // Multi-Shop Phase 1: Admin Exhibitor Accounts & Exhibitor Portal
+  listAdminExhibitors: () =>
+    v28Request<{
+      accounts: Array<{
+        id: string;
+        username: string;
+        companyId: string;
+        companyName?: string;
+        boothId: string | null;
+        boothName?: string | null;
+        maxProducts: number;
+        status: 'active' | 'disabled';
+        createdAt: string;
+        updatedAt: string;
+      }>;
+      booths: Array<{ id: string; name: string; companyId: string | null; companyName: string }>;
+    }>('/admin/exhibitors'),
+
+  createAdminExhibitor: (payload: {
+    companyId?: string;
+    companyName?: string;
+    category?: string;
+    boothId?: string | null;
+    username: string;
+    password: string;
+    maxProducts?: number;
+  }) =>
+    v28Request<{ account: unknown }>('/admin/exhibitors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminExhibitor: (
+    id: string,
+    payload: { status?: 'active' | 'disabled'; password?: string; boothId?: string | null; maxProducts?: number }
+  ) =>
+    v28Request<{ account: unknown }>(`/admin/exhibitors/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listAdminSubmissions: (status?: 'pending' | 'approved' | 'rejected') =>
+    v28Request<{
+      submissions: Array<{
+        id: string;
+        companyId: string;
+        companyName?: string;
+        boothId: string;
+        boothName?: string;
+        submittedBy: string;
+        status: 'pending' | 'approved' | 'rejected';
+        payload: {
+          boothName?: string;
+          tagline?: string;
+          description?: string;
+          color?: string;
+          logoUrl?: string;
+          slotProductIds?: Array<string | null>;
+        };
+        reviewerNote: string;
+        createdAt: string;
+        reviewedAt: string | null;
+      }>;
+    }>(`/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+
+  reviewAdminSubmission: (id: string, decision: 'approved' | 'rejected', reviewerNote = '') =>
+    v28Request<{ submission: unknown }>(`/admin/submissions/${encodeURIComponent(id)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reviewerNote }),
+    }),
+
+  getExhibitorBooth: (companyId?: string) =>
+    v28Request<{
+      company: V28Company;
+      booth: {
+        id: string;
+        name: string;
+        tagline: string;
+        description: string;
+        color: string;
+        logoUrl: string;
+        contactEmail: string;
+        contactUrl: string;
+      } | null;
+      slots: Array<{ slotId: string; productId: string }>;
+      quota: { max: number; activeCount: number; remaining: number };
+      submissions: Array<{
+        id: string;
+        status: 'pending' | 'approved' | 'rejected';
+        reviewerNote: string;
+        createdAt: string;
+        reviewedAt: string | null;
+      }>;
+    }>(`/exhibitor/booth${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ''}`),
+
+  submitExhibitorBooth: (payload: {
+    companyId?: string;
+    boothId?: string;
+    boothName?: string;
+    tagline?: string;
+    description?: string;
+    color?: string;
+    logoUrl?: string;
+    contactEmail?: string;
+    contactUrl?: string;
+    slotProductIds?: Array<string | null>;
+  }) =>
+    v28Request<{ submission: unknown }>('/exhibitor/booth/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 2: Live Backdrop Studio & Live Config
+  getBoothLiveConfig: (boothId: string) =>
+    v28Request<{
+      liveConfig: {
+        boothId: string;
+        companyId: string | null;
+        livePlatform: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+        liveUrl: string;
+        liveStatus: 'off' | 'scheduled' | 'live';
+        liveTitle: string;
+        backdropConfig: {
+          templateStyle: 'agri_green' | 'ocop_gold' | 'tech_blue';
+          campaignTitle: string;
+          shopName: string;
+          scheduleText: string;
+          hotline: string;
+          websiteText: string;
+          primaryColor: string;
+          accentColor: string;
+          promoTags: Array<{ label: string; price: string }>;
+          showQr: boolean;
+        };
+        backdropImageUrl: string;
+        updatedAt: string;
+      };
+    }>(`/booths/${encodeURIComponent(boothId)}/live-config`),
+
+  updateBoothLiveConfig: (
+    boothId: string,
+    payload: {
+      livePlatform?: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+      liveUrl?: string;
+      liveStatus?: 'off' | 'scheduled' | 'live';
+      liveTitle?: string;
+      backdropConfig?: Record<string, unknown>;
+    }
+  ) =>
+    v28Request<{ liveConfig: unknown }>(`/booths/${encodeURIComponent(boothId)}/live-config`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  renderBoothBackdrop: (boothId: string, backdropConfig?: Record<string, unknown>) =>
+    v28Request<{ liveConfig: { backdropImageUrl: string }; rendered: { imageUrl: string; bytes: number } }>(
+      `/booths/${encodeURIComponent(boothId)}/backdrop/render`,
+      {
+        method: 'POST',
+        body: JSON.stringify(backdropConfig ? { backdropConfig } : {}),
+      }
+    ),
+
+  // Phase 3: Booth Live Room & Comments
+  getBoothLiveRoom: (boothId: string) =>
+    v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
+
+  listBoothLiveComments: (boothId: string) =>
+    v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
+
+  postBoothLiveComment: (
+    boothId: string,
+    payload: { authorName: string; message: string; language?: string }
+  ) =>
+    v28Request<{ comment: V28BoothLiveComment }>(`/booths/${encodeURIComponent(boothId)}/live-comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 4: AI Live 24/24 Multilingual MC
+  getBoothAiLiveLoop: (boothId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{
+      boothId: string;
+      language: AiLiveLanguage;
+      items: V28AiLiveLoopItem[];
+    }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  askBoothAiLiveMc: (
+    boothId: string,
+    payload: { visitorName: string; question: string; language?: AiLiveLanguage }
+  ) =>
+    v28Request<{
+      answerText: string;
+      detectedLanguage: AiLiveLanguage;
+      audioUrl: string | null;
+      commentId: string;
+      matchedProductId: string | null;
+    }>(`/booths/${encodeURIComponent(boothId)}/ai-live/ask`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 5: Domain Onboarding & Pending Approval Queue
+  scanDomainOnboarding: (payload: {
+    domainUrl: string;
+    companyName?: string;
+    targetCount?: number;
+    companyId?: string;
+    boothId?: string;
+  }) =>
+    v28Request<{ request: V28DomainOnboardingRequest }>('/onboarding/scan', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  listDomainOnboarding: (status?: 'pending_approval' | 'approved' | 'rejected') =>
+    v28Request<{ requests: V28DomainOnboardingRequest[] }>(
+      `/admin/onboarding${status ? `?status=${encodeURIComponent(status)}` : ''}`
+    ),
+
+  approveDomainOnboarding: (
+    id: string,
+    payload?: { assignBoothId?: string; reviewNote?: string }
+  ) =>
+    v28Request<{
+      request: V28DomainOnboardingRequest;
+      companyId: string;
+      boothId: string | null;
+      createdCount: number;
+      skippedCount: number;
+    }>(`/admin/onboarding/${encodeURIComponent(id)}/approve`, {
+      method: 'POST',
+      body: JSON.stringify(payload || {}),
+    }),
+
+  rejectDomainOnboarding: (id: string, reviewNote: string) =>
+    v28Request<{ request: V28DomainOnboardingRequest }>(
+      `/admin/onboarding/${encodeURIComponent(id)}/reject`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ reviewNote }),
+      }
+    ),
 };
+
+export interface V28DomainOnboardingRequest {
+  id: string;
+  domainUrl: string;
+  companyName: string;
+  companyIntro: string;
+  companyId: string | null;
+  boothId: string | null;
+  submittedBy: string;
+  requestedProductsCount: number;
+  extractedProducts: Array<{
+    name: string;
+    sku: string;
+    price: number;
+    currency: string;
+    description: string;
+    images: string[];
+    sourceUrl: string;
+  }>;
+  status: 'pending_approval' | 'approved' | 'rejected';
+  reviewNote: string;
+  reviewedBy: string | null;
+  reviewedAt: string | null;
+  createdAt: string;
+}
+
+export type AiLiveLanguage = 'vi-south' | 'vi-north' | 'en' | 'zh' | 'ko' | 'th';
+
+export interface V28AiLiveLoopItem {
+  itemKey: string;
+  productId: string | null;
+  productName: string;
+  scriptText: string;
+  language: AiLiveLanguage;
+  audioUrl: string | null;
+  cached: boolean;
+}
+
+export interface V28BoothLiveComment {
+  id: string;
+  boothId: string;
+  authorName: string;
+  message: string;
+  replyText: string | null;
+  language: string;
+  createdAt: string;
+}
+
+export interface V28BoothLiveRoomData {
+  booth: {
+    id: string;
+    name: string;
+    tagline: string;
+    description: string;
+    category: string;
+    color: string;
+    logoUrl?: string;
+    contactUrl?: string;
+    contactEmail?: string;
+    contactPhone?: string;
+    companyId: string | null;
+  };
+  company: {
+    id: string;
+    name: string;
+    logoUrl: string;
+    contactUrl: string;
+    contactEmail: string;
+    contactPhone: string;
+  } | null;
+  liveConfig: {
+    boothId: string;
+    companyId: string | null;
+    livePlatform: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+    liveUrl: string;
+    liveStatus: 'off' | 'scheduled' | 'live';
+    liveTitle: string;
+    backdropConfig: {
+      templateStyle: 'agri_green' | 'ocop_gold' | 'tech_blue';
+      campaignTitle: string;
+      shopName: string;
+      scheduleText: string;
+      hotline: string;
+      websiteText: string;
+      primaryColor: string;
+      accentColor: string;
+      promoTags: Array<{ label: string; price: string }>;
+      showQr: boolean;
+    };
+    backdropImageUrl: string;
+    updatedAt: string;
+  } | null;
+  products: V28Product[];
+  comments: V28BoothLiveComment[];
+}
 
 export interface V28AssetProgressStatusBreakdown {
   pending: number;
@@ -1284,6 +1623,14 @@ export interface V28BoothPlacementView {
   placementStatus: string;
   slots: Array<{ slotId: string; product: V28Product | null }>;
   assignedSlotCount: number;
+  liveConfig?: {
+    livePlatform: string;
+    liveStatus: string;
+    liveTitle: string;
+    liveUrl: string;
+    backdropImageUrl: string;
+    promoTags?: Array<{ label: string; price: string }>;
+  } | null;
 }
 
 export interface V28ExhibitionVersionDetail {
@@ -1713,6 +2060,208 @@ export const v28RewardApi = {
         body: JSON.stringify(payload || {}),
       }
     ),
+
+  // Multi-Shop Phase 1: Admin Exhibitor Accounts & Exhibitor Portal
+  listAdminExhibitors: () =>
+    v28Request<{
+      accounts: Array<{
+        id: string;
+        username: string;
+        companyId: string;
+        companyName?: string;
+        boothId: string | null;
+        boothName?: string | null;
+        maxProducts: number;
+        status: 'active' | 'disabled';
+        createdAt: string;
+        updatedAt: string;
+      }>;
+      booths: Array<{ id: string; name: string; companyId: string | null; companyName: string }>;
+    }>('/admin/exhibitors'),
+
+  createAdminExhibitor: (payload: {
+    companyId?: string;
+    companyName?: string;
+    category?: string;
+    boothId?: string | null;
+    username: string;
+    password: string;
+    maxProducts?: number;
+  }) =>
+    v28Request<{ account: unknown }>('/admin/exhibitors', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  updateAdminExhibitor: (
+    id: string,
+    payload: { status?: 'active' | 'disabled'; password?: string; boothId?: string | null; maxProducts?: number }
+  ) =>
+    v28Request<{ account: unknown }>(`/admin/exhibitors/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+
+  listAdminSubmissions: (status?: 'pending' | 'approved' | 'rejected') =>
+    v28Request<{
+      submissions: Array<{
+        id: string;
+        companyId: string;
+        companyName?: string;
+        boothId: string;
+        boothName?: string;
+        submittedBy: string;
+        status: 'pending' | 'approved' | 'rejected';
+        payload: {
+          boothName?: string;
+          tagline?: string;
+          description?: string;
+          color?: string;
+          logoUrl?: string;
+          slotProductIds?: Array<string | null>;
+        };
+        reviewerNote: string;
+        createdAt: string;
+        reviewedAt: string | null;
+      }>;
+    }>(`/admin/submissions${status ? `?status=${encodeURIComponent(status)}` : ''}`),
+
+  reviewAdminSubmission: (id: string, decision: 'approved' | 'rejected', reviewerNote = '') =>
+    v28Request<{ submission: unknown }>(`/admin/submissions/${encodeURIComponent(id)}/review`, {
+      method: 'POST',
+      body: JSON.stringify({ decision, reviewerNote }),
+    }),
+
+  getExhibitorBooth: (companyId?: string) =>
+    v28Request<{
+      company: V28Company;
+      booth: {
+        id: string;
+        name: string;
+        tagline: string;
+        description: string;
+        color: string;
+        logoUrl: string;
+        contactEmail: string;
+        contactUrl: string;
+      } | null;
+      slots: Array<{ slotId: string; productId: string }>;
+      quota: { max: number; activeCount: number; remaining: number };
+      submissions: Array<{
+        id: string;
+        status: 'pending' | 'approved' | 'rejected';
+        reviewerNote: string;
+        createdAt: string;
+        reviewedAt: string | null;
+      }>;
+    }>(`/exhibitor/booth${companyId ? `?companyId=${encodeURIComponent(companyId)}` : ''}`),
+
+  submitExhibitorBooth: (payload: {
+    companyId?: string;
+    boothId?: string;
+    boothName?: string;
+    tagline?: string;
+    description?: string;
+    color?: string;
+    logoUrl?: string;
+    contactEmail?: string;
+    contactUrl?: string;
+    slotProductIds?: Array<string | null>;
+  }) =>
+    v28Request<{ submission: unknown }>('/exhibitor/booth/submit', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 2: Live Backdrop Studio & Live Config
+  getBoothLiveConfig: (boothId: string) =>
+    v28Request<{
+      liveConfig: {
+        boothId: string;
+        companyId: string | null;
+        livePlatform: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+        liveUrl: string;
+        liveStatus: 'off' | 'scheduled' | 'live';
+        liveTitle: string;
+        backdropConfig: {
+          templateStyle: 'agri_green' | 'ocop_gold' | 'tech_blue';
+          campaignTitle: string;
+          shopName: string;
+          scheduleText: string;
+          hotline: string;
+          websiteText: string;
+          primaryColor: string;
+          accentColor: string;
+          promoTags: Array<{ label: string; price: string }>;
+          showQr: boolean;
+        };
+        backdropImageUrl: string;
+        updatedAt: string;
+      };
+    }>(`/booths/${encodeURIComponent(boothId)}/live-config`),
+
+  updateBoothLiveConfig: (
+    boothId: string,
+    payload: {
+      livePlatform?: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
+      liveUrl?: string;
+      liveStatus?: 'off' | 'scheduled' | 'live';
+      liveTitle?: string;
+      backdropConfig?: Record<string, unknown>;
+    }
+  ) =>
+    v28Request<{ liveConfig: unknown }>(`/booths/${encodeURIComponent(boothId)}/live-config`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  renderBoothBackdrop: (boothId: string, backdropConfig?: Record<string, unknown>) =>
+    v28Request<{ liveConfig: { backdropImageUrl: string }; rendered: { imageUrl: string; bytes: number } }>(
+      `/booths/${encodeURIComponent(boothId)}/backdrop/render`,
+      {
+        method: 'POST',
+        body: JSON.stringify(backdropConfig ? { backdropConfig } : {}),
+      }
+    ),
+
+  // Phase 3: Booth Live Room & Comments
+  getBoothLiveRoom: (boothId: string) =>
+    v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
+
+  listBoothLiveComments: (boothId: string) =>
+    v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
+
+  postBoothLiveComment: (
+    boothId: string,
+    payload: { authorName: string; message: string; language?: string }
+  ) =>
+    v28Request<{ comment: V28BoothLiveComment }>(`/booths/${encodeURIComponent(boothId)}/live-comments`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  // Phase 4: AI Live 24/24 Multilingual MC
+  getBoothAiLiveLoop: (boothId: string, lang: AiLiveLanguage = 'vi-south') =>
+    v28Request<{
+      boothId: string;
+      language: AiLiveLanguage;
+      items: V28AiLiveLoopItem[];
+    }>(`/booths/${encodeURIComponent(boothId)}/ai-live/loop?lang=${encodeURIComponent(lang)}`),
+
+  askBoothAiLiveMc: (
+    boothId: string,
+    payload: { visitorName: string; question: string; language?: AiLiveLanguage }
+  ) =>
+    v28Request<{
+      answerText: string;
+      detectedLanguage: AiLiveLanguage;
+      audioUrl: string | null;
+      commentId: string;
+      matchedProductId: string | null;
+    }>(`/booths/${encodeURIComponent(boothId)}/ai-live/ask`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };
 
 export interface V28AssetProgressStatusBreakdown {

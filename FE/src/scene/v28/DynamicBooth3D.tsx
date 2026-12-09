@@ -83,6 +83,86 @@ const SIGN_FAV_BACK_GEOM = (() => {
 })();
 
 const FOCUS_RING_GEOM = new THREE.RingGeometry(0.55, 0.72, 24);
+const STANDEE_BASE_GEOM = new THREE.BoxGeometry(0.86, 0.06, 0.36);
+const STANDEE_FRAME_GEOM = new THREE.BoxGeometry(0.76, 1.38, 0.05);
+const STANDEE_SCREEN_GEOM = new THREE.PlaneGeometry(0.68, 1.24);
+
+function createStandeeLiveTexture(
+  shopName: string,
+  livePlatform: string,
+  liveStatus: string,
+  liveTitle: string
+): THREE.CanvasTexture {
+  const w = 360;
+  const h = 640;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const isLive = liveStatus === 'live';
+    const grad = ctx.createLinearGradient(0, 0, 0, h);
+    grad.addColorStop(0, isLive ? '#14532d' : '#0f172a');
+    grad.addColorStop(0.55, '#1e293b');
+    grad.addColorStop(1, '#020617');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    ctx.strokeStyle = isLive ? '#ef4444' : '#38bdf8';
+    ctx.lineWidth = 6;
+    ctx.strokeRect(8, 8, w - 16, h - 16);
+
+    // Top LIVE / 24-7 pill
+    ctx.fillStyle = isLive ? '#dc2626' : '#0284c7';
+    ctx.beginPath();
+    ctx.roundRect(70, 34, w - 140, 44, 22);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 22px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isLive ? '● ĐANG LIVE' : 'LIVE ROOM 24/7', w / 2, 57);
+
+    // Platform badge
+    const platLabel =
+      livePlatform === 'facebook'
+        ? 'FACEBOOK LIVE'
+        : livePlatform === 'tiktok'
+          ? 'TIKTOK STUDIO'
+          : livePlatform === 'hls'
+            ? 'HLS STREAM'
+            : 'AI LIVE MC';
+    ctx.fillStyle = '#fbbf24';
+    ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(platLabel, w / 2, 118);
+
+    // Shop name
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 28px "Segoe UI", system-ui, sans-serif';
+    const safeShop = (shopName || 'GIAN HÀNG').slice(0, 20);
+    ctx.fillText(safeShop, w / 2, 230);
+
+    // Title
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
+    const safeTitle = (liveTitle || 'Xem sản phẩm & Tương tác trực tiếp').slice(0, 26);
+    ctx.fillText(safeTitle, w / 2, 290);
+
+    // CTA button
+    ctx.fillStyle = '#f59e0b';
+    ctx.beginPath();
+    ctx.roundRect(44, h - 120, w - 88, 62, 16);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '900 22px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('VÀO PHÒNG LIVE →', w / 2, h - 89);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 const STAND_BASE_MAT = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.38, metalness: 0.28 });
 const STAND_STRUT_MAT = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.35 });
@@ -813,6 +893,7 @@ export interface DynamicBooth3DProps {
   onSelectProduct: (booth: V28BoothPlacementView, product: V28Product, slotId: string) => void;
   onToggleFavorite?: (booth: V28BoothPlacementView) => void;
   onClickNpc?: (booth: V28BoothPlacementView) => void;
+  onOpenLiveRoom?: (booth: V28BoothPlacementView) => void;
 }
 
 export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
@@ -829,6 +910,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     onSelectProduct,
     onToggleFavorite,
     onClickNpc,
+    onOpenLiveRoom,
   }) => {
     const [favHovered, setFavHovered] = useState(false);
     const [modelGroup, setModelGroup] = useState<THREE.Group | null>(() => {
@@ -890,6 +972,36 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       if (!showSign) return null;
       return getSignFavoriteTexture(isFavorite, favHovered);
     }, [isFavorite, favHovered, showSign]);
+
+    const livePlatform = booth.liveConfig?.livePlatform || 'off';
+    const liveStatus = booth.liveConfig?.liveStatus || 'off';
+    const liveTitle = booth.liveConfig?.liveTitle || '';
+    const standeeKey = `standee::${booth.boothId}::${booth.companyName}::${livePlatform}::${liveStatus}::${liveTitle}`;
+    const standeeTexture = useMemo(() => {
+      if (lodTier === 2) return null;
+      return getCachedSignTexture(standeeKey, () =>
+        createStandeeLiveTexture(booth.companyName || booth.boothName, livePlatform, liveStatus, liveTitle)
+      );
+    }, [lodTier, standeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle]);
+
+    useEffect(() => {
+      if (lodTier === 2) return;
+      retainSignTexture(standeeKey);
+      return () => releaseSignTexture(standeeKey);
+    }, [lodTier, standeeKey]);
+
+    const handleStandeeClick = useCallback(
+      (e: { stopPropagation: () => void }) => {
+        e.stopPropagation();
+        if (onOpenLiveRoom) {
+          onOpenLiveRoom(booth);
+          return;
+        }
+        window.history.pushState({}, '', `/live/${encodeURIComponent(booth.boothId)}`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      },
+      [booth, onOpenLiveRoom]
+    );
 
     // Only cast shadows on Ring 0 near booths to avoid redundant shadow-map draw calls on distant shells
     useEffect(() => {
@@ -1009,6 +1121,31 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               opacity={isFocused ? 0.95 : 0.55}
             />
           </mesh>
+        )}
+
+        {/* Phase 3: Clickable 3D Livestream Standee / LED Screen (Ring 0 & Ring 1) */}
+        {lodTier !== 2 && standeeTexture && (
+          <group
+            name={`booth-live-standee-${booth.boothId}`}
+            position={[-(booth.footprintWidth / 2 + 0.15), 0, booth.footprintDepth / 2 + 0.35]}
+            rotation={[0, 0.22, 0]}
+            scale={[instanceScale, instanceScale, instanceScale]}
+            onClick={handleStandeeClick}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'auto';
+            }}
+          >
+            <mesh position={[0, 0.03, 0]} geometry={STANDEE_BASE_GEOM} material={STAND_BASE_MAT} />
+            <mesh position={[0, 0.75, 0]} geometry={STANDEE_FRAME_GEOM} material={STAND_BASE_MAT} />
+            <mesh position={[0, 0.75, 0.028]} geometry={STANDEE_SCREEN_GEOM}>
+              <meshBasicMaterial map={standeeTexture} toneMapped={false} />
+            </mesh>
+          </group>
         )}
 
         {/* 6 Archetype-Aligned Product Display Slots (Mounted in the SAME instanceScale group as GLB so every stand rests flush on its real counter/podium/shelf/niche!) */}

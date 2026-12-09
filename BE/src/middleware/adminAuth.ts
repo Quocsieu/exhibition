@@ -132,16 +132,39 @@ export function resetAdminLoginRateLimitForTests(): void {
   failedLoginBuckets.clear();
 }
 
-export function issueAdminToken(username: string): string {
+export type AuthUserRole = 'admin' | 'exhibitor';
+
+export interface IssueTokenOptions {
+  role?: AuthUserRole;
+  companyId?: string | null;
+  boothId?: string | null;
+}
+
+export interface VerifiedAuthToken {
+  valid: boolean;
+  username?: string;
+  role?: AuthUserRole;
+  companyId?: string | null;
+  boothId?: string | null;
+}
+
+export function issueAdminToken(username: string, opts?: IssueTokenOptions): string {
   const exp = resolveAdminTokenExpiry();
-  const payload = Buffer.from(JSON.stringify({ sub: username, role: 'admin', exp })).toString(
-    'base64url'
-  );
+  const role: AuthUserRole = opts?.role === 'exhibitor' ? 'exhibitor' : 'admin';
+  const payload = Buffer.from(
+    JSON.stringify({
+      sub: username,
+      role,
+      companyId: role === 'exhibitor' ? (opts?.companyId ?? null) : null,
+      boothId: role === 'exhibitor' ? (opts?.boothId ?? null) : null,
+      exp,
+    })
+  ).toString('base64url');
   const sig = crypto.createHmac('sha256', getSigningSecret()).update(payload).digest('base64url');
   return `${payload}.${sig}`;
 }
 
-export function verifyAdminToken(token: string): { valid: boolean; username?: string } {
+export function verifyAdminToken(token: string): VerifiedAuthToken {
   if (typeof token !== 'string' || token.length < 16 || token.length > 1024) {
     return { valid: false };
   }
@@ -163,13 +186,20 @@ export function verifyAdminToken(token: string): { valid: boolean; username?: st
     const decoded = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8')) as {
       sub?: unknown;
       role?: unknown;
+      companyId?: unknown;
+      boothId?: unknown;
       exp?: unknown;
     };
+    const role: AuthUserRole | null =
+      decoded.role === 'admin' ? 'admin' : decoded.role === 'exhibitor' ? 'exhibitor' : null;
     if (
-      decoded.role !== 'admin' ||
+      !role ||
       typeof decoded.sub !== 'string' ||
       decoded.sub.trim().length === 0
     ) {
+      return { valid: false };
+    }
+    if (role === 'exhibitor' && (typeof decoded.companyId !== 'string' || !decoded.companyId.trim())) {
       return { valid: false };
     }
     if (decoded.exp !== null && decoded.exp !== undefined) {
@@ -177,7 +207,13 @@ export function verifyAdminToken(token: string): { valid: boolean; username?: st
         return { valid: false };
       }
     }
-    return { valid: true, username: decoded.sub };
+    return {
+      valid: true,
+      username: decoded.sub,
+      role,
+      companyId: typeof decoded.companyId === 'string' ? decoded.companyId : null,
+      boothId: typeof decoded.boothId === 'string' ? decoded.boothId : null,
+    };
   } catch {
     return { valid: false };
   }
@@ -187,7 +223,8 @@ export function isRequestAuthenticatedAdmin(req: Request): boolean {
   const authHeader = req.headers.authorization;
   if (!authHeader || !authHeader.startsWith('Bearer ')) return false;
   const token = authHeader.slice('Bearer '.length).trim();
-  return verifyAdminToken(token).valid;
+  const verified = verifyAdminToken(token);
+  return verified.valid && verified.role === 'admin';
 }
 
 export function requireAdminAuth(req: Request, res: Response, next: NextFunction): void {
@@ -203,9 +240,45 @@ export function requireAdminAuth(req: Request, res: Response, next: NextFunction
     res.status(401).json({ error: 'Phiên đăng nhập quản trị không hợp lệ hoặc đã hết hạn.' });
     return;
   }
+  if (verified.role !== 'admin') {
+    res.status(403).json({ error: 'Chỉ Admin tổng mới có quyền thực hiện thao tác này.' });
+    return;
+  }
 
   res.locals.adminUsername = verified.username || 'admin';
+  res.locals.userRole = 'admin';
   next();
+}
+
+export function requireAuthenticatedUser(req: Request, res: Response, next: NextFunction): void {
+  const authHeader = req.headers.authorization;
+  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    res.status(401).json({ error: 'Yêu cầu đăng nhập (Missing Bearer token).' });
+    return;
+  }
+
+  const token = authHeader.slice('Bearer '.length).trim();
+  const verified = verifyAdminToken(token);
+  if (!verified.valid) {
+    res.status(401).json({ error: 'Phiên đăng nhập không hợp lệ hoặc đã hết hạn.' });
+    return;
+  }
+
+  res.locals.adminUsername = verified.username || 'user';
+  res.locals.userRole = verified.role || 'admin';
+  res.locals.companyId = verified.companyId ?? null;
+  res.locals.boothId = verified.boothId ?? null;
+  next();
+}
+
+export function assertExhibitorCompanyScope(res: Response, targetCompanyId: string): boolean {
+  if (res.locals.userRole === 'exhibitor') {
+    if (!res.locals.companyId || res.locals.companyId !== targetCompanyId) {
+      res.status(403).json({ error: 'Tài khoản doanh nghiệp chỉ được thao tác trên gian hàng và sản phẩm của mình.' });
+      return false;
+    }
+  }
+  return true;
 }
 
 export function authenticateAdminCredentials(username?: unknown, password?: unknown): string | null {

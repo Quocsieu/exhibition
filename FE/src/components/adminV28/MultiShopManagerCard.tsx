@@ -1,0 +1,543 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { v28Api, type V28Product } from '../../services/v28Api';
+import { LiveBackdropStudio } from './LiveBackdropStudio';
+import { DomainOnboardingPanel } from './DomainOnboardingPanel';
+
+export const AdminMultiShopView: React.FC<{
+  onWorldUpdated?: () => void;
+}> = ({ onWorldUpdated }) => {
+  const [accounts, setAccounts] = useState<
+    Array<{
+      id: string;
+      username: string;
+      companyId: string;
+      companyName?: string;
+      boothId: string | null;
+      boothName?: string | null;
+      maxProducts: number;
+      status: 'active' | 'disabled';
+    }>
+  >([]);
+  const [booths, setBooths] = useState<Array<{ id: string; name: string; companyId: string | null; companyName: string }>>([]);
+  const [submissions, setSubmissions] = useState<
+    Array<{
+      id: string;
+      companyId: string;
+      companyName?: string;
+      boothId: string;
+      boothName?: string;
+      submittedBy: string;
+      status: 'pending' | 'approved' | 'rejected';
+      payload: { boothName?: string; tagline?: string; slotProductIds?: Array<string | null> };
+      reviewerNote: string;
+      createdAt: string;
+    }>
+  >([]);
+  const [companyName, setCompanyName] = useState('');
+  const [category, setCategory] = useState('Đặc sản & Nông sản');
+  const [boothId, setBoothId] = useState('');
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [maxProducts, setMaxProducts] = useState(50);
+  const [loading, setLoading] = useState(false);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+
+  const loadData = useCallback(async () => {
+    try {
+      const [exRes, subRes] = await Promise.all([
+        v28Api.listAdminExhibitors(),
+        v28Api.listAdminSubmissions(),
+      ]);
+      setAccounts(exRes.accounts || []);
+      setBooths(exRes.booths || []);
+      setSubmissions(subRes.submissions || []);
+    } catch (e) {
+      setErr((e as Error).message || 'Không tải được dữ liệu Multi-Shop.');
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadData();
+  }, [loadData]);
+
+  const handleCreate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setLoading(true);
+    setMsg('');
+    setErr('');
+    try {
+      await v28Api.createAdminExhibitor({
+        companyName: companyName.trim(),
+        category: category.trim(),
+        boothId: boothId || null,
+        username: username.trim(),
+        password,
+        maxProducts,
+      });
+      setMsg(`Đã tạo tài khoản '${username.trim()}' (tối đa ${maxProducts} sản phẩm).`);
+      setCompanyName('');
+      setUsername('');
+      setPassword('');
+      await loadData();
+      onWorldUpdated?.();
+    } catch (e2) {
+      setErr((e2 as Error).message || 'Tạo tài khoản thất bại.');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleToggleAccount = async (id: string, current: 'active' | 'disabled') => {
+    setErr('');
+    try {
+      await v28Api.updateAdminExhibitor(id, { status: current === 'active' ? 'disabled' : 'active' });
+      await loadData();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  const handleReview = async (id: string, decision: 'approved' | 'rejected') => {
+    setErr('');
+    setMsg('');
+    try {
+      await v28Api.reviewAdminSubmission(id, decision);
+      setMsg(decision === 'approved' ? 'Đã duyệt và cập nhật gian hàng lên triển lãm.' : 'Đã từ chối yêu cầu.');
+      await loadData();
+      onWorldUpdated?.();
+    } catch (e) {
+      setErr((e as Error).message);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {msg && (
+        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: 13 }}>
+          {msg}
+        </div>
+      )}
+      {err && (
+        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#fef2f2', color: '#991b1b', fontSize: 13 }}>
+          {err}
+        </div>
+      )}
+
+      <form
+        onSubmit={handleCreate}
+        style={{
+          background: '#fff',
+          borderRadius: 14,
+          padding: 18,
+          border: '1px solid #e2e8f0',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+          gap: 12,
+        }}
+      >
+        <div style={{ gridColumn: '1 / -1', fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
+          Cấp Gian hàng & Tài khoản Doanh nghiệp (Quota mặc định 50 SP)
+        </div>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Tên doanh nghiệp *
+          <input
+            value={companyName}
+            onChange={(e) => setCompanyName(e.target.value)}
+            required
+            placeholder="VD: Đặc sản Vân Sơn"
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Ngành hàng
+          <input
+            value={category}
+            onChange={(e) => setCategory(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Gán gian hàng 3D
+          <select
+            value={boothId}
+            onChange={(e) => setBoothId(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          >
+            <option value="">-- Chưa gán gian --</option>
+            {booths.map((b) => (
+              <option key={b.id} value={b.id}>
+                {b.name} ({b.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Tên đăng nhập *
+          <input
+            value={username}
+            onChange={(e) => setUsername(e.target.value)}
+            required
+            minLength={3}
+            placeholder="shop_vanson"
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Mật khẩu * (tối thiểu 6 ký tự)
+          <input
+            type="password"
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            minLength={6}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Giới hạn sản phẩm
+          <input
+            type="number"
+            min={1}
+            max={300}
+            value={maxProducts}
+            onChange={(e) => setMaxProducts(Number(e.target.value) || 50)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end' }}>
+          <button type="submit" disabled={loading} className="v28-btn v28-btn--primary">
+            {loading ? 'Đang tạo...' : '+ Cấp tài khoản doanh nghiệp'}
+          </button>
+        </div>
+      </form>
+
+      <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0' }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>
+          Danh sách Tài khoản Doanh nghiệp ({accounts.length})
+        </div>
+        {accounts.length === 0 ? (
+          <div style={{ fontSize: 13, color: '#64748b' }}>Chưa có tài khoản doanh nghiệp nào.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {accounts.map((acc) => (
+              <div
+                key={acc.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ fontSize: 13 }}>
+                  <strong>{acc.username}</strong> — {acc.companyName || acc.companyId} · Gian:{' '}
+                  <strong>{acc.boothName || acc.boothId || 'Chưa gán'}</strong> · Quota:{' '}
+                  <strong>{acc.maxProducts} SP</strong>
+                </div>
+                <button
+                  type="button"
+                  className="v28-btn v28-btn--secondary"
+                  onClick={() => void handleToggleAccount(acc.id, acc.status)}
+                >
+                  {acc.status === 'active' ? 'Đang bật (Khóa)' : 'Đã khóa (Mở lại)'}
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0' }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>
+          Yêu cầu duyệt cập nhật Gian hàng ({submissions.filter((s) => s.status === 'pending').length} chờ duyệt)
+        </div>
+        {submissions.length === 0 ? (
+          <div style={{ fontSize: 13, color: '#64748b' }}>Chưa có yêu cầu duyệt nào.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {submissions.map((sub) => (
+              <div
+                key={sub.id}
+                style={{
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  flexWrap: 'wrap',
+                  gap: 8,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <div style={{ fontSize: 13 }}>
+                  <strong>{sub.payload.boothName || sub.boothName || sub.boothId}</strong> ({sub.companyName || sub.companyId}) ·{' '}
+                  <span>Trạng thái: <strong>{sub.status}</strong></span> · Slots:{' '}
+                  {Array.isArray(sub.payload.slotProductIds) ? sub.payload.slotProductIds.filter(Boolean).length : 0}/6
+                </div>
+                {sub.status === 'pending' && (
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      type="button"
+                      className="v28-btn v28-btn--primary"
+                      onClick={() => void handleReview(sub.id, 'approved')}
+                    >
+                      Duyệt & Cập nhật gian
+                    </button>
+                    <button
+                      type="button"
+                      className="v28-btn v28-btn--secondary"
+                      onClick={() => void handleReview(sub.id, 'rejected')}
+                    >
+                      Từ chối
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <DomainOnboardingPanel mode="admin" onApproved={onWorldUpdated} />
+    </div>
+  );
+};
+
+export const ExhibitorPortalView: React.FC<{
+  companyId: string;
+  onOpenCatalog: () => void;
+}> = ({ companyId, onOpenCatalog }) => {
+  const [boothName, setBoothName] = useState('');
+  const [tagline, setTagline] = useState('');
+  const [description, setDescription] = useState('');
+  const [color, setColor] = useState('#0ea5e9');
+  const [logoUrl, setLogoUrl] = useState('');
+  const [boothId, setBoothId] = useState('');
+  const [quota, setQuota] = useState({ max: 50, activeCount: 0, remaining: 50 });
+  const [products, setProducts] = useState<V28Product[]>([]);
+  const [slots, setSlots] = useState<Array<string | null>>([null, null, null, null, null, null]);
+  const [submissions, setSubmissions] = useState<
+    Array<{ id: string; status: string; createdAt: string; reviewerNote: string }>
+  >([]);
+  const [msg, setMsg] = useState('');
+  const [err, setErr] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const loadBooth = useCallback(async () => {
+    try {
+      const [res, prodRes] = await Promise.all([
+        v28Api.getExhibitorBooth(companyId),
+        v28Api.listProducts({ companyId, status: 'active', limit: 50 }),
+      ]);
+      if (res.booth) {
+        setBoothId(res.booth.id);
+        setBoothName(res.booth.name);
+        setTagline(res.booth.tagline);
+        setDescription(res.booth.description);
+        setColor(res.booth.color || '#0ea5e9');
+        setLogoUrl(res.booth.logoUrl || '');
+      }
+      setQuota(res.quota);
+      setProducts(prodRes.items || []);
+      const nextSlots: Array<string | null> = [null, null, null, null, null, null];
+      for (const s of res.slots || []) {
+        const m = /^slot-(\d+)$/.exec(s.slotId);
+        if (m) {
+          const idx = Number(m[1]) - 1;
+          if (idx >= 0 && idx < 6) nextSlots[idx] = s.productId;
+        }
+      }
+      setSlots(nextSlots);
+      setSubmissions(res.submissions || []);
+    } catch (e) {
+      setErr((e as Error).message || 'Không tải được thông tin gian hàng.');
+    }
+  }, [companyId]);
+
+  useEffect(() => {
+    void loadBooth();
+  }, [loadBooth]);
+
+  const handleSubmitBooth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!boothId) return;
+    setSubmitting(true);
+    setMsg('');
+    setErr('');
+    try {
+      await v28Api.submitExhibitorBooth({
+        companyId,
+        boothId,
+        boothName,
+        tagline,
+        description,
+        color,
+        logoUrl,
+        slotProductIds: slots,
+      });
+      setMsg('Đã gửi yêu cầu cập nhật gian hàng lên Admin để duyệt.');
+      await loadBooth();
+    } catch (e2) {
+      setErr((e2 as Error).message || 'Gửi yêu cầu thất bại.');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      <div
+        style={{
+          background: '#fff',
+          borderRadius: 14,
+          padding: 18,
+          border: '1px solid #e2e8f0',
+          display: 'flex',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+          flexWrap: 'wrap',
+          gap: 10,
+        }}
+      >
+        <div>
+          <div style={{ fontWeight: 700, fontSize: 16, color: '#0f172a' }}>
+            Gian hàng của tôi {boothId ? `(${boothId})` : ''}
+          </div>
+          <div style={{ fontSize: 13, color: '#475569' }}>
+            Kho sản phẩm: <strong>{quota.activeCount} / {quota.max}</strong> (Còn thêm được {quota.remaining} sản phẩm)
+          </div>
+        </div>
+        <button type="button" className="v28-btn v28-btn--primary" onClick={onOpenCatalog}>
+          Quản lý Kho sản phẩm & Import URL
+        </button>
+      </div>
+
+      {msg && (
+        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#ecfdf5', color: '#065f46', fontSize: 13 }}>
+          {msg}
+        </div>
+      )}
+      {err && (
+        <div style={{ padding: '10px 14px', borderRadius: 10, background: '#fef2f2', color: '#991b1b', fontSize: 13 }}>
+          {err}
+        </div>
+      )}
+
+      {!boothId ? (
+        <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0', fontSize: 13 }}>
+          Tài khoản chưa được Admin gán gian hàng 3D. Bạn vẫn có thể chuẩn bị sản phẩm trong Kho sản phẩm trước.
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSubmitBooth}
+          style={{
+            background: '#fff',
+            borderRadius: 14,
+            padding: 18,
+            border: '1px solid #e2e8f0',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+          }}
+        >
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Thông tin Gian hàng & 6 Vị trí trưng bày 3D</div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Tên gian hàng
+              <input
+                value={boothName}
+                onChange={(e) => setBoothName(e.target.value)}
+                required
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Slogan ngắn
+              <input
+                value={tagline}
+                onChange={(e) => setTagline(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Logo URL
+              <input
+                value={logoUrl}
+                onChange={(e) => setLogoUrl(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Màu chủ đạo
+              <input
+                type="color"
+                value={color}
+                onChange={(e) => setColor(e.target.value)}
+                style={{ height: 36, borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+          </div>
+          <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+            Mô tả gian hàng
+            <textarea
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              rows={2}
+              style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            />
+          </label>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
+            {slots.map((pid, idx) => (
+              <label key={idx} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+                Slot #{idx + 1}
+                <select
+                  value={pid || ''}
+                  onChange={(e) => {
+                    const next = [...slots];
+                    next[idx] = e.target.value || null;
+                    setSlots(next);
+                  }}
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+                >
+                  <option value="">-- Trống --</option>
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+            <button type="submit" disabled={submitting} className="v28-btn v28-btn--primary">
+              {submitting ? 'Đang gửi...' : 'Gửi duyệt cập nhật gian hàng'}
+            </button>
+          </div>
+        </form>
+      )}
+
+      {boothId && <LiveBackdropStudio boothId={boothId} />}
+
+      <DomainOnboardingPanel mode="exhibitor" companyId={companyId} boothId={boothId || undefined} />
+
+      {submissions.length > 0 && (
+        <div style={{ background: '#fff', borderRadius: 14, padding: 16, border: '1px solid #e2e8f0', fontSize: 13 }}>
+          <strong>Lịch sử gửi duyệt:</strong>
+          <ul style={{ margin: '8px 0 0 18px', padding: 0 }}>
+            {submissions.slice(0, 5).map((s) => (
+              <li key={s.id}>
+                {s.id} — <strong>{s.status}</strong> ({s.createdAt})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+};

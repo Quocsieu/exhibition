@@ -11,6 +11,7 @@ import { ProductCatalog } from '../components/adminV28/ProductCatalog';
 import { RewardRedemptionAdmin } from '../components/adminV28/RewardRedemptionAdmin';
 import { AudioManagementPanel } from '../components/adminV28/AudioManagementPanel';
 import { EmptyBoothManager } from '../components/adminV28/EmptyBoothManager';
+import { AdminMultiShopView, ExhibitorPortalView } from '../components/adminV28/MultiShopManagerCard';
 import { V28SvgIcon } from '../components/v28/V28SvgIcon';
 import './adminV28.css';
 
@@ -38,7 +39,11 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
     demoEnabled: false,
   });
 
-  const [activeSection, setActiveSection] = useState<'overview' | 'wizard' | 'products' | 'company' | 'rewards' | 'audio'>('overview');
+  const [activeSection, setActiveSection] = useState<
+    'overview' | 'wizard' | 'products' | 'company' | 'rewards' | 'audio' | 'multishop' | 'exhibitor'
+  >('overview');
+  const [userRole, setUserRole] = useState<'admin' | 'exhibitor'>('admin');
+  const [exhibitorCompanyId, setExhibitorCompanyId] = useState<string>('');
   const [selectedCompanyId, setSelectedCompanyId] = useState<string>('');
   const [boundOwnerName, setBoundOwnerName] = useState<string>('');
   const [boundOwnerLogoUrl, setBoundOwnerLogoUrl] = useState<string>('');
@@ -114,6 +119,19 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
   useEffect(() => {
     if (authToken) {
       refreshActiveSummary();
+      apiClient
+        .verifyAdmin()
+        .then((me) => {
+          if (me.role === 'exhibitor' && me.companyId) {
+            setUserRole('exhibitor');
+            setExhibitorCompanyId(me.companyId);
+            setSelectedCompanyId(me.companyId);
+            setActiveSection((prev) => (prev === 'products' ? 'products' : 'exhibitor'));
+          } else {
+            setUserRole('admin');
+          }
+        })
+        .catch(() => {});
     }
   }, [authToken, refreshActiveSummary]);
 
@@ -125,6 +143,15 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
       const res = await apiClient.loginAdmin(username, password);
       localStorage.setItem('expo_admin_token', res.token);
       setAuthToken(res.token);
+      if (res.role === 'exhibitor' && res.companyId) {
+        setUserRole('exhibitor');
+        setExhibitorCompanyId(res.companyId);
+        setSelectedCompanyId(res.companyId);
+        setActiveSection('exhibitor');
+      } else {
+        setUserRole('admin');
+        setActiveSection('overview');
+      }
       setPassword('');
     } catch (err) {
       setAuthError((err as Error).message || 'Đăng nhập thất bại.');
@@ -372,54 +399,96 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
           <div className="v28-nav-collapse">
             <div className="v28-nav-section-label">Điều hướng</div>
             <nav className="v28-nav-list" aria-label="Menu chính quản trị">
-              <button
-                type="button"
-                className={`v28-nav-item ${activeSection === 'overview' || activeSection === 'products' || activeSection === 'company' ? 'v28-nav-item--active' : ''}`}
-                onClick={() => {
-                  setActiveSection('overview');
-                  setNavRequest((r) => ({ mode: 'dashboard', nonce: r.nonce + 1 }));
-                  setMobileNavOpen(false);
-                }}
-              >
-                <V28SvgIcon name="dashboard" size={16} />
-                <span>Tổng quan</span>
-              </button>
-              <button
-                type="button"
-                className={`v28-nav-item ${activeSection === 'wizard' ? 'v28-nav-item--active' : ''}`}
-                onClick={() => {
-                  setActiveSection('wizard');
-                  setNavRequest((r) => ({ mode: 'wizard', nonce: r.nonce + 1 }));
-                  setMobileNavOpen(false);
-                }}
-              >
-                <V28SvgIcon name="sparkles" size={16} />
-                <span>Tạo triển lãm</span>
-              </button>
-              <button
-                type="button"
-                className={`v28-nav-item ${activeSection === 'rewards' ? 'v28-nav-item--active' : ''}`}
-                data-testid="v28-admin-nav-rewards"
-                onClick={() => {
-                  setActiveSection('rewards');
-                  setMobileNavOpen(false);
-                }}
-              >
-                <V28SvgIcon name="gift" size={16} />
-                <span>Đổi quà</span>
-              </button>
-              <button
-                type="button"
-                className={`v28-nav-item ${activeSection === 'audio' ? 'v28-nav-item--active' : ''}`}
-                data-testid="v28-admin-nav-audio"
-                onClick={() => {
-                  setActiveSection('audio');
-                  setMobileNavOpen(false);
-                }}
-              >
-                <V28SvgIcon name="sparkles" size={16} />
-                <span>Âm thanh & Giọng đọc</span>
-              </button>
+              {userRole === 'exhibitor' ? (
+                <>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'exhibitor' ? 'v28-nav-item--active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('exhibitor');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="dashboard" size={16} />
+                    <span>Gian hàng của tôi</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'products' ? 'v28-nav-item--active' : ''}`}
+                    onClick={() => {
+                      setSelectedCompanyId(exhibitorCompanyId);
+                      setActiveSection('products');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="sparkles" size={16} />
+                    <span>Kho sản phẩm</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'overview' || activeSection === 'products' || activeSection === 'company' ? 'v28-nav-item--active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('overview');
+                      setNavRequest((r) => ({ mode: 'dashboard', nonce: r.nonce + 1 }));
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="dashboard" size={16} />
+                    <span>Tổng quan</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'multishop' ? 'v28-nav-item--active' : ''}`}
+                    data-testid="v28-admin-nav-multishop"
+                    onClick={() => {
+                      setActiveSection('multishop');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="sparkles" size={16} />
+                    <span>Doanh nghiệp & Duyệt gian</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'wizard' ? 'v28-nav-item--active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('wizard');
+                      setNavRequest((r) => ({ mode: 'wizard', nonce: r.nonce + 1 }));
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="sparkles" size={16} />
+                    <span>Tạo triển lãm</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'rewards' ? 'v28-nav-item--active' : ''}`}
+                    data-testid="v28-admin-nav-rewards"
+                    onClick={() => {
+                      setActiveSection('rewards');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="gift" size={16} />
+                    <span>Đổi quà</span>
+                  </button>
+                  <button
+                    type="button"
+                    className={`v28-nav-item ${activeSection === 'audio' ? 'v28-nav-item--active' : ''}`}
+                    data-testid="v28-admin-nav-audio"
+                    onClick={() => {
+                      setActiveSection('audio');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="sparkles" size={16} />
+                    <span>Âm thanh & Giọng đọc</span>
+                  </button>
+                </>
+              )}
               <button
                 type="button"
                 className="v28-nav-item"
@@ -530,6 +599,26 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
               </div>
             )}
           </div>
+
+          {/* Multi-Shop Phase 1: Admin Exhibitor Accounts & Exhibitor Portal */}
+          {userRole === 'admin' && activeSection === 'multishop' && (
+            <AdminMultiShopView
+              onWorldUpdated={() => {
+                setRefreshNonce((n) => n + 1);
+                void refreshActiveSummary();
+              }}
+            />
+          )}
+
+          {userRole === 'exhibitor' && activeSection === 'exhibitor' && exhibitorCompanyId && (
+            <ExhibitorPortalView
+              companyId={exhibitorCompanyId}
+              onOpenCatalog={() => {
+                setSelectedCompanyId(exhibitorCompanyId);
+                setActiveSection('products');
+              }}
+            />
+          )}
 
           {/* Phase 5: Admin Reward Redemption Verification Workspace */}
           {activeSection === 'rewards' && (

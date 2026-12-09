@@ -94,6 +94,14 @@ export interface ExhibitionBoothPlacementView {
   placementStatus: string;
   slots: ResolvedBoothSlotView[];
   assignedSlotCount: number;
+  liveConfig?: {
+    livePlatform: string;
+    liveStatus: string;
+    liveTitle: string;
+    liveUrl: string;
+    backdropImageUrl: string;
+    promoTags: Array<{ label: string; price: string }>;
+  } | null;
 }
 
 export interface ExhibitionVersionDetail {
@@ -874,7 +882,11 @@ export class V28ExhibitionService {
     );
     const zones = compactedLayout.zones;
     const clusters = compactedLayout.clusters;
-    const finalBooths = compactedLayout.booths;
+    const liveConfigsMap = this.v28Db.getBoothLiveConfigsMap(compactedLayout.booths.map((b) => b.boothId));
+    const finalBooths = compactedLayout.booths.map((b) => ({
+      ...b,
+      liveConfig: liveConfigsMap.get(b.boothId) ?? null,
+    }));
 
     const validation = validateExhibitionLayout({
       hallBounds: compactedLayout.hallBounds,
