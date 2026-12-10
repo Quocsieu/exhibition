@@ -1,5 +1,6 @@
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useThree } from '@react-three/fiber';
+import Hls from 'hls.js';
 import { API_BASE_URL } from '../config/apiConfig';
 import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
 import { computeNpcPlacement } from '../services/npcPresentationService';
@@ -42,6 +43,64 @@ function formatPriceVnd(price: number | null | undefined, currency?: string): st
     return `${price.toLocaleString('vi-VN')} đ`;
   }
   return `${price.toLocaleString('en-US')} ${currency}`;
+}
+
+/**
+ * Computes a deterministic 24/7 wall-clock broadcast index so visitors entering
+ * at any time join the live stream in progress rather than restarting at item #0.
+ */
+function computeLiveBroadcastSlot(
+  boothId: string,
+  itemCount: number,
+  slotSeconds = 18,
+  nowMs = Date.now()
+): number {
+  if (itemCount <= 1) return 0;
+  let hash = 0;
+  for (let i = 0; i < boothId.length; i += 1) {
+    hash = (hash * 31 + boothId.charCodeAt(i)) >>> 0;
+  }
+  const totalSeconds = Math.floor(nowMs / 1000) + (hash % 3600);
+  return Math.floor(totalSeconds / Math.max(1, slotSeconds)) % itemCount;
+}
+
+function HlsVideoPlayer({ src, poster }: { src: string; poster?: string }) {
+  const ref = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !src) return;
+
+    if (Hls.isSupported()) {
+      const hls = new Hls({ enableWorker: true, lowLatencyMode: true });
+      hls.loadSource(src);
+      hls.attachMedia(video);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        video.play().catch(() => {});
+      });
+      return () => {
+        hls.destroy();
+      };
+    }
+
+    if (video.canPlayType('application/vnd.apple.mpegurl')) {
+      video.src = src;
+      video.play().catch(() => {});
+    }
+    return undefined;
+  }, [src]);
+
+  return (
+    <video
+      ref={ref}
+      controls
+      autoPlay
+      muted
+      playsInline
+      poster={poster}
+      style={{ width: '100%', height: '100%', objectFit: 'contain' }}
+    />
+  );
 }
 
 function LiveNpcCameraAim() {
@@ -88,6 +147,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [featuredProductId, setFeaturedProductId] = useState<string | null>(null);
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const userPausedAiRef = useRef(false);
+  const syncedInitialSlotRef = useRef<string | null>(null);
 
   const loadRoom = useCallback(async () => {
     setLoading(true);
@@ -96,6 +157,10 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       const res = await v28Api.getBoothLiveRoom(boothId);
       setData(res);
       setComments(res.comments || []);
+      const videoCount = res.liveConfig?.liveVideos?.length || 0;
+      if (videoCount > 1) {
+        setLoopVideoIdx(computeLiveBroadcastSlot(boothId, videoCount, 30));
+      }
     } catch (err) {
       setError((err as Error).message || 'Không tải được phòng Livestream.');
     } finally {
@@ -204,11 +269,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   );
 
   // Preload AI Live MC playlist on mount & language change; keep 3D MC & product card visible while switching
-  const prevBoothIdRef = useRef<string>(boothId);
   useEffect(() => {
     let cancelled = false;
-    const isSameBooth = prevBoothIdRef.current === boothId;
-    prevBoothIdRef.current = boothId;
     stopAiSpeech();
     setAiLangLoading(true);
     setAiSubtitle('Đang chuyển ngôn ngữ...');
@@ -220,8 +282,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
           aiLoopItemsRef.current = nextItems;
           setAiLoopItems(nextItems);
           setLoopVersion((v) => v + 1);
-          if (!isSameBooth) {
-            setAiLoopIdx(0);
+          if (syncedInitialSlotRef.current !== boothId && nextItems.length > 0) {
+            syncedInitialSlotRef.current = boothId;
+            setAiLoopIdx(computeLiveBroadcastSlot(boothId, nextItems.length, 18));
           } else {
             setAiLoopIdx((prev) => (nextItems.length > 0 ? prev % nextItems.length : 0));
           }
@@ -238,13 +301,13 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     };
   }, [aiLang, boothId, stopAiSpeech]);
 
-  // Auto-start AI Live MC 24/7 continuously when booth is configured for ai_247
+  // Auto-start AI Live MC 24/7 continuously in all modes unless stream ended or user paused manually
   useEffect(() => {
-    const livePlat = data?.liveConfig?.livePlatform;
-    if (livePlat === 'ai_247' && aiLoopItems.length > 0 && !aiLoopActive) {
+    const liveStatus = data?.liveConfig?.liveStatus;
+    if (liveStatus !== 'off' && aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
       setAiLoopActive(true);
     }
-  }, [data?.liveConfig?.livePlatform, aiLoopItems.length, aiLoopActive]);
+  }, [data?.liveConfig?.liveStatus, aiLoopItems.length, aiLoopActive]);
 
   useEffect(() => {
     const items = aiLoopItemsRef.current;
@@ -880,15 +943,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 allowFullScreen
               />
             ) : (platform === 'hls' || (platform === 'tiktok' && isHlsUrl)) && liveUrl ? (
-              <video
-                src={liveUrl}
-                controls
-                autoPlay
-                muted
-                playsInline
-                poster={backdropImg || undefined}
-                style={{ width: '100%', height: '100%', objectFit: 'contain' }}
-              />
+              <HlsVideoPlayer src={liveUrl} poster={backdropImg || undefined} />
             ) : (liveCfg?.liveVideos?.length || 0) > 0 ? (
               <>
                 <video
@@ -1336,7 +1391,13 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               ) : (
                 <button
                   type="button"
-                  onClick={() => setAiLoopActive((prev) => !prev)}
+                  onClick={() =>
+                    setAiLoopActive((prev) => {
+                      const next = !prev;
+                      userPausedAiRef.current = !next;
+                      return next;
+                    })
+                  }
                   style={{
                     padding: '6px 14px',
                     borderRadius: 8,
