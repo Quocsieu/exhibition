@@ -51,6 +51,14 @@ export interface V28BoothLiveVideoItem {
   createdAt: string;
 }
 
+export interface V28McAvatarConfig {
+  mode: '3d_npc' | 'human_avatar';
+  portraitUrl: string;
+  idleVideoUrl: string;
+  talkingVideoUrl: string;
+  updatedAt: string;
+}
+
 export interface V28BoothLiveConfig {
   boothId: string;
   companyId: string | null;
@@ -72,6 +80,7 @@ export interface V28BoothLiveConfig {
   };
   backdropImageUrl: string;
   liveVideos: V28BoothLiveVideoItem[];
+  mcAvatarConfig: V28McAvatarConfig;
   updatedAt: string;
 }
 
@@ -2545,6 +2554,14 @@ export class V28CatalogDatabase {
       showQr: true,
     };
 
+    const defaultMcAvatar: V28McAvatarConfig = {
+      mode: '3d_npc',
+      portraitUrl: '',
+      idleVideoUrl: '',
+      talkingVideoUrl: '',
+      updatedAt: '',
+    };
+
     if (!row) {
       return {
         boothId: booth.id,
@@ -2556,22 +2573,38 @@ export class V28CatalogDatabase {
         backdropConfig: defaultBackdrop,
         backdropImageUrl: '',
         liveVideos: [],
+        mcAvatarConfig: defaultMcAvatar,
         updatedAt: new Date().toISOString(),
       };
     }
 
     let parsedBackdrop = defaultBackdrop;
+    let parsedMcAvatar: V28McAvatarConfig = defaultMcAvatar;
     try {
-      const rawCfg = JSON.parse(String(row.backdrop_config_json || '{}'));
+      const rawCfg = JSON.parse(String(row.backdrop_config_json || '{}')) as Record<string, unknown>;
       if (rawCfg && typeof rawCfg === 'object') {
+        const { mcAvatarConfig: rawAvatar, ...restBackdrop } = rawCfg;
         parsedBackdrop = {
           ...defaultBackdrop,
-          ...rawCfg,
-          promoTags: Array.isArray(rawCfg.promoTags) ? rawCfg.promoTags.slice(0, 4) : defaultPromoTags,
+          ...(restBackdrop as Partial<V28BoothLiveConfig['backdropConfig']>),
+          promoTags: Array.isArray(rawCfg.promoTags)
+            ? (rawCfg.promoTags as Array<{ label: string; price: string }>).slice(0, 4)
+            : defaultPromoTags,
         };
+        if (rawAvatar && typeof rawAvatar === 'object') {
+          const av = rawAvatar as Partial<V28McAvatarConfig>;
+          parsedMcAvatar = {
+            mode: av.mode === 'human_avatar' ? 'human_avatar' : '3d_npc',
+            portraitUrl: typeof av.portraitUrl === 'string' ? av.portraitUrl : '',
+            idleVideoUrl: typeof av.idleVideoUrl === 'string' ? av.idleVideoUrl : '',
+            talkingVideoUrl: typeof av.talkingVideoUrl === 'string' ? av.talkingVideoUrl : '',
+            updatedAt: typeof av.updatedAt === 'string' ? av.updatedAt : '',
+          };
+        }
       }
     } catch {
       parsedBackdrop = defaultBackdrop;
+      parsedMcAvatar = defaultMcAvatar;
     }
 
     let parsedVideos: V28BoothLiveVideoItem[] = [];
@@ -2592,6 +2625,7 @@ export class V28CatalogDatabase {
       backdropConfig: parsedBackdrop,
       backdropImageUrl: String(row.backdrop_image_url || ''),
       liveVideos: parsedVideos,
+      mcAvatarConfig: parsedMcAvatar,
       updatedAt: String(row.updated_at || ''),
     };
   }
@@ -2606,6 +2640,7 @@ export class V28CatalogDatabase {
       backdropConfig?: Partial<V28BoothLiveConfig['backdropConfig']>;
       backdropImageUrl?: string;
       liveVideos?: V28BoothLiveVideoItem[];
+      mcAvatarConfig?: Partial<V28McAvatarConfig>;
     }
   ): V28BoothLiveConfig {
     const current = this.getBoothLiveConfig(boothId);
@@ -2628,6 +2663,29 @@ export class V28CatalogDatabase {
     const nextVideos = Array.isArray(patch.liveVideos)
       ? patch.liveVideos.slice(0, 20)
       : current.liveVideos;
+    const nextMcAvatar: V28McAvatarConfig = patch.mcAvatarConfig
+      ? {
+          mode:
+            patch.mcAvatarConfig.mode !== undefined
+              ? patch.mcAvatarConfig.mode === 'human_avatar'
+                ? 'human_avatar'
+                : '3d_npc'
+              : current.mcAvatarConfig.mode,
+          portraitUrl:
+            patch.mcAvatarConfig.portraitUrl !== undefined
+              ? patch.mcAvatarConfig.portraitUrl.trim()
+              : current.mcAvatarConfig.portraitUrl,
+          idleVideoUrl:
+            patch.mcAvatarConfig.idleVideoUrl !== undefined
+              ? patch.mcAvatarConfig.idleVideoUrl.trim()
+              : current.mcAvatarConfig.idleVideoUrl,
+          talkingVideoUrl:
+            patch.mcAvatarConfig.talkingVideoUrl !== undefined
+              ? patch.mcAvatarConfig.talkingVideoUrl.trim()
+              : current.mcAvatarConfig.talkingVideoUrl,
+          updatedAt: new Date().toISOString(),
+        }
+      : current.mcAvatarConfig;
 
     this.db
       .prepare(
@@ -2653,7 +2711,7 @@ export class V28CatalogDatabase {
         nextUrl,
         nextStatus,
         nextTitle,
-        JSON.stringify(nextBackdrop),
+        JSON.stringify({ ...nextBackdrop, mcAvatarConfig: nextMcAvatar }),
         nextImageUrl,
         JSON.stringify(nextVideos)
       );

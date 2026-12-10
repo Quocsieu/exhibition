@@ -184,7 +184,8 @@ export function createV28ApiRoutes(
     if (
       req.path === '/imports/excel/preview' ||
       req.path === '/admin/audio/upload' ||
-      req.path.endsWith('/live-videos/upload')
+      req.path.endsWith('/live-videos/upload') ||
+      req.path.endsWith('/mc-avatar/upload')
     ) {
       next();
       return;
@@ -4778,6 +4779,140 @@ export function createV28ApiRoutes(
       'Content-Type': mimeType,
       'Accept-Ranges': 'bytes',
     });
+    fs.createReadStream(filePath).pipe(res);
+  });
+
+  // Phase 1 (Human AI Avatar MC): GET/PUT config + upload portrait/IDLE/TALKING clips
+  router.get('/booths/:boothId/mc-avatar', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const cfg = v28Db.getBoothLiveConfig(boothId);
+    if (!cfg) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    res.json({ mcAvatarConfig: cfg.mcAvatarConfig });
+  });
+
+  router.put('/booths/:boothId/mc-avatar', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+    const body = (req.body || {}) as {
+      mode?: '3d_npc' | 'human_avatar';
+      portraitUrl?: string;
+      idleVideoUrl?: string;
+      talkingVideoUrl?: string;
+    };
+    try {
+      const nextPatch: {
+        mode?: '3d_npc' | 'human_avatar';
+        portraitUrl?: string;
+        idleVideoUrl?: string;
+        talkingVideoUrl?: string;
+      } = {};
+      if (body.mode !== undefined) {
+        if (body.mode !== '3d_npc' && body.mode !== 'human_avatar') {
+          res.status(400).json({ error: 'Chế độ MC không hợp lệ (chỉ hỗ trợ 3d_npc hoặc human_avatar).' });
+          return;
+        }
+        nextPatch.mode = body.mode;
+      }
+      if (body.portraitUrl !== undefined) {
+        const trimmed = String(body.portraitUrl).trim();
+        nextPatch.portraitUrl = trimmed ? normalizeVideoUrl(trimmed) : '';
+      }
+      if (body.idleVideoUrl !== undefined) {
+        const trimmed = String(body.idleVideoUrl).trim();
+        nextPatch.idleVideoUrl = trimmed ? normalizeVideoUrl(trimmed) : '';
+      }
+      if (body.talkingVideoUrl !== undefined) {
+        const trimmed = String(body.talkingVideoUrl).trim();
+        nextPatch.talkingVideoUrl = trimmed ? normalizeVideoUrl(trimmed) : '';
+      }
+      const updated = v28Db.upsertBoothLiveConfig(boothId, { mcAvatarConfig: nextPatch });
+      invalidatePublishedWorldCache();
+      res.json({ mcAvatarConfig: updated.mcAvatarConfig });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post(
+    '/booths/:boothId/mc-avatar/upload',
+    liveVideoUploadJsonParser,
+    requireAuthenticatedUser,
+    (req: Request, res: Response) => {
+      const boothId = getParam(req.params.boothId);
+      const booth = v28Db.getBoothById(boothId);
+      if (!booth) {
+        res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+      const body = (req.body || {}) as {
+        slot?: 'portrait' | 'idle' | 'talking';
+        base64?: string;
+        title?: string;
+      };
+      if (body.slot !== 'portrait' && body.slot !== 'idle' && body.slot !== 'talking') {
+        res.status(400).json({ error: 'Slot upload phải là portrait, idle hoặc talking.' });
+        return;
+      }
+      try {
+        if (body.slot === 'portrait') {
+          const rawImg = String(body.base64 || '').replace(/^data:image\/[a-z0-9.+-]+;base64,/i, '');
+          const imgBuf = Buffer.from(rawImg, 'base64');
+          const url = liveVideoService.savePortraitImage(boothId, imgBuf);
+          const updated = v28Db.upsertBoothLiveConfig(boothId, {
+            mcAvatarConfig: { portraitUrl: url },
+          });
+          invalidatePublishedWorldCache();
+          res.status(201).json({ url, mcAvatarConfig: updated.mcAvatarConfig });
+          return;
+        }
+        const rawVid = String(body.base64 || '').replace(/^data:video\/[a-z0-9.+-]+;base64,/i, '');
+        const vidBuf = Buffer.from(rawVid, 'base64');
+        const saved = liveVideoService.saveUploadedVideo({
+          boothId,
+          title: body.title || `MC ${body.slot.toUpperCase()}`,
+          buffer: vidBuf,
+          aspectRatio: '9:16',
+          sourceType: 'upload',
+        });
+        const updated = v28Db.upsertBoothLiveConfig(boothId, {
+          mcAvatarConfig:
+            body.slot === 'idle'
+              ? { idleVideoUrl: saved.url }
+              : { talkingVideoUrl: saved.url },
+        });
+        invalidatePublishedWorldCache();
+        res.status(201).json({ url: saved.url, mcAvatarConfig: updated.mcAvatarConfig });
+      } catch (err) {
+        res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+      }
+    }
+  );
+
+  router.get('/booths/:boothId/mc-avatar/portrait/:filename', (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const filename = getParam(req.params.filename);
+    const filePath = liveVideoService.resolvePortraitFilePath(boothId, filename);
+    if (!filePath) {
+      res.status(404).json({ error: 'Không tìm thấy ảnh chân dung.' });
+      return;
+    }
+    const lower = filename.toLowerCase();
+    const mimeType = lower.endsWith('.png')
+      ? 'image/png'
+      : lower.endsWith('.webp')
+        ? 'image/webp'
+        : 'image/jpeg';
+    res.setHeader('Content-Type', mimeType);
+    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     fs.createReadStream(filePath).pipe(res);
   });
 

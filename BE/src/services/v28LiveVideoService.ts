@@ -92,6 +92,43 @@ export class V28LiveVideoService {
     return fullPath;
   }
 
+  savePortraitImage(boothId: string, buffer: Buffer): string {
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
+      throw Object.assign(new Error('File ảnh chân dung rỗng.'), { statusCode: 400 });
+    }
+    if (buffer.length > 5 * 1024 * 1024) {
+      throw Object.assign(new Error('Ảnh chân dung vượt quá giới hạn 5MB.'), { statusCode: 413 });
+    }
+    let ext: 'png' | 'jpg' | 'webp' | null = null;
+    if (buffer.length >= 8 && buffer[0] === 0x89 && buffer[1] === 0x50 && buffer[2] === 0x4e && buffer[3] === 0x47) {
+      ext = 'png';
+    } else if (buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff) {
+      ext = 'jpg';
+    } else if (
+      buffer.length >= 12 &&
+      buffer.subarray(0, 4).toString('ascii') === 'RIFF' &&
+      buffer.subarray(8, 12).toString('ascii') === 'WEBP'
+    ) {
+      ext = 'webp';
+    }
+    if (!ext) {
+      throw Object.assign(new Error('Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP hợp lệ.'), { statusCode: 400 });
+    }
+    const dir = this.getBoothDir(boothId);
+    fs.mkdirSync(dir, { recursive: true });
+    const filename = `portrait-${crypto.randomUUID().slice(0, 10)}.${ext}`;
+    fs.writeFileSync(path.join(dir, filename), buffer);
+    return `/api/v28/booths/${encodeURIComponent(boothId)}/mc-avatar/portrait/${filename}`;
+  }
+
+  resolvePortraitFilePath(boothId: string, filename: string): string | null {
+    const safeName = path.basename(filename);
+    if (!/^[a-zA-Z0-9_-]+\.(png|jpg|webp)$/i.test(safeName)) return null;
+    const fullPath = path.join(this.getBoothDir(boothId), safeName);
+    if (!fs.existsSync(fullPath)) return null;
+    return fullPath;
+  }
+
   async generateProductIntroVideo(
     input: {
       boothId: string;

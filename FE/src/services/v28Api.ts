@@ -1388,7 +1388,44 @@ export const v28Api = {
         body: JSON.stringify(payload),
       }
     ),
+
+  getBoothMcAvatar: (boothId: string) =>
+    v28Request<{ mcAvatarConfig: V28McAvatarConfig }>(
+      `/booths/${encodeURIComponent(boothId)}/mc-avatar`
+    ),
+
+  updateBoothMcAvatar: (
+    boothId: string,
+    patch: Partial<Pick<V28McAvatarConfig, 'mode' | 'portraitUrl' | 'idleVideoUrl' | 'talkingVideoUrl'>>
+  ) =>
+    v28Request<{ mcAvatarConfig: V28McAvatarConfig }>(
+      `/booths/${encodeURIComponent(boothId)}/mc-avatar`,
+      {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      }
+    ),
+
+  uploadBoothMcAvatarAsset: (
+    boothId: string,
+    payload: { slot: 'portrait' | 'idle' | 'talking'; base64: string; title?: string }
+  ) =>
+    v28Request<{ url: string; mcAvatarConfig: V28McAvatarConfig }>(
+      `/booths/${encodeURIComponent(boothId)}/mc-avatar/upload`,
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      }
+    ),
 };
+
+export interface V28McAvatarConfig {
+  mode: '3d_npc' | 'human_avatar';
+  portraitUrl: string;
+  idleVideoUrl: string;
+  talkingVideoUrl: string;
+  updatedAt: string;
+}
 
 export interface V28BoothLiveVideoItem {
   id: string;
@@ -1490,6 +1527,7 @@ export interface V28BoothLiveRoomData {
     };
     backdropImageUrl: string;
     liveVideos?: V28BoothLiveVideoItem[];
+    mcAvatarConfig?: V28McAvatarConfig;
     updatedAt: string;
   } | null;
   products: V28Product[];

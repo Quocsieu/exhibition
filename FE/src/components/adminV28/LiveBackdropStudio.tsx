@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { v28Api } from '../../services/v28Api';
 import { API_BASE_URL } from '../../config/apiConfig';
 import { LiveVideoLoopManager } from './LiveVideoLoopManager';
+import { McAvatarSetupCard } from './McAvatarSetupCard';
 
 export const LiveBackdropStudio: React.FC<{
   boothId: string;
@@ -312,6 +313,7 @@ export const LiveBackdropStudio: React.FC<{
       )}
 
       <LiveVideoLoopManager boothId={boothId} />
+      <McAvatarSetupCard boothId={boothId} />
     </form>
   );
 };

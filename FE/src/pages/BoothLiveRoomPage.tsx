@@ -103,6 +103,65 @@ function HlsVideoPlayer({ src, poster }: { src: string; poster?: string }) {
   );
 }
 
+function HumanAvatarStage({
+  idleUrl,
+  talkingUrl,
+  posterUrl,
+  isTalking,
+}: {
+  idleUrl: string;
+  talkingUrl: string;
+  posterUrl?: string;
+  isTalking: boolean;
+}) {
+  const resolvedIdle = resolveAssetUrl(idleUrl || talkingUrl);
+  const resolvedTalking = resolveAssetUrl(talkingUrl || idleUrl);
+  const resolvedPoster = posterUrl ? resolveAssetUrl(posterUrl) : undefined;
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%', background: '#020617' }}>
+      {resolvedIdle && (
+        <video
+          src={resolvedIdle}
+          poster={resolvedPoster}
+          autoPlay
+          muted
+          loop
+          playsInline
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            opacity: isTalking ? 0 : 1,
+            transition: 'opacity 180ms ease',
+          }}
+        />
+      )}
+      {resolvedTalking && (
+        <video
+          src={resolvedTalking}
+          poster={resolvedPoster}
+          autoPlay
+          muted
+          loop
+          playsInline
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: 'cover',
+            opacity: isTalking ? 1 : 0,
+            transition: 'opacity 180ms ease',
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
 function LiveNpcCameraAim() {
   const { camera } = useThree();
   useEffect(() => {
@@ -1086,7 +1145,15 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                         }}
                       >
                         <div style={{ width: 176, height: 236, borderRadius: 12, overflow: 'hidden', background: 'radial-gradient(circle at 50% 35%, rgba(16,185,129,0.22), rgba(2,6,23,0.72))' }}>
-                          {(() => {
+                          {liveCfg?.mcAvatarConfig?.mode === 'human_avatar' &&
+                          (liveCfg.mcAvatarConfig.idleVideoUrl || liveCfg.mcAvatarConfig.talkingVideoUrl) ? (
+                            <HumanAvatarStage
+                              idleUrl={liveCfg.mcAvatarConfig.idleVideoUrl}
+                              talkingUrl={liveCfg.mcAvatarConfig.talkingVideoUrl}
+                              posterUrl={liveCfg.mcAvatarConfig.portraitUrl}
+                              isTalking={aiSpeakingNow && !aiMuted}
+                            />
+                          ) : (() => {
                             const mockBooth: Booth = {
                               id: boothId,
                               name: shopName,

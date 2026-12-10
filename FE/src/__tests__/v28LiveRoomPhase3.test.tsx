@@ -43,4 +43,30 @@ describe('Phase 3 — 3D Standee & BoothLiveRoomPage Wiring', () => {
     expect(loopMgrSrc).toContain('uploadBoothLiveVideo');
     expect(loopMgrSrc).toContain('mode=obs&ratio=9:16');
   });
+
+  it('wires McAvatarSetupCard (IDLE/TALKING + 3D rollback), HumanAvatarStage, and HlsVideoPlayer', () => {
+    const pageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'FE/src/pages/BoothLiveRoomPage.tsx'),
+      'utf8'
+    );
+    expect(pageSrc).toContain('HlsVideoPlayer');
+    expect(pageSrc).toContain('HumanAvatarStage');
+    expect(pageSrc).toContain("mode === 'human_avatar'");
+    expect(pageSrc).toContain('SalesAssistantNpc');
+
+    const studioSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'FE/src/components/adminV28/LiveBackdropStudio.tsx'),
+      'utf8'
+    );
+    expect(studioSrc).toContain('McAvatarSetupCard');
+
+    const cardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'FE/src/components/adminV28/McAvatarSetupCard.tsx'),
+      'utf8'
+    );
+    expect(cardSrc).toContain('uploadBoothMcAvatarAsset');
+    expect(cardSrc).toContain('updateBoothMcAvatar');
+    expect(cardSrc).toContain('3d_npc');
+    expect(cardSrc).toContain('human_avatar');
+  });
 });
