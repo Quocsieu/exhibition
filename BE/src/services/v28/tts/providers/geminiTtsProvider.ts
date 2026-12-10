@@ -241,8 +241,13 @@ export class GeminiTtsProvider implements TtsProviderAdapter {
 
     const modelId = req.modelId?.trim() || cfg.geminiModel;
     const voiceId = req.voiceId?.trim() || cfg.geminiVoice;
-    const style = req.style?.trim() || cfg.geminiStyle;
     const language = req.language?.trim() || 'vi-VN';
+    const isVietnamese = language.toLowerCase().startsWith('vi');
+    const style =
+      req.style?.trim() ||
+      (isVietnamese
+        ? cfg.geminiStyle
+        : `Speak naturally in fluent ${language} as a friendly female livestream host. Read the exact text verbatim in ${language}. Do NOT translate into Vietnamese or any other language.`);
     const timeoutMs = req.timeoutMs ?? cfg.timeoutMs;
     const t0 = Date.now();
 

@@ -2,6 +2,7 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { Canvas, useThree } from '@react-three/fiber';
 import Hls from 'hls.js';
 import { API_BASE_URL } from '../config/apiConfig';
+import { globalVoiceManager } from '../services/globalVoiceManager';
 import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
 import { computeNpcPlacement } from '../services/npcPresentationService';
 import type { Booth } from '../types/expo';
@@ -108,19 +109,40 @@ function HumanAvatarStage({
   talkingUrl,
   posterUrl,
   isTalking,
+  fitContain = false,
 }: {
   idleUrl: string;
   talkingUrl: string;
   posterUrl?: string;
   isTalking: boolean;
+  fitContain?: boolean;
 }) {
-  const resolvedIdle = resolveAssetUrl(idleUrl || talkingUrl);
+  const talkingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const hasDistinctIdle = Boolean(idleUrl && idleUrl !== talkingUrl);
+  const resolvedIdle = hasDistinctIdle ? resolveAssetUrl(idleUrl) : '';
   const resolvedTalking = resolveAssetUrl(talkingUrl || idleUrl);
   const resolvedPoster = posterUrl ? resolveAssetUrl(posterUrl) : undefined;
 
+  useEffect(() => {
+    const vid = talkingVideoRef.current;
+    if (!vid) return;
+    if (isTalking) {
+      vid.playbackRate = 1.04;
+      vid.play().catch(() => {});
+    } else {
+      vid.pause();
+      try {
+        vid.currentTime = 0;
+      } catch {
+        // ignore seek error before metadata loads
+      }
+    }
+  }, [isTalking, resolvedTalking]);
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: '#020617' }}>
-      {resolvedIdle && (
+      {/* Idle layer: distinct idle clip if set, otherwise crisp portrait image (never lip-syncs while silent) */}
+      {resolvedIdle ? (
         <video
           src={resolvedIdle}
           poster={resolvedPoster}
@@ -133,17 +155,35 @@ function HumanAvatarStage({
             inset: 0,
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
+            objectFit: fitContain ? 'contain' : 'cover',
+            objectPosition: 'center 15%',
             opacity: isTalking ? 0 : 1,
-            transition: 'opacity 180ms ease',
+            transition: 'opacity 140ms ease',
           }}
         />
-      )}
+      ) : resolvedPoster ? (
+        <img
+          src={resolvedPoster}
+          alt="MC Avatar"
+          style={{
+            position: 'absolute',
+            inset: 0,
+            width: '100%',
+            height: '100%',
+            objectFit: fitContain ? 'contain' : 'cover',
+            objectPosition: 'center 15%',
+            opacity: isTalking ? 0 : 1,
+            transition: 'opacity 140ms ease',
+          }}
+        />
+      ) : null}
+
+      {/* Talking layer: plays ONLY while product audio is speaking, pauses immediately on silence */}
       {resolvedTalking && (
         <video
+          ref={talkingVideoRef}
           src={resolvedTalking}
           poster={resolvedPoster}
-          autoPlay
           muted
           loop
           playsInline
@@ -152,9 +192,10 @@ function HumanAvatarStage({
             inset: 0,
             width: '100%',
             height: '100%',
-            objectFit: 'cover',
-            opacity: isTalking ? 1 : 0,
-            transition: 'opacity 180ms ease',
+            objectFit: fitContain ? 'contain' : 'cover',
+            objectPosition: 'center 15%',
+            opacity: isTalking || (!resolvedIdle && !resolvedPoster) ? 1 : 0,
+            transition: 'opacity 140ms ease',
           }}
         />
       )}
@@ -187,11 +228,13 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [posting, setPosting] = useState(false);
 
   // Phase 4: AI Live 24/24 Multilingual MC
-  const [aiLang, setAiLang] = useState<AiLiveLanguage>('vi-south');
+  const [aiLang, setAiLang] = useState<AiLiveLanguage>(() => globalVoiceManager.getSelectedVoice());
   const [aiLoopActive, setAiLoopActive] = useState(false);
   const [aiLoopItems, setAiLoopItems] = useState<V28AiLiveLoopItem[]>([]);
   const aiLoopItemsRef = useRef<V28AiLiveLoopItem[]>([]);
   aiLoopItemsRef.current = aiLoopItems;
+  const aiLoopLangRef = useRef<AiLiveLanguage>(aiLang);
+  const loopCacheRef = useRef<Map<string, V28AiLiveLoopItem[]>>(new Map());
   const [loopVersion, setLoopVersion] = useState(0);
   const [aiLoopIdx, setAiLoopIdx] = useState(0);
   const [aiSubtitle, setAiSubtitle] = useState('');
@@ -297,10 +340,11 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         const voices = window.speechSynthesis.getVoices();
         const meta = AI_LIVE_LANG_OPTIONS.find((l) => l.code === langCode);
         const targetLang = meta?.speechLang || 'vi-VN';
-        const hasVoice = voices.some((v) => v.lang.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase()));
-        if (hasVoice) {
+        const matchedVoice = voices.find((v) => v.lang.toLowerCase().startsWith(targetLang.split('-')[0].toLowerCase()));
+        if (matchedVoice) {
           const utter = new SpeechSynthesisUtterance(text);
           utter.lang = targetLang;
+          utter.voice = matchedVoice;
           setAiSpeakingNow(true);
           utter.onend = () => {
             setIsDucking(false);
@@ -327,20 +371,40 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     [aiMuted, stopAiSpeech]
   );
 
-  // Preload AI Live MC playlist on mount & language change; keep 3D MC & product card visible while switching
+  // Preload AI Live MC playlist on mount & language change; use instant cache + background prewarm for smooth 0ms switching
   useEffect(() => {
     let cancelled = false;
     stopAiSpeech();
+    const cacheKey = `${boothId}::${aiLang}`;
+    const cached = loopCacheRef.current.get(cacheKey);
+    if (cached && cached.length > 0) {
+      aiLoopItemsRef.current = cached;
+      aiLoopLangRef.current = aiLang;
+      setAiLoopItems(cached);
+      setLoopVersion((v) => v + 1);
+      setAiLoopIdx((prev) => prev % cached.length);
+      setAiLangLoading(false);
+      return () => {
+        cancelled = true;
+      };
+    }
+
     setAiLangLoading(true);
-    setAiSubtitle('Đang chuyển ngôn ngữ...');
     v28Api
       .getBoothAiLiveLoop(boothId, aiLang)
       .then((res) => {
         if (!cancelled) {
           const nextItems = res.items || [];
+          if (nextItems.length > 0) {
+            loopCacheRef.current.set(cacheKey, nextItems);
+          }
           aiLoopItemsRef.current = nextItems;
+          aiLoopLangRef.current = aiLang;
           setAiLoopItems(nextItems);
           setLoopVersion((v) => v + 1);
+          if (nextItems.length === 0) {
+            setAiSubtitle('Gian hàng chưa có sản phẩm nào để AI MC giới thiệu.');
+          }
           if (syncedInitialSlotRef.current !== boothId && nextItems.length > 0) {
             syncedInitialSlotRef.current = boothId;
             setAiLoopIdx(computeLiveBroadcastSlot(boothId, nextItems.length, 18));
@@ -348,6 +412,23 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
             setAiLoopIdx((prev) => (nextItems.length > 0 ? prev % nextItems.length : 0));
           }
           setAiLangLoading(false);
+
+          // Background prewarm remaining languages so subsequent switches are instant & smooth
+          const otherLangs: AiLiveLanguage[] = (['vi-south', 'vi-north', 'en', 'zh', 'ko', 'th'] as AiLiveLanguage[])
+            .filter((l) => l !== aiLang && !loopCacheRef.current.has(`${boothId}::${l}`));
+          void (async () => {
+            for (const l of otherLangs) {
+              if (cancelled) break;
+              try {
+                const pre = await v28Api.getBoothAiLiveLoop(boothId, l);
+                if (!cancelled && pre.items?.length) {
+                  loopCacheRef.current.set(`${boothId}::${l}`, pre.items);
+                }
+              } catch {
+                // ignore background prewarm failure
+              }
+            }
+          })();
         }
       })
       .catch(() => {
@@ -370,7 +451,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
 
   useEffect(() => {
     const items = aiLoopItemsRef.current;
-    if (!aiLoopActive || items.length === 0 || askingAi || aiLangLoading) return;
+    if (!aiLoopActive || items.length === 0 || askingAi || aiLangLoading || aiLoopLangRef.current !== aiLang) return;
     let cancelled = false;
     const currentIdx = aiLoopIdx % items.length;
     const item = items[currentIdx];
@@ -397,6 +478,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         .catch(() => {});
     }
 
+    let activeCleanup: (() => void) | undefined;
+
     if (!item.audioUrl && item.productId && !aiMuted) {
       v28Api
         .getBoothAiLiveItemAudio(boothId, item.productId, aiLang)
@@ -417,23 +500,26 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               )
             );
           }
-          speakLine(res.scriptText || item.scriptText, nextUrl, aiLang, advance);
+          const c = speakLine(res.scriptText || item.scriptText, nextUrl, aiLang, advance);
+          if (typeof c === 'function') activeCleanup = c;
         })
         .catch(() => {
-          if (!cancelled) speakLine(item.scriptText, null, aiLang, advance);
+          if (!cancelled) {
+            const c = speakLine(item.scriptText, null, aiLang, advance);
+            if (typeof c === 'function') activeCleanup = c;
+          }
         });
     } else {
-      const cleanup = speakLine(item.scriptText, item.audioUrl, aiLang, advance);
-      return () => {
-        cancelled = true;
-        if (typeof cleanup === 'function') cleanup();
-      };
+      const c = speakLine(item.scriptText, item.audioUrl, aiLang, advance);
+      if (typeof c === 'function') activeCleanup = c;
     }
 
     return () => {
       cancelled = true;
+      activeCleanup?.();
+      stopAiSpeech();
     };
-  }, [aiLoopActive, loopVersion, aiLoopIdx, aiLang, aiLangLoading, aiMuted, askingAi, boothId, speakLine]);
+  }, [aiLoopActive, loopVersion, aiLoopIdx, aiLang, aiLangLoading, aiMuted, askingAi, boothId, speakLine, stopAiSpeech]);
 
   useEffect(() => () => stopAiSpeech(), [stopAiSpeech]);
 
@@ -528,6 +614,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
 
   useEffect(() => {
     if (!isObsMode) return;
+    if ((data?.liveConfig?.liveVideos?.length || 0) === 0) {
+      setAiLoopActive(true);
+    }
     const id = globalThis.setInterval(() => {
       v28Api
         .listBoothLiveComments(boothId)
@@ -535,7 +624,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         .catch(() => {});
     }, 5000);
     return () => globalThis.clearInterval(id);
-  }, [isObsMode, boothId]);
+  }, [isObsMode, boothId, data?.liveConfig?.liveVideos?.length]);
 
   const liveCfg = data?.liveConfig;
   const backdropCfg = liveCfg?.backdropConfig;
@@ -674,22 +763,69 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 position: 'absolute',
                 inset: 0,
                 display: 'flex',
-                flexDirection: 'column',
                 alignItems: 'center',
                 justifyContent: 'center',
-                textAlign: 'center',
-                padding: 24,
                 background: backdropImg
-                  ? `linear-gradient(rgba(2,6,23,0.18), rgba(2,6,23,0.42)), url("${backdropImg}") center/cover no-repeat`
+                  ? `linear-gradient(rgba(2,6,23,0.22), rgba(2,6,23,0.48)), url("${backdropImg}") center/cover no-repeat`
                   : `linear-gradient(160deg, ${primaryColor} 0%, #0f172a 100%)`,
               }}
             >
-              <div style={{ fontSize: 22, fontWeight: 900, color: '#fff', textShadow: '0 2px 10px rgba(0,0,0,0.6)' }}>
-                {shopName}
-              </div>
-              <div style={{ fontSize: 13, color: '#e2e8f0', marginTop: 6, maxWidth: 320 }}>
-                Tải video MP4 người mẫu vào Live Backdrop Studio để phát trực tiếp
-              </div>
+              {liveCfg?.mcAvatarConfig?.mode === 'human_avatar' &&
+              (liveCfg.mcAvatarConfig.idleVideoUrl || liveCfg.mcAvatarConfig.talkingVideoUrl) ? (
+                <HumanAvatarStage
+                  idleUrl={liveCfg.mcAvatarConfig.idleVideoUrl}
+                  talkingUrl={liveCfg.mcAvatarConfig.talkingVideoUrl}
+                  posterUrl={liveCfg.mcAvatarConfig.portraitUrl}
+                  isTalking={aiSpeakingNow && !aiMuted}
+                  fitContain={obsRatio === '16:9'}
+                />
+              ) : (() => {
+                const mockBooth: Booth = {
+                  id: boothId,
+                  name: shopName,
+                  companyName: shopName,
+                  tagline: '',
+                  description: '',
+                  category: 'General',
+                  color: primaryColor,
+                  logoUrl: '',
+                  bannerUrl: '',
+                  contactEmail: '',
+                  contactUrl: '',
+                  positionX: 0,
+                  positionZ: 0,
+                  rotationY: 0,
+                  width: 4,
+                  depth: 4,
+                };
+                const npcOffset = computeNpcPlacement(mockBooth);
+                return (
+                  <div style={{ width: '100%', height: '100%' }}>
+                    <Canvas
+                      camera={{ position: [0, 0.96, 2.7], fov: 38 }}
+                      gl={{ alpha: true, antialias: true }}
+                      style={{ width: '100%', height: '100%' }}
+                    >
+                      <LiveNpcCameraAim />
+                      <ambientLight intensity={1.3} />
+                      <directionalLight position={[2, 4, 3]} intensity={1.45} />
+                      <directionalLight position={[-2, 2, 1]} intensity={0.6} />
+                      <Suspense fallback={null}>
+                        <group rotation={[0, -npcOffset.localRotationY, 0]}>
+                          <group position={[-npcOffset.localX, -npcOffset.localY, -npcOffset.localZ]}>
+                            <SalesAssistantNpc
+                              booth={mockBooth}
+                              isActiveSession={true}
+                              activeAnimation={aiSpeakingNow && !aiMuted ? 'TALKING' : 'IDLE'}
+                              onActivate={() => {}}
+                            />
+                          </group>
+                        </group>
+                      </Suspense>
+                    </Canvas>
+                  </div>
+                );
+              })()}
             </div>
           )}
 
@@ -1418,7 +1554,14 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 <select
                   aria-label="Ngôn ngữ AI MC"
                   value={aiLang}
-                  onChange={(e) => setAiLang(e.target.value as AiLiveLanguage)}
+                  onChange={(e) => {
+                    const nextLang = e.target.value as AiLiveLanguage;
+                    stopAiSpeech();
+                    setAiLang(nextLang);
+                    if (nextLang === 'vi-north' || nextLang === 'vi-south') {
+                      globalVoiceManager.switchVoice(nextLang);
+                    }
+                  }}
                   style={{
                     padding: '6px 10px',
                     borderRadius: 8,

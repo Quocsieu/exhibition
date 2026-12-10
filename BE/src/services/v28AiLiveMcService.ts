@@ -11,13 +11,42 @@ export const AI_LIVE_LANGUAGES: Array<{
   label: string;
   speechLang: string;
   edgeVoiceId: string;
+  ttsStyle?: string;
 }> = [
     { code: 'vi-south', label: 'Tiếng Việt (Miền Nam)', speechLang: 'vi-VN', edgeVoiceId: 'vi-VN-NamMinhNeural' },
     { code: 'vi-north', label: 'Tiếng Việt (Miền Bắc)', speechLang: 'vi-VN', edgeVoiceId: 'vi-VN-HoaiMyNeural' },
-    { code: 'en', label: 'English', speechLang: 'en-US', edgeVoiceId: 'en-US-JennyNeural' },
-    { code: 'zh', label: '中文 (Chinese)', speechLang: 'zh-CN', edgeVoiceId: 'zh-CN-XiaoxiaoNeural' },
-    { code: 'ko', label: '한국어 (Korean)', speechLang: 'ko-KR', edgeVoiceId: 'ko-KR-SunHiNeural' },
-    { code: 'th', label: 'ภาษาไทย (Thai)', speechLang: 'th-TH', edgeVoiceId: 'th-TH-PremwadeeNeural' },
+    {
+      code: 'en',
+      label: 'English',
+      speechLang: 'en-US',
+      edgeVoiceId: 'en-US-JennyNeural',
+      ttsStyle:
+        'Speak naturally in fluent American English as a friendly female livestream host. Read the English text verbatim, keeping proper brand names natural. Do NOT translate into Vietnamese.',
+    },
+    {
+      code: 'zh',
+      label: '中文 (Chinese)',
+      speechLang: 'zh-CN',
+      edgeVoiceId: 'zh-CN-XiaoxiaoNeural',
+      ttsStyle:
+        'Speak naturally in fluent standard Mandarin Chinese as a friendly female livestream host. Read the Chinese text verbatim. Do NOT translate into Vietnamese.',
+    },
+    {
+      code: 'ko',
+      label: '한국어 (Korean)',
+      speechLang: 'ko-KR',
+      edgeVoiceId: 'ko-KR-SunHiNeural',
+      ttsStyle:
+        'Speak naturally in fluent standard Korean as a friendly female livestream host. Read the Korean text verbatim. Do NOT translate into Vietnamese.',
+    },
+    {
+      code: 'th',
+      label: 'ภาษาไทย (Thai)',
+      speechLang: 'th-TH',
+      edgeVoiceId: 'th-TH-PremwadeeNeural',
+      ttsStyle:
+        'Speak naturally in fluent standard Thai as a friendly female livestream host. Read the Thai text verbatim. Do NOT translate into Vietnamese.',
+    },
   ];
 
 export interface AiLiveLoopItem {
@@ -367,6 +396,7 @@ export class V28AiLiveMcService {
         language: langMeta?.speechLang || 'vi-VN',
         logicalVoiceId,
         voiceId: langMeta?.edgeVoiceId,
+        style: langMeta?.ttsStyle,
         preferredProvider: 'edge',
         bypassPermissionCooldown: true,
       });
@@ -459,6 +489,7 @@ export class V28AiLiveMcService {
           language: langMeta?.speechLang || 'vi-VN',
           logicalVoiceId,
           voiceId: langMeta?.edgeVoiceId,
+          style: langMeta?.ttsStyle,
           preferredProvider: 'edge',
           bypassPermissionCooldown: true,
         });

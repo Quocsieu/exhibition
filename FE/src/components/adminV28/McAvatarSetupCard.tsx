@@ -114,9 +114,9 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
     }
   };
 
-  const hasHumanClips = Boolean(config.idleVideoUrl || config.talkingVideoUrl);
-  const idleSrc = resolveAssetUrl(config.idleVideoUrl || config.talkingVideoUrl);
-  const talkingSrc = resolveAssetUrl(config.talkingVideoUrl || config.idleVideoUrl);
+  const hasHumanClips = Boolean(config.talkingVideoUrl || config.portraitUrl);
+  const portraitSrc = resolveAssetUrl(config.portraitUrl);
+  const talkingSrc = resolveAssetUrl(config.talkingVideoUrl);
 
   return (
     <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
@@ -124,7 +124,7 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
         <div>
           <strong style={{ fontSize: 15 }}>Nhân vật MC AI (Thay Model 3D bằng Người Thật)</strong>
           <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-            Up ảnh &amp; cặp clip Đứng chờ (IDLE) / Đang nói (TALKING). Có thể quay lại Model 3D mặc định chỉ với 1 bấm.
+            Up ảnh chân dung MC &amp; clip đang nói (TALKING). Hệ thống tự đồng bộ phát clip khớp nhịp audio sản phẩm và giữ nguyên ảnh khi ngắt câu.
           </div>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
@@ -144,7 +144,7 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
             className={`v28-btn ${config.mode === 'human_avatar' ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
             style={{ fontSize: 12 }}
           >
-            🧑 Nhân vật AI Video (IDLE/TALKING)
+            🧑 Nhân vật AI Video (TALKING)
           </button>
         </div>
       </div>
@@ -188,37 +188,6 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
                 type="file"
                 accept="image/png,image/jpeg,image/webp"
                 onChange={(e) => void handleUpload('portrait', e)}
-                style={{ display: 'none' }}
-              />
-            </label>
-          </div>
-
-          {/* IDLE video */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              className="v28-input"
-              placeholder="Link clip IDLE (đứng chờ, MP4/WebM)..."
-              value={config.idleVideoUrl}
-              onChange={(e) => setConfig((prev) => ({ ...prev, idleVideoUrl: e.target.value }))}
-              style={{ flex: 1, minWidth: 160 }}
-            />
-            <label
-              style={{
-                padding: '7px 10px',
-                borderRadius: 8,
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              ⬆ Clip IDLE
-              <input
-                type="file"
-                accept="video/mp4,video/webm"
-                onChange={(e) => void handleUpload('idle', e)}
                 style={{ display: 'none' }}
               />
             </label>
@@ -294,25 +263,22 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
         >
           {hasHumanClips ? (
             <div style={{ position: 'relative', width: 110, height: 150, borderRadius: 10, overflow: 'hidden', background: '#000' }}>
-              {idleSrc && (
-                <video
-                  src={idleSrc}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
+              {portraitSrc && (
+                <img
+                  src={portraitSrc}
+                  alt="MC Portrait"
                   style={{
                     position: 'absolute',
                     inset: 0,
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
-                    opacity: previewTalking ? 0 : 1,
-                    transition: 'opacity 180ms ease',
+                    opacity: previewTalking && talkingSrc ? 0 : 1,
+                    transition: 'opacity 140ms ease',
                   }}
                 />
               )}
-              {talkingSrc && (
+              {talkingSrc && previewTalking && (
                 <video
                   src={talkingSrc}
                   autoPlay
@@ -325,8 +291,6 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
                     width: '100%',
                     height: '100%',
                     objectFit: 'cover',
-                    opacity: previewTalking ? 1 : 0,
-                    transition: 'opacity 180ms ease',
                   }}
                 />
               )}
