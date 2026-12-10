@@ -131,7 +131,9 @@ export function createApp(
   app.use((req, res, next) => {
     if (
       req.path === '/api/v28/imports/excel/preview' ||
-      req.path === '/api/v28/admin/audio/upload'
+      req.path === '/api/v28/admin/audio/upload' ||
+      (req.path.startsWith('/api/v28/') &&
+        (req.path.endsWith('/live-videos/upload') || req.path.endsWith('/mc-avatar/upload')))
     ) {
       next();
       return;
