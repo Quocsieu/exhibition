@@ -1260,6 +1260,22 @@ export const v28Api = {
       `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
     ),
 
+  resolveBoothTikTokLive: (boothId: string, url?: string) =>
+    v28Request<{
+      isLive: boolean;
+      status: number;
+      uniqueId: string | null;
+      roomId: string | null;
+      title: string;
+      coverUrl: string | null;
+      viewerCount: number;
+      hlsUrl: string | null;
+      proxyHlsUrl: string | null;
+      reason?: string;
+    }>(
+      `/booths/${encodeURIComponent(boothId)}/tiktok-live/resolve${url ? `?url=${encodeURIComponent(url)}` : ''}`
+    ),
+
   listBoothLiveComments: (boothId: string) =>
     v28Request<{ comments: V28BoothLiveComment[] }>(`/booths/${encodeURIComponent(boothId)}/live-comments`),
 
@@ -2419,6 +2435,22 @@ export const v28RewardApi = {
   pulseBoothLiveRoom: (boothId: string, viewerId: string) =>
     v28Request<{ boothId: string; viewerCount: number; comments: V28BoothLiveComment[] }>(
       `/booths/${encodeURIComponent(boothId)}/live-room/pulse?viewerId=${encodeURIComponent(viewerId)}`
+    ),
+
+  resolveBoothTikTokLive: (boothId: string, url?: string) =>
+    v28Request<{
+      isLive: boolean;
+      status: number;
+      uniqueId: string | null;
+      roomId: string | null;
+      title: string;
+      coverUrl: string | null;
+      viewerCount: number;
+      hlsUrl: string | null;
+      proxyHlsUrl: string | null;
+      reason?: string;
+    }>(
+      `/booths/${encodeURIComponent(boothId)}/tiktok-live/resolve${url ? `?url=${encodeURIComponent(url)}` : ''}`
     ),
 
   listBoothLiveComments: (boothId: string) =>

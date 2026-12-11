@@ -640,6 +640,44 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const isLive = liveCfg?.liveStatus === 'live';
   const isHlsUrl = /\.m3u8(\?|$)/i.test(liveUrl);
 
+  const [tiktokProxyUrl, setTiktokProxyUrl] = useState<string>('');
+  const [tiktokStatusHint, setTiktokStatusHint] = useState<string>('');
+
+  useEffect(() => {
+    if (platform !== 'tiktok' || !liveUrl || isHlsUrl) {
+      setTiktokProxyUrl('');
+      setTiktokStatusHint('');
+      return;
+    }
+    let cancelled = false;
+    const resolveStream = async () => {
+      try {
+        const res = await v28Api.resolveBoothTikTokLive(boothId);
+        if (cancelled) return;
+        if (res.isLive && res.proxyHlsUrl) {
+          setTiktokProxyUrl(res.proxyHlsUrl);
+          setTiktokStatusHint('');
+        } else {
+          setTiktokProxyUrl('');
+          setTiktokStatusHint(res.reason || 'Kênh TikTok hiện chưa bật phiên Live.');
+        }
+      } catch {
+        if (!cancelled) {
+          setTiktokProxyUrl('');
+          setTiktokStatusHint('Chưa lấy được luồng Live TikTok.');
+        }
+      }
+    };
+    void resolveStream();
+    const timer = globalThis.setInterval(() => {
+      void resolveStream();
+    }, 15_000);
+    return () => {
+      cancelled = true;
+      globalThis.clearInterval(timer);
+    };
+  }, [boothId, platform, liveUrl, isHlsUrl]);
+
   const facebookEmbedUrl = useMemo(() => {
     if (platform !== 'facebook' || !liveUrl) return '';
     return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(liveUrl)}&show_text=false&autoplay=true`;
@@ -1137,8 +1175,11 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
                 allowFullScreen
               />
-            ) : (platform === 'hls' || (platform === 'tiktok' && isHlsUrl)) && liveUrl ? (
-              <HlsVideoPlayer src={liveUrl} poster={backdropImg || undefined} />
+            ) : (platform === 'hls' || (platform === 'tiktok' && (isHlsUrl || Boolean(tiktokProxyUrl)))) && (tiktokProxyUrl || liveUrl) ? (
+              <HlsVideoPlayer
+                src={tiktokProxyUrl ? resolveAssetUrl(tiktokProxyUrl) : liveUrl}
+                poster={backdropImg || undefined}
+              />
             ) : (liveCfg?.liveVideos?.length || 0) > 0 ? (
               <>
                 <video
@@ -1244,7 +1285,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                       ? `🎙️ MC AI ĐANG GIỚI THIỆU (${(aiLoopIdx % Math.max(1, aiLoopItems.length)) + 1}/${aiLoopItems.length})`
                       : '🤖 AI LIVE MC 24/24'
                     : platform === 'tiktok'
-                      ? 'TIKTOK LIVE STUDIO'
+                      ? tiktokStatusHint
+                        ? `TIKTOK LIVE STUDIO • ${tiktokStatusHint}`
+                        : 'TIKTOK LIVE STUDIO'
                       : isLive
                         ? '● ĐANG PHÁT TRỰC TIẾP'
                         : 'SÂN KHẤU LIVESTREAM GIAN HÀNG'}

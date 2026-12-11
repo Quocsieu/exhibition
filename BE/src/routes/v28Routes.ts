@@ -27,6 +27,12 @@ import { V28ExcelImportService, MAX_EXCEL_FILE_BYTES } from '../services/v28Exce
 import { V28AiLiveMcService, AI_LIVE_LANGUAGES } from '../services/v28AiLiveMcService.js';
 import { V28DomainOnboardingService } from '../services/v28DomainOnboardingService.js';
 import {
+  resolveTikTokLiveStream,
+  isAllowedTikTokCdnUrl,
+  rewriteHlsPlaylistUrls,
+  getTikTokProxyHeaders,
+} from '../services/v28/tiktokLiveStreamService.js';
+import {
   V28LiveVideoService,
   MAX_VIDEOS_PER_BOOTH,
   normalizeVideoUrl,
@@ -4457,6 +4463,94 @@ export function createV28ApiRoutes(
       viewerCount: Math.max(1, roomMap.size),
       comments,
     });
+  });
+
+  // Resolve public TikTok Live HLS stream from booth's @username/live URL
+  router.get('/booths/:boothId/tiktok-live/resolve', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    const targetUrl =
+      (typeof req.query.url === 'string' && req.query.url.trim()) ||
+      liveConfig?.liveUrl ||
+      '';
+    if (!targetUrl) {
+      res.json({
+        isLive: false,
+        status: 0,
+        uniqueId: null,
+        roomId: null,
+        title: '',
+        coverUrl: null,
+        viewerCount: 0,
+        hlsUrl: null,
+        proxyHlsUrl: null,
+        reason: 'Chưa cấu hình Link Live TikTok.',
+      });
+      return;
+    }
+
+    const resolved = await resolveTikTokLiveStream(targetUrl);
+    const proxyHlsUrl =
+      resolved.isLive && resolved.hlsUrl
+        ? `/api/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/proxy?url=${encodeURIComponent(resolved.hlsUrl)}`
+        : null;
+
+    res.json({
+      ...resolved,
+      proxyHlsUrl,
+    });
+  });
+
+  // Proxy TikTok HLS playlist (.m3u8) & media segments (.ts/.m4s) with CORS & TikTok Referer
+  router.get('/booths/:boothId/tiktok-live/proxy', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!targetUrl || !isAllowedTikTokCdnUrl(targetUrl)) {
+      res.status(400).json({ error: 'URL stream TikTok không hợp lệ hoặc không được phép.' });
+      return;
+    }
+
+    try {
+      const upstream = await fetch(targetUrl, {
+        headers: getTikTokProxyHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).json({ error: `TikTok CDN HTTP ${upstream.status}` });
+        return;
+      }
+
+      const contentType = upstream.headers.get('content-type') || '';
+      const isPlaylist =
+        /mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(targetUrl);
+
+      res.setHeader('Cache-Control', 'no-store');
+      if (isPlaylist) {
+        const text = await upstream.text();
+        const prefix = `/api/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/proxy`;
+        const rewritten = rewriteHlsPlaylistUrls(text, targetUrl, prefix);
+        res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
+        res.send(rewritten);
+        return;
+      }
+
+      if (contentType) {
+        res.setHeader('Content-Type', contentType);
+      } else {
+        res.setHeader('Content-Type', 'video/mp2t');
+      }
+      const arrayBuf = await upstream.arrayBuffer();
+      res.send(Buffer.from(arrayBuf));
+    } catch (err) {
+      res.status(502).json({
+        error: err instanceof Error ? err.message : 'Lỗi proxy TikTok stream.',
+      });
+    }
   });
 
   router.get('/booths/:boothId/live-comments', (req: Request, res: Response) => {
