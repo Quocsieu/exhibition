@@ -441,13 +441,19 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     };
   }, [aiLang, boothId, stopAiSpeech]);
 
-  // Auto-start AI Live MC 24/7 continuously in all modes unless stream ended or user paused manually
+  // Strict mode isolation: auto-start AI Live MC ONLY when platform === 'ai_247'; stop AI MC in TikTok/Facebook/HLS modes
   useEffect(() => {
+    const livePlat = data?.liveConfig?.livePlatform;
     const liveStatus = data?.liveConfig?.liveStatus;
-    if (liveStatus !== 'off' && aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
-      setAiLoopActive(true);
+    if (livePlat === 'ai_247') {
+      if (liveStatus !== 'off' && aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
+        setAiLoopActive(true);
+      }
+    } else if (livePlat && aiLoopActive) {
+      setAiLoopActive(false);
+      stopAiSpeech();
     }
-  }, [data?.liveConfig?.liveStatus, aiLoopItems.length, aiLoopActive]);
+  }, [data?.liveConfig?.livePlatform, data?.liveConfig?.liveStatus, aiLoopItems.length, aiLoopActive, stopAiSpeech]);
 
   useEffect(() => {
     const items = aiLoopItemsRef.current;
@@ -1459,14 +1465,18 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   <>
                     <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>{shopName}</h2>
                     <p style={{ margin: '8px 0 16px', fontSize: 14, color: '#e2e8f0', maxWidth: 520 }}>
-                      {aiLoopItems.length > 0
+                      {platform === 'ai_247' && aiLoopItems.length > 0
                         ? `Sẵn sàng ${aiLoopItems.length} sản phẩm — bấm "▶ Bật AI MC Live 24/24" để MC giới thiệu lần lượt từng sản phẩm bằng giọng nói.`
-                        : liveUrl
-                          ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
-                          : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu và trợ lý AI Live 24/7.'}
+                        : platform === 'tiktok'
+                          ? liveUrl
+                            ? 'Đang chờ tín hiệu phát trực tiếp từ TikTok Live Studio hoặc bấm nút bên dưới để mở trực tiếp trên TikTok.'
+                            : 'Chưa cấu hình link kênh TikTok Live Studio.'
+                          : liveUrl
+                            ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
+                            : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu.'}
                     </p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                      {aiLoopItems.length > 0 && (
+                      {platform === 'ai_247' && aiLoopItems.length > 0 && (
                         <button
                           type="button"
                           onClick={() => setAiLoopActive(true)}
@@ -1484,7 +1494,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                           ▶ Bật AI MC Live 24/24 ({aiLoopItems.length} SP)
                         </button>
                       )}
-                      {liveUrl && (
+                      {platform !== 'ai_247' && liveUrl && (
                         <a
                           href={liveUrl}
                           target="_blank"
@@ -1559,7 +1569,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               >
                 📱 Khung Dọc 9:16
               </a>
-              {liveUrl && (
+              {platform !== 'ai_247' && liveUrl && (
                 <a
                   href={liveUrl}
                   target="_blank"
@@ -1580,7 +1590,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
             </div>
           </div>
 
-          {/* Phase 4: AI Live 24/24 Multilingual MC Controls */}
+          {/* Phase 4: AI Live 24/24 Multilingual MC Controls — ONLY shown in ai_247 mode */}
+          {platform === 'ai_247' && (
           <div
             style={{
               padding: '12px 16px',
@@ -1681,6 +1692,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               </div>
             )}
           </div>
+          )}
         </section>
 
         {/* Right: Comments & Products Sidebar */}
