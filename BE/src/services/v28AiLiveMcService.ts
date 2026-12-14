@@ -20,32 +20,28 @@ export const AI_LIVE_LANGUAGES: Array<{
       label: 'English',
       speechLang: 'en-US',
       edgeVoiceId: 'en-US-JennyNeural',
-      ttsStyle:
-        'Speak naturally in fluent American English as a friendly female livestream host. Read the English text verbatim, keeping proper brand names natural. Do NOT translate into Vietnamese.',
+      ttsStyle: 'Fluent US English female host. Read verbatim, never translate.',
     },
     {
       code: 'zh',
       label: '中文 (Chinese)',
       speechLang: 'zh-CN',
       edgeVoiceId: 'zh-CN-XiaoxiaoNeural',
-      ttsStyle:
-        'Speak naturally in fluent standard Mandarin Chinese as a friendly female livestream host. Read the Chinese text verbatim. Do NOT translate into Vietnamese.',
+      ttsStyle: 'Fluent Mandarin Chinese female host. Read verbatim, never translate.',
     },
     {
       code: 'ko',
       label: '한국어 (Korean)',
       speechLang: 'ko-KR',
       edgeVoiceId: 'ko-KR-SunHiNeural',
-      ttsStyle:
-        'Speak naturally in fluent standard Korean as a friendly female livestream host. Read the Korean text verbatim. Do NOT translate into Vietnamese.',
+      ttsStyle: 'Fluent Korean female host. Read verbatim, never translate.',
     },
     {
       code: 'th',
       label: 'ภาษาไทย (Thai)',
       speechLang: 'th-TH',
       edgeVoiceId: 'th-TH-PremwadeeNeural',
-      ttsStyle:
-        'Speak naturally in fluent standard Thai as a friendly female livestream host. Read the Thai text verbatim. Do NOT translate into Vietnamese.',
+      ttsStyle: 'Fluent Thai female host. Read verbatim, never translate.',
     },
   ];
 
@@ -161,7 +157,7 @@ export function buildProductLoopScript(
   lang: AiLiveLanguage
 ): string {
   const priceStr = formatPriceText(product, lang);
-  const desc = (product.description || '').trim().slice(0, 140);
+  const desc = (product.description || '').trim().slice(0, 100);
   switch (lang) {
     case 'en':
       return `Welcome to ${shopName}. Featured product: ${product.name}, priced at ${priceStr}. ${desc}`;

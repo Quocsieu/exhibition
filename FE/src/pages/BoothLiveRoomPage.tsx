@@ -65,7 +65,15 @@ function computeLiveBroadcastSlot(
   return Math.floor(totalSeconds / Math.max(1, slotSeconds)) % itemCount;
 }
 
-function HlsVideoPlayer({ src, poster }: { src: string; poster?: string }) {
+function HlsVideoPlayer({
+  src,
+  poster,
+  onAspectDetected,
+}: {
+  src: string;
+  poster?: string;
+  onAspectDetected?: (ratio: '16:9' | '9:16') => void;
+}) {
   const ref = useRef<HTMLVideoElement | null>(null);
 
   useEffect(() => {
@@ -99,6 +107,12 @@ function HlsVideoPlayer({ src, poster }: { src: string; poster?: string }) {
       muted
       playsInline
       poster={poster}
+      onLoadedMetadata={(e) => {
+        const v = e.currentTarget;
+        if (v.videoWidth > 0 && v.videoHeight > 0 && onAspectDetected) {
+          onAspectDetected(v.videoHeight > v.videoWidth ? '9:16' : '16:9');
+        }
+      }}
       style={{ width: '100%', height: '100%', objectFit: 'contain' }}
     />
   );
@@ -648,6 +662,25 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
 
   const [tiktokProxyUrl, setTiktokProxyUrl] = useState<string>('');
   const [tiktokStatusHint, setTiktokStatusHint] = useState<string>('');
+  const [stageAspectMode, setStageAspectMode] = useState<'auto' | '16:9' | '9:16'>('auto');
+  const [detectedAspect, setDetectedAspect] = useState<'16:9' | '9:16' | null>(null);
+
+  useEffect(() => {
+    try {
+      sessionStorage.setItem('v28_live_return_booth', boothId);
+    } catch {
+      // ignore storage failure
+    }
+  }, [boothId]);
+
+  useEffect(() => {
+    setDetectedAspect(null);
+  }, [boothId, platform, liveUrl]);
+
+  const effectiveStageAspect: '16:9' | '9:16' =
+    stageAspectMode !== 'auto'
+      ? stageAspectMode
+      : detectedAspect ?? (platform === 'tiktok' ? '9:16' : '16:9');
 
   useEffect(() => {
     if (platform !== 'tiktok' || !liveUrl || isHlsUrl) {
@@ -1166,13 +1199,26 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
             style={{
               position: 'relative',
               width: '100%',
-              aspectRatio: '16 / 9',
               background: '#020617',
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'center',
             }}
           >
+            <div
+              style={{
+                position: 'relative',
+                width: '100%',
+                maxWidth: effectiveStageAspect === '9:16' ? 420 : '100%',
+                aspectRatio: effectiveStageAspect === '9:16' ? '9 / 16' : '16 / 9',
+                maxHeight: effectiveStageAspect === '9:16' ? '74vh' : undefined,
+                background: '#020617',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                margin: '0 auto',
+              }}
+            >
             {platform === 'facebook' && facebookEmbedUrl ? (
               <iframe
                 title={`Facebook Live - ${shopName}`}
@@ -1185,6 +1231,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               <HlsVideoPlayer
                 src={tiktokProxyUrl ? resolveAssetUrl(tiktokProxyUrl) : liveUrl}
                 poster={backdropImg || undefined}
+                onAspectDetected={setDetectedAspect}
               />
             ) : (liveCfg?.liveVideos?.length || 0) > 0 ? (
               <>
@@ -1202,6 +1249,12 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   onEnded={() =>
                     setLoopVideoIdx((prev) => (prev + 1) % liveCfg!.liveVideos!.length)
                   }
+                  onLoadedMetadata={(e) => {
+                    const v = e.currentTarget;
+                    if (v.videoWidth > 0 && v.videoHeight > 0) {
+                      setDetectedAspect(v.videoHeight > v.videoWidth ? '9:16' : '16:9');
+                    }
+                  }}
                   style={{ width: '100%', height: '100%', objectFit: 'contain' }}
                 />
                 {isDucking && (
@@ -1517,6 +1570,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 )}
               </div>
             )}
+            </div>
           </div>
 
           {/* Action Bar below player */}
@@ -1537,38 +1591,54 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               <span>{data?.products.length || 0} sản phẩm trưng bày</span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
-              <a
-                href={`/live/${encodeURIComponent(boothId)}?mode=obs&ratio=16:9`}
-                target="_blank"
-                rel="noreferrer"
+              <button
+                type="button"
+                onClick={() => setStageAspectMode('auto')}
                 style={{
                   padding: '6px 10px',
                   borderRadius: 8,
-                  background: '#1e293b',
-                  color: '#fbbf24',
-                  textDecoration: 'none',
+                  border: stageAspectMode === 'auto' ? '1px solid #38bdf8' : '1px solid #334155',
+                  background: stageAspectMode === 'auto' ? '#0c4a6e' : '#1e293b',
+                  color: stageAspectMode === 'auto' ? '#e0f2fe' : '#cbd5e1',
                   fontWeight: 700,
                   fontSize: 12,
+                  cursor: 'pointer',
                 }}
               >
-                📺 Khung OBS 16:9
-              </a>
-              <a
-                href={`/live/${encodeURIComponent(boothId)}?mode=obs&ratio=9:16`}
-                target="_blank"
-                rel="noreferrer"
+                🔄 Tự động ({effectiveStageAspect})
+              </button>
+              <button
+                type="button"
+                onClick={() => setStageAspectMode('16:9')}
                 style={{
                   padding: '6px 10px',
                   borderRadius: 8,
-                  background: '#1e293b',
-                  color: '#34d399',
-                  textDecoration: 'none',
+                  border: stageAspectMode === '16:9' ? '1px solid #fbbf24' : '1px solid #334155',
+                  background: stageAspectMode === '16:9' ? '#451a03' : '#1e293b',
+                  color: '#fbbf24',
                   fontWeight: 700,
                   fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                📺 Khung 16:9
+              </button>
+              <button
+                type="button"
+                onClick={() => setStageAspectMode('9:16')}
+                style={{
+                  padding: '6px 10px',
+                  borderRadius: 8,
+                  border: stageAspectMode === '9:16' ? '1px solid #34d399' : '1px solid #334155',
+                  background: stageAspectMode === '9:16' ? '#064e3b' : '#1e293b',
+                  color: '#34d399',
+                  fontWeight: 700,
+                  fontSize: 12,
+                  cursor: 'pointer',
                 }}
               >
                 📱 Khung Dọc 9:16
-              </a>
+              </button>
               {platform !== 'ai_247' && liveUrl && (
                 <a
                   href={liveUrl}
@@ -1861,6 +1931,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   >
                     {posting ? '...' : 'Gửi'}
                   </button>
+                  {platform === 'ai_247' && (
                   <button
                     type="button"
                     onClick={handleAskAiMc}
@@ -1878,6 +1949,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   >
                     {askingAi ? '...' : 'Hỏi AI MC'}
                   </button>
+                  )}
                 </div>
               </form>
             </>

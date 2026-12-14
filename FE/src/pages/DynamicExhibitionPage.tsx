@@ -1194,6 +1194,28 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setCameraMode('focus');
   }, [cameraMode, sendTeleport, npcSession]);
 
+  const restoredLiveCheckpointRef = useRef(false);
+  useEffect(() => {
+    if (!world || restoredLiveCheckpointRef.current) return;
+    let returnBoothId = '';
+    try {
+      returnBoothId = sessionStorage.getItem('v28_live_return_booth') || '';
+    } catch {
+      returnBoothId = '';
+    }
+    if (!returnBoothId) return;
+    restoredLiveCheckpointRef.current = true;
+    try {
+      sessionStorage.removeItem('v28_live_return_booth');
+    } catch {
+      // ignore storage failure
+    }
+    const targetBooth = world.booths.find((b) => b.boothId === returnBoothId);
+    if (targetBooth) {
+      handleTeleportToBooth(targetBooth);
+    }
+  }, [world, handleTeleportToBooth]);
+
   const handleFocusBooth = useCallback((booth: V28BoothPlacementView) => {
     warmBoothProductImages(booth);
     if (cameraMode === 'overview' || cameraMode === 'explore') {

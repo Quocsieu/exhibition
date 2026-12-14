@@ -247,7 +247,7 @@ export class GeminiTtsProvider implements TtsProviderAdapter {
       req.style?.trim() ||
       (isVietnamese
         ? cfg.geminiStyle
-        : `Speak naturally in fluent ${language} as a friendly female livestream host. Read the exact text verbatim in ${language}. Do NOT translate into Vietnamese or any other language.`);
+        : `Natural ${language} female host. Read verbatim, never translate.`);
     const timeoutMs = req.timeoutMs ?? cfg.timeoutMs;
     const t0 = Date.now();
 

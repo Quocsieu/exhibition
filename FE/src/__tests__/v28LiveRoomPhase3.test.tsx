@@ -32,8 +32,8 @@ describe('Phase 3 — 3D Standee & BoothLiveRoomPage Wiring', () => {
     expect(pageSrc).toContain('isDucking');
     expect(pageSrc).toContain('0.15');
     expect(pageSrc).toContain('obs-broadcast-stage');
-    expect(pageSrc).toContain('mode=obs&ratio=16:9');
-    expect(pageSrc).toContain('mode=obs&ratio=9:16');
+    expect(pageSrc).toContain('stageAspectMode');
+    expect(pageSrc).toContain('v28_live_return_booth');
 
     const loopMgrSrc = fs.readFileSync(
       path.resolve(process.cwd(), 'FE/src/components/adminV28/LiveVideoLoopManager.tsx'),
