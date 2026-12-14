@@ -881,26 +881,29 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         </section>
 
         <section className="dashboard-card">
-          <h3 style={{ marginTop: 0 }}>
+          <h3 style={{ marginTop: 0, marginBottom: 14, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
             {editingId ? 'Sửa sản phẩm trong Catalog' : 'Tạo sản phẩm mới (không cần chọn gian hàng)'}
           </h3>
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <label>
-              Tên sản phẩm *
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
+              <span>Tên sản phẩm <span style={{ color: '#dc2626' }}>*</span></span>
               <input
                 type="text"
                 required
                 minLength={2}
+                placeholder="VD: Trà sen cổ truyền..."
                 value={form.name}
                 onChange={(e) => setForm({ ...form, name: e.target.value })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
               />
             </label>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(110px, 1fr))', gap: 8 }}>
-              <label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
                 Trạng thái giá
                 <select
                   value={form.priceStatus}
                   onChange={(e) => setForm({ ...form, priceStatus: e.target.value as 'listed' | 'contact' })}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                 >
                   <option value="listed">Giá niêm yết</option>
                   <option value="contact">Giá Liên hệ</option>
@@ -908,78 +911,97 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
               </label>
               {form.priceStatus === 'listed' && (
                 <>
-                  <label>
-                    Giá bán *
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
+                    <span>Giá bán <span style={{ color: '#dc2626' }}>*</span></span>
                     <input
                       type="number"
                       min={0}
                       required
                       value={form.price}
                       onChange={(e) => setForm({ ...form, price: e.target.value })}
+                      style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                     />
                   </label>
-                  <label>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
                     Tiền tệ
                     <input
                       type="text"
                       value={form.currency}
                       onChange={(e) => setForm({ ...form, currency: e.target.value })}
+                      style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                     />
                   </label>
                 </>
               )}
             </div>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <label>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
                 Danh mục
                 <input
                   type="text"
                   placeholder="VD: KHÔ TÔM, Giỏ quà..."
                   value={form.category}
                   onChange={(e) => setForm({ ...form, category: e.target.value })}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                 />
               </label>
-              <label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
                 SKU
                 <input
                   type="text"
+                  placeholder="VD: SP-001"
                   value={form.sku}
                   onChange={(e) => setForm({ ...form, sku: e.target.value })}
+                  style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
                 />
               </label>
             </div>
-            <label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
               URL Hình ảnh
               <input
                 type="url"
                 placeholder="https://..."
                 value={form.imageUrl}
                 onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
               />
             </label>
-            <label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
               URL Trang sản phẩm
               <input
                 type="url"
                 placeholder="https://..."
                 value={form.sourceUrl}
                 onChange={(e) => setForm({ ...form, sourceUrl: e.target.value })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
               />
             </label>
-            <label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
               Mô tả
               <textarea
                 rows={3}
+                placeholder="Mô tả ngắn gọn về sản phẩm..."
                 value={form.description}
                 onChange={(e) => setForm({ ...form, description: e.target.value })}
+                style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff', resize: 'vertical', fontFamily: 'inherit' }}
               />
             </label>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button type="submit" className="btn btn-primary" disabled={!companyId}>
+            <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+              <button
+                type="submit"
+                className="v28-btn v28-btn--primary"
+                disabled={!companyId}
+                style={{ padding: '9px 18px', borderRadius: 8, fontWeight: 700, fontSize: 13 }}
+              >
                 {editingId ? 'Lưu cập nhật' : 'Lưu vào Kho sản phẩm'}
               </button>
               {editingId && (
-                <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                <button
+                  type="button"
+                  className="v28-btn v28-btn--secondary"
+                  onClick={resetForm}
+                  style={{ padding: '9px 16px', borderRadius: 8, fontWeight: 600, fontSize: 13 }}
+                >
                   Hủy
                 </button>
               )}

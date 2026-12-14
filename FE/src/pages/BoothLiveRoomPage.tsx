@@ -288,6 +288,56 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     loadRoom();
   }, [loadRoom]);
 
+  // Auto-sync liveConfig changes (e.g. switching AI Live <-> Facebook <-> TikTok in /admin) without reloading the page
+  useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
+    const syncRoomConfig = async () => {
+      if (cancelled || inFlight) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const res = await v28Api.getBoothLiveRoom(boothId);
+        if (cancelled) return;
+        setData((prev) => {
+          if (!prev) return res;
+          if (JSON.stringify(prev.liveConfig ?? null) === JSON.stringify(res.liveConfig ?? null)) {
+            return prev;
+          }
+          return { ...prev, liveConfig: res.liveConfig, products: res.products };
+        });
+      } catch {
+        // ignore transient sync error
+      } finally {
+        inFlight = false;
+      }
+    };
+    const onFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncRoomConfig();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('v28_live_config_sync');
+      bc.onmessage = () => {
+        void syncRoomConfig();
+      };
+    }
+    const timer = window.setInterval(() => {
+      void syncRoomConfig();
+    }, 5_000);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+      bc?.close();
+      window.clearInterval(timer);
+    };
+  }, [boothId]);
+
   const stopAiSpeech = useCallback(() => {
     if (audioRef.current) {
       audioRef.current.pause();
@@ -455,19 +505,37 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     };
   }, [aiLang, boothId, stopAiSpeech]);
 
-  // Strict mode isolation: auto-start AI Live MC ONLY when platform === 'ai_247'; stop AI MC in TikTok/Facebook/HLS modes
+  // Strict mode isolation: auto-start AI Live MC immediately when platform === 'ai_247'; stop AI MC in TikTok/Facebook/HLS modes
   useEffect(() => {
     const livePlat = data?.liveConfig?.livePlatform;
-    const liveStatus = data?.liveConfig?.liveStatus;
     if (livePlat === 'ai_247') {
-      if (liveStatus !== 'off' && aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
+      if (aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
         setAiLoopActive(true);
       }
     } else if (livePlat && aiLoopActive) {
       setAiLoopActive(false);
       stopAiSpeech();
     }
-  }, [data?.liveConfig?.livePlatform, data?.liveConfig?.liveStatus, aiLoopItems.length, aiLoopActive, stopAiSpeech]);
+  }, [data?.liveConfig?.livePlatform, aiLoopItems.length, aiLoopActive, stopAiSpeech]);
+
+  // If browser blocked initial autoplay audio, unlock immediately on first click/tap/key anywhere
+  useEffect(() => {
+    if (!autoplayBlocked || aiMuted || platform !== 'ai_247') return;
+    const unlock = () => {
+      setAutoplayBlocked(false);
+      if (audioRef.current) {
+        audioRef.current.play().catch(() => {});
+      } else {
+        setLoopVersion((v) => v + 1);
+      }
+    };
+    window.addEventListener('pointerdown', unlock, { once: true });
+    window.addEventListener('keydown', unlock, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, [autoplayBlocked, aiMuted, data?.liveConfig?.livePlatform]);
 
   useEffect(() => {
     const items = aiLoopItemsRef.current;
@@ -657,6 +725,16 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
 
   const platform = liveCfg?.livePlatform || 'off';
   const liveUrl = liveCfg?.liveUrl || '';
+  const externalLiveUrl = useMemo(() => {
+    const trimmed = liveUrl.trim();
+    if (!trimmed) return '';
+    if (/^https?:\/\//i.test(trimmed)) return trimmed;
+    if (platform === 'tiktok') {
+      const handle = trimmed.replace(/^@+/, '').split('/')[0];
+      return handle ? `https://www.tiktok.com/@${encodeURIComponent(handle)}/live` : '';
+    }
+    return `https://${trimmed}`;
+  }, [liveUrl, platform]);
   const isLive = liveCfg?.liveStatus === 'live';
   const isHlsUrl = /\.m3u8(\?|$)/i.test(liveUrl);
 
@@ -1209,9 +1287,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               style={{
                 position: 'relative',
                 width: '100%',
-                maxWidth: effectiveStageAspect === '9:16' ? 420 : '100%',
+                maxWidth: effectiveStageAspect === '9:16' ? 'min(340px, calc(62dvh * 9 / 16))' : '100%',
                 aspectRatio: effectiveStageAspect === '9:16' ? '9 / 16' : '16 / 9',
-                maxHeight: effectiveStageAspect === '9:16' ? '74vh' : undefined,
+                maxHeight: effectiveStageAspect === '9:16' ? '62dvh' : undefined,
                 background: '#020617',
                 display: 'flex',
                 alignItems: 'center',
@@ -1547,9 +1625,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                           ▶ Bật AI MC Live 24/24 ({aiLoopItems.length} SP)
                         </button>
                       )}
-                      {platform !== 'ai_247' && liveUrl && (
+                      {platform !== 'ai_247' && externalLiveUrl && (
                         <a
-                          href={liveUrl}
+                          href={externalLiveUrl}
                           target="_blank"
                           rel="noreferrer"
                           style={{
@@ -1639,9 +1717,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               >
                 📱 Khung Dọc 9:16
               </button>
-              {platform !== 'ai_247' && liveUrl && (
+              {platform !== 'ai_247' && externalLiveUrl && (
                 <a
-                  href={liveUrl}
+                  href={externalLiveUrl}
                   target="_blank"
                   rel="noreferrer"
                   style={{

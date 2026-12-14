@@ -1194,8 +1194,9 @@ export const v28Api = {
     contactEmail?: string;
     contactUrl?: string;
     slotProductIds?: Array<string | null>;
+    autoApply?: boolean;
   }) =>
-    v28Request<{ submission: unknown }>('/exhibitor/booth/submit', {
+    v28Request<{ submission: unknown; appliedImmediately?: boolean }>('/exhibitor/booth/submit', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -2371,8 +2372,9 @@ export const v28RewardApi = {
     contactEmail?: string;
     contactUrl?: string;
     slotProductIds?: Array<string | null>;
+    autoApply?: boolean;
   }) =>
-    v28Request<{ submission: unknown }>('/exhibitor/booth/submit', {
+    v28Request<{ submission: unknown; appliedImmediately?: boolean }>('/exhibitor/booth/submit', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

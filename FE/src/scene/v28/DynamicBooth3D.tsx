@@ -1143,7 +1143,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             <mesh position={[0, 0.03, 0]} geometry={STANDEE_BASE_GEOM} material={STAND_BASE_MAT} />
             <mesh position={[0, 0.75, 0]} geometry={STANDEE_FRAME_GEOM} material={STAND_BASE_MAT} />
             <mesh position={[0, 0.75, 0.028]} geometry={STANDEE_SCREEN_GEOM}>
-              <meshBasicMaterial map={standeeTexture} toneMapped={false} />
+              <meshBasicMaterial key={standeeKey} map={standeeTexture} toneMapped={false} />
             </mesh>
           </group>
         )}

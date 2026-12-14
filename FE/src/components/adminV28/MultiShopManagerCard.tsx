@@ -343,13 +343,19 @@ export const ExhibitorPortalView: React.FC<{
         setLogoUrl(res.booth.logoUrl || '');
       }
       setQuota(res.quota);
-      setProducts(prodRes.items || []);
+      const activeProducts = prodRes.items || [];
+      setProducts(activeProducts);
       const nextSlots: Array<string | null> = [null, null, null, null, null, null];
       for (const s of res.slots || []) {
-        const m = /^slot-(\d+)$/.exec(s.slotId);
+        const m = /^slot[-_](\d+)$/i.exec(s.slotId);
         if (m) {
           const idx = Number(m[1]) - 1;
           if (idx >= 0 && idx < 6) nextSlots[idx] = s.productId;
+        }
+      }
+      if (nextSlots.every((id) => !id) && activeProducts.length > 0) {
+        for (let i = 0; i < Math.min(6, activeProducts.length); i += 1) {
+          nextSlots[i] = activeProducts[i].id;
         }
       }
       setSlots(nextSlots);
@@ -379,11 +385,12 @@ export const ExhibitorPortalView: React.FC<{
         color,
         logoUrl,
         slotProductIds: slots,
+        autoApply: true,
       });
-      setMsg('Đã gửi yêu cầu cập nhật gian hàng lên Admin để duyệt.');
+      setMsg('Đã lưu và cập nhật sản phẩm lên gian hàng 3D ngay lập tức!');
       await loadBooth();
     } catch (e2) {
-      setErr((e2 as Error).message || 'Gửi yêu cầu thất bại.');
+      setErr((e2 as Error).message || 'Cập nhật gian hàng thất bại.');
     } finally {
       setSubmitting(false);
     }
@@ -516,7 +523,7 @@ export const ExhibitorPortalView: React.FC<{
           </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button type="submit" disabled={submitting} className="v28-btn v28-btn--primary">
-              {submitting ? 'Đang gửi...' : 'Gửi duyệt cập nhật gian hàng'}
+              {submitting ? 'Đang cập nhật...' : 'Lưu & Cập nhật gian hàng ngay'}
             </button>
           </div>
         </form>

@@ -39,7 +39,6 @@ describe('Phase 3 — 3D Standee & BoothLiveRoomPage Wiring', () => {
       path.resolve(process.cwd(), 'FE/src/components/adminV28/LiveVideoLoopManager.tsx'),
       'utf8'
     );
-    expect(loopMgrSrc).toContain('generateBoothAiVideo');
     expect(loopMgrSrc).toContain('uploadBoothLiveVideo');
     expect(loopMgrSrc).toContain('mode=obs&ratio=9:16');
   });

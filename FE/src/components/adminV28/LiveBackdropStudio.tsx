@@ -78,6 +78,11 @@ export const LiveBackdropStudio: React.FC<{
       const res = await v28Api.renderBoothBackdrop(boothId, backdropConfig);
       setBackdropImageUrl(res.rendered.imageUrl);
       setMsg('Đã lưu cấu hình Livestream & render ảnh Backdrop cho gian hàng.');
+      if (typeof BroadcastChannel !== 'undefined') {
+        const ch = new BroadcastChannel('v28_live_config_sync');
+        ch.postMessage({ boothId, ts: Date.now() });
+        ch.close();
+      }
     } catch (e2) {
       setErr((e2 as Error).message || 'Lưu thất bại.');
     } finally {
@@ -153,7 +158,7 @@ export const LiveBackdropStudio: React.FC<{
             <option value="off">Tắt Livestream</option>
             <option value="facebook">Facebook Live (Link bài live)</option>
             <option value="tiktok">TikTok Live Studio (Link kênh/live)</option>
-            <option value="hls">Luồng HLS (.m3u8) / Restream</option>
+            <option value="hls">Phần mềm khác (OBS, vMix... / .m3u8)</option>
             <option value="ai_247">AI MC Live 24/24 (Đa ngôn ngữ)</option>
           </select>
         </label>
@@ -178,11 +183,21 @@ export const LiveBackdropStudio: React.FC<{
           />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Link Live (FB / TikTok / .m3u8)
+          {livePlatform === 'tiktok'
+            ? 'ID TikTok (@ten_kenh) hoặc Link Live'
+            : livePlatform === 'facebook'
+              ? 'Link bài viết / video Facebook Live'
+              : 'Link Live (FB / TikTok / .m3u8)'}
           <input
             value={liveUrl}
             onChange={(e) => setLiveUrl(e.target.value)}
-            placeholder="https://www.facebook.com/... hoặc https://www.tiktok.com/@..."
+            placeholder={
+              livePlatform === 'tiktok'
+                ? 'vd: nguyenquoc_sieu hoặc https://www.tiktok.com/@...'
+                : livePlatform === 'facebook'
+                  ? 'https://www.facebook.com/<page>/videos/<id>'
+                  : 'https://www.facebook.com/... hoặc https://www.tiktok.com/@...'
+            }
             style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
           />
         </label>

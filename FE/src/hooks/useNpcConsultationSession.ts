@@ -990,9 +990,30 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           ) {
             return;
           }
-          // Phase 1.7.4 Case B: If booth audio is missing, stale, or mixed-voice:
-          // In strict Dual Voice mode, do NOT fall back to DIRECT_TTS (Piper) or another voice.
+          // Phase 1.7.4 Case B: If booth greeting clips (welcome/company_intro/closing) are missing/fallback,
+          // still play ready real product intro clips directly instead of blocking the booth NPC.
           if (pack.voiceReadiness && !pack.voiceReadiness.ready) {
+            const realReadyClips = (pack.clips || []).filter(
+              (c) => c.status === 'ready' && c.provider !== 'local-fallback'
+            );
+            const realReadySlotKeys = new Set(realReadyClips.map((c) => c.slotKey));
+            const playableSteps = steps.filter(
+              (st) => st.slotKey.startsWith('slot_') && realReadySlotKeys.has(st.slotKey)
+            );
+            if (strictDualVoice && playableSteps.length > 0) {
+              const filteredPack = { ...pack, clips: realReadyClips };
+              stepsRef.current = playableSteps;
+              audioPackRef.current = filteredPack;
+              if (!audioCtx.isAudioAuthorized()) {
+                return;
+              }
+              await playFromCursor(booth, playableSteps, filteredPack, { stepIndex: 0, chunkIndex: 0, offsetSec: 0 }, runNonce, {
+                skipBackendSynth: strictDualVoice,
+                allowLegacyFallback: !strictDualVoice,
+                hybridAudioCtx: audioCtx,
+              });
+              return;
+            }
             if (strictDualVoice) {
               globalVoiceManager.markError(gvmSession.generationToken, `Chưa có audio giọng ${selectedVoice} cho gian hàng này.`);
               setSessionState('ERROR');

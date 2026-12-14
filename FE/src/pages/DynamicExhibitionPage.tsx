@@ -541,6 +541,73 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     loadActiveWorld();
   }, [loadActiveWorld]);
 
+  // Auto-sync booth liveConfig (Facebook / TikTok / AI Live / Backdrop) in 3D world without full page reload
+  useEffect(() => {
+    let cancelled = false;
+    let inFlight = false;
+    const syncLiveBoothConfigs = async () => {
+      if (cancelled || inFlight || !hasLoadedWorldRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+      inFlight = true;
+      try {
+        const { world: fresh } = await v28Api.getActiveWorld(previewVersionId, true);
+        if (cancelled || !fresh?.booths) return;
+        const freshMap = new Map(fresh.booths.map((b) => [b.boothId, b.liveConfig]));
+        setWorld((prev) => {
+          if (!prev) return prev;
+          let changed = false;
+          const nextBooths = prev.booths.map((b) => {
+            const nextCfg = freshMap.get(b.boothId);
+            if (JSON.stringify(b.liveConfig ?? null) !== JSON.stringify(nextCfg ?? null)) {
+              changed = true;
+              return { ...b, liveConfig: nextCfg };
+            }
+            return b;
+          });
+          return changed ? { ...prev, booths: nextBooths } : prev;
+        });
+        setFocusedBooth((prev) => {
+          if (!prev) return prev;
+          const nextCfg = freshMap.get(prev.boothId);
+          if (JSON.stringify(prev.liveConfig ?? null) !== JSON.stringify(nextCfg ?? null)) {
+            return { ...prev, liveConfig: nextCfg };
+          }
+          return prev;
+        });
+      } catch {
+        // ignore transient background sync error
+      } finally {
+        inFlight = false;
+      }
+    };
+
+    const onVisibilityOrFocus = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void syncLiveBoothConfigs();
+      }
+    };
+    window.addEventListener('focus', onVisibilityOrFocus);
+    document.addEventListener('visibilitychange', onVisibilityOrFocus);
+    let bc: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      bc = new BroadcastChannel('v28_live_config_sync');
+      bc.onmessage = () => {
+        void syncLiveBoothConfigs();
+      };
+    }
+    const timer = window.setInterval(() => {
+      void syncLiveBoothConfigs();
+    }, 5_000);
+
+    return () => {
+      cancelled = true;
+      window.removeEventListener('focus', onVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', onVisibilityOrFocus);
+      bc?.close();
+      window.clearInterval(timer);
+    };
+  }, [previewVersionId]);
+
   // Controlled cache-only Piper WASM prewarm AFTER World 3D has loaded:
   // ONLY warms the worker if the model is ALREADY cached in CacheStorage (0 network bytes for non-NPC visitors!)
   useEffect(() => {

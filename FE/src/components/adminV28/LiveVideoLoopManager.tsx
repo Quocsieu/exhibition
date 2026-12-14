@@ -11,10 +11,6 @@ export const LiveVideoLoopManager: React.FC<LiveVideoLoopManagerProps> = ({ boot
   const [videoUrl, setVideoUrl] = useState('');
   const [aspectRatio, setAspectRatio] = useState<'16:9' | '9:16'>('16:9');
 
-  const [aiProductName, setAiProductName] = useState('');
-  const [aiPriceText, setAiPriceText] = useState('');
-  const [aiPrompt, setAiPrompt] = useState('');
-
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
@@ -94,30 +90,6 @@ export const LiveVideoLoopManager: React.FC<LiveVideoLoopManagerProps> = ({ boot
     }
   };
 
-  const handleGenerateAiVideo = async () => {
-    if (!aiProductName.trim() || busy) return;
-    setBusy(true);
-    setErr('');
-    setMsg('');
-    try {
-      const res = await v28Api.generateBoothAiVideo(boothId, {
-        productName: aiProductName.trim(),
-        priceText: aiPriceText.trim() || undefined,
-        aspectRatio,
-        customPrompt: aiPrompt.trim() || undefined,
-      });
-      setVideos(res.videos || []);
-      setAiProductName('');
-      setAiPriceText('');
-      setAiPrompt('');
-      setMsg(`Đã tạo xong video AI "${res.video.title}"!`);
-    } catch (error) {
-      setErr((error as Error).message);
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleDelete = async (id: string) => {
     setBusy(true);
     setErr('');
@@ -153,7 +125,7 @@ export const LiveVideoLoopManager: React.FC<LiveVideoLoopManagerProps> = ({ boot
     <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <strong style={{ fontSize: 15 }}>Video Loop Quay Sẵn & Tạo Video AI (Veo / Gemini Omni)</strong>
+          <strong style={{ fontSize: 15 }}>Video Loop Quay Sẵn (MP4 / Link URL)</strong>
           <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
             Phát xoay vòng trên Phòng Live và tự động giảm âm lượng nền khi AI MC trả lời khách.
           </div>
@@ -234,54 +206,6 @@ export const LiveVideoLoopManager: React.FC<LiveVideoLoopManagerProps> = ({ boot
           />
         </label>
       </form>
-
-      {/* 2. Generate Product Intro Video via Gemini Omni / Veo */}
-      <div
-        style={{
-          marginTop: 12,
-          padding: 12,
-          borderRadius: 10,
-          background: '#f0fdf4',
-          border: '1px solid #bbf7d0',
-          display: 'flex',
-          flexWrap: 'wrap',
-          gap: 8,
-          alignItems: 'center',
-        }}
-      >
-        <input
-          type="text"
-          className="v28-input"
-          placeholder="Tên sản phẩm để AI tạo clip..."
-          value={aiProductName}
-          onChange={(e) => setAiProductName(e.target.value)}
-          style={{ flex: '1 1 180px' }}
-        />
-        <input
-          type="text"
-          className="v28-input"
-          placeholder="Giá (vd: 200k/10kg)"
-          value={aiPriceText}
-          onChange={(e) => setAiPriceText(e.target.value)}
-          style={{ width: 140 }}
-        />
-        <input
-          type="text"
-          className="v28-input"
-          placeholder="Mô tả cảnh quay (tùy chọn)"
-          value={aiPrompt}
-          onChange={(e) => setAiPrompt(e.target.value)}
-          style={{ flex: '2 1 200px' }}
-        />
-        <button
-          type="button"
-          className="v28-btn v28-btn--primary"
-          disabled={busy || !aiProductName.trim()}
-          onClick={() => void handleGenerateAiVideo()}
-        >
-          {busy ? 'Đang xử lý...' : '✨ Tạo Video SP bằng AI'}
-        </button>
-      </div>
 
       {msg && <div style={{ marginTop: 8, fontSize: 13, color: '#047857', fontWeight: 600 }}>{msg}</div>}
       {err && <div style={{ marginTop: 8, fontSize: 13, color: '#b91c1c', fontWeight: 600 }}>{err}</div>}

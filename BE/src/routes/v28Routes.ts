@@ -33,6 +33,10 @@ import {
   getTikTokProxyHeaders,
 } from '../services/v28/tiktokLiveStreamService.js';
 import {
+  isFacebookShortShareUrl,
+  resolveFacebookVideoUrl,
+} from '../services/v28/facebookLiveService.js';
+import {
   V28LiveVideoService,
   MAX_VIDEOS_PER_BOOTH,
   normalizeVideoUrl,
@@ -4284,9 +4288,10 @@ export function createV28ApiRoutes(
       contactEmail?: string;
       contactUrl?: string;
       slotProductIds?: Array<string | null>;
+      autoApply?: boolean;
     };
     try {
-      const submission = v28Db.createBoothSubmission({
+      const created = v28Db.createBoothSubmission({
         companyId,
         boothId,
         submittedBy: String(res.locals.adminUsername || 'exhibitor'),
@@ -4301,7 +4306,32 @@ export function createV28ApiRoutes(
           slotProductIds: Array.isArray(body.slotProductIds) ? body.slotProductIds : undefined,
         },
       });
-      res.status(201).json({ submission });
+      if (body.autoApply === true) {
+        const applied = v28Db.reviewBoothSubmission(
+          created.id,
+          'approved',
+          'Tự động cập nhật trực tiếp lên gian hàng',
+          { deferSlotPlacement: false }
+        );
+        const slotProductIds = Array.isArray(applied.payload?.slotProductIds)
+          ? applied.payload.slotProductIds.filter((pid): pid is string => typeof pid === 'string' && pid.trim().length > 0)
+          : [];
+        let queuedAny = false;
+        for (const pid of slotProductIds) {
+          const prod = v28Db.getProductById(pid);
+          if (prod) {
+            assetLifecycleService.enqueueIntentsForProductChange({ product: prod });
+            queuedAny = true;
+          }
+        }
+        if (queuedAny) {
+          assetCoordinator.notifyNewWork();
+        }
+        invalidatePublishedWorldCache();
+        res.status(200).json({ submission: applied, appliedImmediately: true });
+        return;
+      }
+      res.status(201).json({ submission: created, appliedImmediately: false });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -4320,7 +4350,7 @@ export function createV28ApiRoutes(
     res.json({ liveConfig });
   });
 
-  router.put('/booths/:boothId/live-config', requireAuthenticatedUser, (req: Request, res: Response) => {
+  router.put('/booths/:boothId/live-config', requireAuthenticatedUser, async (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const booth = v28Db.getBoothById(boothId);
     if (!booth) {
@@ -4341,9 +4371,14 @@ export function createV28ApiRoutes(
       backdropConfig?: Record<string, unknown>;
     };
     try {
+      let normalizedUrl = body.liveUrl;
+      const effectivePlat = body.livePlatform ?? v28Db.getBoothLiveConfig(boothId)?.livePlatform;
+      if (effectivePlat === 'facebook' && typeof normalizedUrl === 'string' && isFacebookShortShareUrl(normalizedUrl)) {
+        normalizedUrl = await resolveFacebookVideoUrl(normalizedUrl);
+      }
       const liveConfig = v28Db.upsertBoothLiveConfig(boothId, {
         livePlatform: body.livePlatform,
-        liveUrl: body.liveUrl,
+        liveUrl: normalizedUrl,
         liveStatus: body.liveStatus,
         liveTitle: body.liveTitle,
         backdropConfig: body.backdropConfig as never,
@@ -4403,7 +4438,7 @@ export function createV28ApiRoutes(
   // ============================================================================
   // PHASE 3: BOOTH LIVESTREAM ROOM & LIVE COMMENTS
   // ============================================================================
-  router.get('/booths/:boothId/live-room', (req: Request, res: Response) => {
+  router.get('/booths/:boothId/live-room', async (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const booth = v28Db.getBoothById(boothId);
     if (!booth) {
@@ -4411,7 +4446,13 @@ export function createV28ApiRoutes(
       return;
     }
     const company = booth.companyId ? v28Db.getCompanyById(booth.companyId) : null;
-    const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    let liveConfig = v28Db.getBoothLiveConfig(boothId);
+    if (liveConfig?.livePlatform === 'facebook' && liveConfig.liveUrl && isFacebookShortShareUrl(liveConfig.liveUrl)) {
+      const resolvedUrl = await resolveFacebookVideoUrl(liveConfig.liveUrl);
+      if (resolvedUrl && resolvedUrl !== liveConfig.liveUrl) {
+        liveConfig = v28Db.upsertBoothLiveConfig(boothId, { liveUrl: resolvedUrl });
+      }
+    }
     const products = booth.companyId
       ? v28Db.listProducts({ companyId: booth.companyId, status: 'active', limit: 50 }).items
       : [];
