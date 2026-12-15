@@ -35,6 +35,8 @@ import {
 import {
   isFacebookShortShareUrl,
   resolveFacebookVideoUrl,
+  isAllowedFacebookCdnUrl,
+  fetchFacebookLiveCoverUrl,
 } from '../services/v28/facebookLiveService.js';
 import {
   V28LiveVideoService,
@@ -463,8 +465,8 @@ export function createV28ApiRoutes(
     const validTypes = new Set(['image', 'audio_north', 'audio_south']);
     const assetTypes = Array.isArray(body.assetTypes)
       ? body.assetTypes.filter((x): x is 'image' | 'audio_north' | 'audio_south' =>
-          typeof x === 'string' && validTypes.has(x)
-        )
+        typeof x === 'string' && validTypes.has(x)
+      )
       : undefined;
     try {
       const isKilled = process.env.AUTO_ASSET_KILL_SWITCH === 'true';
@@ -4250,8 +4252,8 @@ export function createV28ApiRoutes(
     const booth = (assignedBoothId ? booths.find((b) => b.id === assignedBoothId) : booths[0]) || booths[0] || null;
     const slots = booth
       ? v28Db.rawDb
-          .prepare('SELECT slot_id AS slotId, product_id AS productId FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id')
-          .all(booth.id)
+        .prepare('SELECT slot_id AS slotId, product_id AS productId FROM booth_slot_assignments WHERE booth_id = ? ORDER BY slot_id')
+        .all(booth.id)
       : [];
     const maxProducts = v28Db.getCompanyMaxProducts(requestedCompanyId);
     const activeCount = v28Db.countActiveProductsByCompany(requestedCompanyId);
@@ -4288,10 +4290,9 @@ export function createV28ApiRoutes(
       contactEmail?: string;
       contactUrl?: string;
       slotProductIds?: Array<string | null>;
-      autoApply?: boolean;
     };
     try {
-      const created = v28Db.createBoothSubmission({
+      const submission = v28Db.createBoothSubmission({
         companyId,
         boothId,
         submittedBy: String(res.locals.adminUsername || 'exhibitor'),
@@ -4306,32 +4307,7 @@ export function createV28ApiRoutes(
           slotProductIds: Array.isArray(body.slotProductIds) ? body.slotProductIds : undefined,
         },
       });
-      if (body.autoApply === true) {
-        const applied = v28Db.reviewBoothSubmission(
-          created.id,
-          'approved',
-          'Tự động cập nhật trực tiếp lên gian hàng',
-          { deferSlotPlacement: false }
-        );
-        const slotProductIds = Array.isArray(applied.payload?.slotProductIds)
-          ? applied.payload.slotProductIds.filter((pid): pid is string => typeof pid === 'string' && pid.trim().length > 0)
-          : [];
-        let queuedAny = false;
-        for (const pid of slotProductIds) {
-          const prod = v28Db.getProductById(pid);
-          if (prod) {
-            assetLifecycleService.enqueueIntentsForProductChange({ product: prod });
-            queuedAny = true;
-          }
-        }
-        if (queuedAny) {
-          assetCoordinator.notifyNewWork();
-        }
-        invalidatePublishedWorldCache();
-        res.status(200).json({ submission: applied, appliedImmediately: true });
-        return;
-      }
-      res.status(201).json({ submission: created, appliedImmediately: false });
+      res.status(201).json({ submission });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -4350,6 +4326,57 @@ export function createV28ApiRoutes(
     res.json({ liveConfig });
   });
 
+  // Upload custom background image directly from Exhibitor/Admin
+  router.post(
+    '/booths/:boothId/backdrop/upload',
+    express.json({ limit: '10mb' }),
+    requireAuthenticatedUser,
+    async (req: Request, res: Response) => {
+      const boothId = getParam(req.params.boothId);
+      const booth = v28Db.getBoothById(boothId);
+      if (!booth) {
+        res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
+      if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
+      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl.trim() : '';
+      const m = dataUrl.match(/^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/i);
+      if (!m) {
+        res.status(400).json({ error: 'Ảnh không hợp lệ (hỗ trợ PNG/JPG/WebP base64).' });
+        return;
+      }
+      const buf = Buffer.from(m[2], 'base64');
+      if (buf.byteLength === 0 || buf.byteLength > 6 * 1024 * 1024) {
+        res.status(400).json({ error: 'Dung lượng ảnh phải nhỏ hơn 6MB.' });
+        return;
+      }
+      const mime = m[1].toLowerCase();
+      const ext = mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
+      const hash = crypto.createHash('sha1').update(buf).digest('hex').slice(0, 16);
+      const key = `backdrop_upload_${boothId.replace(/[^a-zA-Z0-9_-]/g, '')}_${hash}.${ext}`;
+      await productImageService.getStore().put({
+        filename: key,
+        mimeType: mime,
+        bytes: buf.byteLength,
+        data: buf,
+        sha256: hash,
+        sourceUrl: `backdrop-upload://${boothId}`,
+      });
+      const imageUrl = `/api/v28/product-images/${key}`;
+      const liveConfig = v28Db.upsertBoothLiveConfig(boothId, { backdropImageUrl: imageUrl });
+      invalidatePublishedWorldCache();
+      res.json({ imageUrl, liveConfig });
+    }
+  );
+
   router.put('/booths/:boothId/live-config', requireAuthenticatedUser, async (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const booth = v28Db.getBoothById(boothId);
@@ -4357,11 +4384,11 @@ export function createV28ApiRoutes(
       res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
       return;
     }
-    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
     if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
       res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
       return;
     }
+    if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
 
     const body = (req.body || {}) as {
       livePlatform?: 'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247';
@@ -4371,17 +4398,16 @@ export function createV28ApiRoutes(
       backdropConfig?: Record<string, unknown>;
     };
     try {
-      let normalizedUrl = body.liveUrl;
-      const effectivePlat = body.livePlatform ?? v28Db.getBoothLiveConfig(boothId)?.livePlatform;
-      if (effectivePlat === 'facebook' && typeof normalizedUrl === 'string' && isFacebookShortShareUrl(normalizedUrl)) {
-        normalizedUrl = await resolveFacebookVideoUrl(normalizedUrl);
+      const nextBackdropCfg = body.backdropConfig ? { ...body.backdropConfig } : undefined;
+      if (nextBackdropCfg && typeof nextBackdropCfg.facebookUrl === 'string' && isFacebookShortShareUrl(nextBackdropCfg.facebookUrl)) {
+        nextBackdropCfg.facebookUrl = await resolveFacebookVideoUrl(nextBackdropCfg.facebookUrl);
       }
       const liveConfig = v28Db.upsertBoothLiveConfig(boothId, {
         livePlatform: body.livePlatform,
-        liveUrl: normalizedUrl,
+        liveUrl: body.liveUrl,
         liveStatus: body.liveStatus,
         liveTitle: body.liveTitle,
-        backdropConfig: body.backdropConfig as never,
+        backdropConfig: nextBackdropCfg as never,
       });
       invalidatePublishedWorldCache();
       res.json({ liveConfig });
@@ -4395,6 +4421,10 @@ export function createV28ApiRoutes(
     const booth = v28Db.getBoothById(boothId);
     if (!booth) {
       res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+      res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
       return;
     }
     if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
@@ -4438,7 +4468,7 @@ export function createV28ApiRoutes(
   // ============================================================================
   // PHASE 3: BOOTH LIVESTREAM ROOM & LIVE COMMENTS
   // ============================================================================
-  router.get('/booths/:boothId/live-room', async (req: Request, res: Response) => {
+  router.get('/booths/:boothId/live-room', (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const booth = v28Db.getBoothById(boothId);
     if (!booth) {
@@ -4446,13 +4476,7 @@ export function createV28ApiRoutes(
       return;
     }
     const company = booth.companyId ? v28Db.getCompanyById(booth.companyId) : null;
-    let liveConfig = v28Db.getBoothLiveConfig(boothId);
-    if (liveConfig?.livePlatform === 'facebook' && liveConfig.liveUrl && isFacebookShortShareUrl(liveConfig.liveUrl)) {
-      const resolvedUrl = await resolveFacebookVideoUrl(liveConfig.liveUrl);
-      if (resolvedUrl && resolvedUrl !== liveConfig.liveUrl) {
-        liveConfig = v28Db.upsertBoothLiveConfig(boothId, { liveUrl: resolvedUrl });
-      }
-    }
+    const liveConfig = v28Db.getBoothLiveConfig(boothId);
     const products = booth.companyId
       ? v28Db.listProducts({ companyId: booth.companyId, status: 'active', limit: 50 }).items
       : [];
@@ -4461,13 +4485,13 @@ export function createV28ApiRoutes(
       booth,
       company: company
         ? {
-            id: company.id,
-            name: company.name,
-            logoUrl: company.logoUrl,
-            contactUrl: company.contactUrl,
-            contactEmail: company.contactEmail,
-            contactPhone: company.contactPhone,
-          }
+          id: company.id,
+          name: company.name,
+          logoUrl: company.logoUrl,
+          contactUrl: company.contactUrl,
+          contactEmail: company.contactEmail,
+          contactPhone: company.contactPhone,
+        }
         : null,
       liveConfig,
       products,
@@ -4506,6 +4530,62 @@ export function createV28ApiRoutes(
     });
   });
 
+  // Resolve Facebook Live preview cover image & proxy it CORS-safely for 3D Standee TextureLoader
+  router.get('/booths/:boothId/facebook-live/preview', async (req: Request, res: Response) => {
+    const boothId = getParam(req.params.boothId);
+    const booth = v28Db.getBoothById(boothId);
+    if (!booth) {
+      res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+      return;
+    }
+    const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    const cfgObj = (liveConfig?.backdropConfig || {}) as Record<string, unknown>;
+    const rawFbUrl =
+      (typeof req.query.url === 'string' && req.query.url.trim()) ||
+      (typeof cfgObj.facebookUrl === 'string' && cfgObj.facebookUrl.trim()) ||
+      (liveConfig?.livePlatform === 'facebook' ? liveConfig.liveUrl : '') ||
+      '';
+    if (!rawFbUrl) {
+      res.json({ hasUrl: false, liveUrl: '', coverUrl: null, proxyCoverUrl: null });
+      return;
+    }
+    const canonical = await resolveFacebookVideoUrl(rawFbUrl);
+    const coverUrl = await fetchFacebookLiveCoverUrl(canonical);
+    const proxyCoverUrl = coverUrl
+      ? `/api/v28/booths/${encodeURIComponent(boothId)}/facebook-live/cover?url=${encodeURIComponent(coverUrl)}`
+      : null;
+    res.json({
+      hasUrl: true,
+      liveUrl: canonical,
+      coverUrl,
+      proxyCoverUrl,
+    });
+  });
+
+  router.get('/booths/:boothId/facebook-live/cover', async (req: Request, res: Response) => {
+    const targetUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    if (!targetUrl || !isAllowedFacebookCdnUrl(targetUrl)) {
+      res.status(400).json({ error: 'URL ảnh Facebook không hợp lệ.' });
+      return;
+    }
+    try {
+      const upstream = await fetch(targetUrl, {
+        headers: { 'User-Agent': 'Mozilla/5.0' },
+        signal: AbortSignal.timeout(6000),
+      });
+      if (!upstream.ok) {
+        res.status(upstream.status).end();
+        return;
+      }
+      res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+      res.setHeader('Cache-Control', 'public, max-age=120');
+      const ab = await upstream.arrayBuffer();
+      res.send(Buffer.from(ab));
+    } catch {
+      res.status(502).end();
+    }
+  });
+
   // Resolve public TikTok Live HLS stream from booth's @username/live URL
   router.get('/booths/:boothId/tiktok-live/resolve', async (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
@@ -4515,9 +4595,11 @@ export function createV28ApiRoutes(
       return;
     }
     const liveConfig = v28Db.getBoothLiveConfig(boothId);
+    const cfgObj = (liveConfig?.backdropConfig || {}) as Record<string, unknown>;
     const targetUrl =
       (typeof req.query.url === 'string' && req.query.url.trim()) ||
-      liveConfig?.liveUrl ||
+      (typeof cfgObj.tiktokUrl === 'string' && cfgObj.tiktokUrl.trim()) ||
+      (liveConfig?.livePlatform === 'tiktok' ? liveConfig.liveUrl : '') ||
       '';
     if (!targetUrl) {
       res.json({
@@ -4765,6 +4847,10 @@ export function createV28ApiRoutes(
       res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
       return;
     }
+    if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+      res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+      return;
+    }
     if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
     const body = (req.body || {}) as {
       videos?: Array<{
@@ -4809,6 +4895,14 @@ export function createV28ApiRoutes(
         res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
         return;
       }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
       if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
       const body = (req.body || {}) as {
         title?: string;
@@ -4844,6 +4938,14 @@ export function createV28ApiRoutes(
       const booth = v28Db.getBoothById(boothId);
       if (!booth) {
         res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
         return;
       }
       if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
@@ -4935,6 +5037,10 @@ export function createV28ApiRoutes(
       res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
       return;
     }
+    if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+      res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+      return;
+    }
     if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
     const body = (req.body || {}) as {
       mode?: '3d_npc' | 'human_avatar';
@@ -4985,6 +5091,14 @@ export function createV28ApiRoutes(
       const booth = v28Db.getBoothById(boothId);
       if (!booth) {
         res.status(404).json({ error: 'Không tìm thấy gian hàng.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
+        return;
+      }
+      if (res.locals.userRole === 'exhibitor' && !booth.companyId) {
+        res.status(403).json({ error: 'Gian hàng chưa được gán cho doanh nghiệp.' });
         return;
       }
       if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;

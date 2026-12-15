@@ -1252,6 +1252,20 @@ export const v28Api = {
       }
     ),
 
+  uploadBoothBackdrop: (boothId: string, dataUrl: string) =>
+    v28Request<{ imageUrl: string; liveConfig: { backdropImageUrl: string } }>(
+      `/booths/${encodeURIComponent(boothId)}/backdrop/upload`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl }),
+      }
+    ),
+
+  resolveBoothFacebookLive: (boothId: string, url?: string) =>
+    v28Request<{ hasUrl: boolean; liveUrl: string; coverUrl: string | null; proxyCoverUrl: string | null }>(
+      `/booths/${encodeURIComponent(boothId)}/facebook-live/preview${url ? `?url=${encodeURIComponent(url)}` : ''}`
+    ),
+
   // Phase 3: Booth Live Room & Comments
   getBoothLiveRoom: (boothId: string) =>
     v28Request<V28BoothLiveRoomData>(`/booths/${encodeURIComponent(boothId)}/live-room`),
@@ -1833,6 +1847,9 @@ export interface V28BoothPlacementView {
     liveStatus: string;
     liveTitle: string;
     liveUrl: string;
+    tiktokUrl?: string;
+    facebookUrl?: string;
+    zaloPhone?: string;
     backdropImageUrl: string;
     promoTags?: Array<{ label: string; price: string }>;
   } | null;
@@ -2428,6 +2445,20 @@ export const v28RewardApi = {
         method: 'POST',
         body: JSON.stringify(backdropConfig ? { backdropConfig } : {}),
       }
+    ),
+
+  uploadBoothBackdrop: (boothId: string, dataUrl: string) =>
+    v28Request<{ imageUrl: string; liveConfig: { backdropImageUrl: string } }>(
+      `/booths/${encodeURIComponent(boothId)}/backdrop/upload`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl }),
+      }
+    ),
+
+  resolveBoothFacebookLive: (boothId: string, url?: string) =>
+    v28Request<{ hasUrl: boolean; liveUrl: string; coverUrl: string | null; proxyCoverUrl: string | null }>(
+      `/booths/${encodeURIComponent(boothId)}/facebook-live/preview${url ? `?url=${encodeURIComponent(url)}` : ''}`
     ),
 
   // Phase 3: Booth Live Room & Comments

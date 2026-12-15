@@ -648,7 +648,10 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
                   ← Về Tổng quan
                 </button>
               </div>
-              <ProductCatalog initialCompanyId={selectedCompanyId || activeWorld?.ownerCompanyId || ''} />
+              <ProductCatalog
+          initialCompanyId={selectedCompanyId || activeWorld?.ownerCompanyId || ''}
+          lockedCompanyId={userRole === 'exhibitor' ? exhibitorCompanyId : undefined}
+        />
             </div>
           )}
 

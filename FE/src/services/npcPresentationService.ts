@@ -201,6 +201,37 @@ export function computeNpcPlacement(booth: BoothFootprint): NpcPlacementTransfor
 }
 
 /**
+ * Inside-booth livestream placement: places the NPC behind the center red-cloth
+ * livestream table inside the booth, facing outward (+Z) toward approaching visitors.
+ */
+export function computeInsideBoothNpcPlacement(booth: BoothFootprint): NpcPlacementTransform {
+  const localX = 0;
+  const localY = 0.08;
+  const localZ = -0.82;
+  const localRotationY = 0;
+
+  const ry = booth.rotationY || 0;
+  const cosR = Math.cos(ry);
+  const sinR = Math.sin(ry);
+
+  const worldX = Number((booth.positionX + localX * cosR + localZ * sinR).toFixed(3));
+  const worldY = localY;
+  const worldZ = Number((booth.positionZ - localX * sinR + localZ * cosR).toFixed(3));
+  const worldRotationY = Number((ry + localRotationY).toFixed(4));
+
+  return {
+    localX,
+    localY,
+    localZ,
+    localRotationY,
+    worldX,
+    worldY,
+    worldZ,
+    worldRotationY,
+  };
+}
+
+/**
  * Validates that a booth's NPC placement does not block the walkway, approach point,
  * product slots, booth columns, planters, or booth interior obstacle box.
  */

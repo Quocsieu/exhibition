@@ -6,6 +6,7 @@ import { globalVoiceManager } from '../services/globalVoiceManager';
 import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
 import { computeNpcPlacement } from '../services/npcPresentationService';
 import type { Booth } from '../types/expo';
+import { ZaloCallModal } from '../components/ZaloCallModal';
 import {
   AiLiveLanguage,
   V28AiLiveLoopItem,
@@ -506,8 +507,15 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   }, [aiLang, boothId, stopAiSpeech]);
 
   // Strict mode isolation: auto-start AI Live MC immediately when platform === 'ai_247'; stop AI MC in TikTok/Facebook/HLS modes
+  const queryPlatParam =
+    typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('platform') : null;
+  const activeModeForAi =
+    queryPlatParam === 'ai_247' || queryPlatParam === 'facebook' || queryPlatParam === 'tiktok' || queryPlatParam === 'hls'
+      ? queryPlatParam
+      : data?.liveConfig?.livePlatform;
+
   useEffect(() => {
-    const livePlat = data?.liveConfig?.livePlatform;
+    const livePlat = activeModeForAi;
     if (livePlat === 'ai_247') {
       if (aiLoopItems.length > 0 && !aiLoopActive && !userPausedAiRef.current) {
         setAiLoopActive(true);
@@ -516,7 +524,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       setAiLoopActive(false);
       stopAiSpeech();
     }
-  }, [data?.liveConfig?.livePlatform, aiLoopItems.length, aiLoopActive, stopAiSpeech]);
+  }, [activeModeForAi, aiLoopItems.length, aiLoopActive, stopAiSpeech]);
 
   // If browser blocked initial autoplay audio, unlock immediately on first click/tap/key anywhere
   useEffect(() => {
@@ -723,8 +731,21 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     [liveCfg?.backdropImageUrl]
   );
 
-  const platform = liveCfg?.livePlatform || 'off';
-  const liveUrl = liveCfg?.liveUrl || '';
+  const requestedPlatform = searchParams?.get('platform');
+  const platform =
+    requestedPlatform === 'ai_247' ||
+    requestedPlatform === 'facebook' ||
+    requestedPlatform === 'tiktok' ||
+    requestedPlatform === 'hls'
+      ? requestedPlatform
+      : liveCfg?.livePlatform || 'off';
+  const cfgExtra = (liveCfg?.backdropConfig || {}) as Record<string, unknown>;
+  const rawPlatformUrl =
+    (platform === 'tiktok' && typeof cfgExtra.tiktokUrl === 'string' && cfgExtra.tiktokUrl.trim()) ||
+    (platform === 'facebook' && typeof cfgExtra.facebookUrl === 'string' && cfgExtra.facebookUrl.trim()) ||
+    liveCfg?.liveUrl ||
+    '';
+  const liveUrl = rawPlatformUrl;
   const externalLiveUrl = useMemo(() => {
     const trimmed = liveUrl.trim();
     if (!trimmed) return '';
@@ -742,6 +763,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [tiktokStatusHint, setTiktokStatusHint] = useState<string>('');
   const [stageAspectMode, setStageAspectMode] = useState<'auto' | '16:9' | '9:16'>('auto');
   const [detectedAspect, setDetectedAspect] = useState<'16:9' | '9:16' | null>(null);
+  const [zaloModalOpen, setZaloModalOpen] = useState(false);
 
   useEffect(() => {
     try {
@@ -1625,7 +1647,23 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                           ▶ Bật AI MC Live 24/24 ({aiLoopItems.length} SP)
                         </button>
                       )}
-                      {platform !== 'ai_247' && externalLiveUrl && (
+                      <button
+                type="button"
+                onClick={() => setZaloModalOpen(true)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#0068ff',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                📞 Zalo Call
+              </button>
+              {platform !== 'ai_247' && externalLiveUrl && (
                         <a
                           href={externalLiveUrl}
                           target="_blank"
@@ -1716,6 +1754,22 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 }}
               >
                 📱 Khung Dọc 9:16
+              </button>
+              <button
+                type="button"
+                onClick={() => setZaloModalOpen(true)}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 8,
+                  border: 'none',
+                  background: '#0068ff',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 12,
+                  cursor: 'pointer',
+                }}
+              >
+                📞 Zalo Call
               </button>
               {platform !== 'ai_247' && externalLiveUrl && (
                 <a
@@ -2181,6 +2235,17 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
           </div>
         </div>
       )}
+      <ZaloCallModal
+        open={zaloModalOpen}
+        shopName={shopName}
+        rawPhoneOrUrl={
+          (typeof cfgExtra.zaloPhone === 'string' && cfgExtra.zaloPhone.trim()) ||
+          backdropCfg?.hotline ||
+          data?.company?.contactPhone ||
+          ''
+        }
+        onClose={() => setZaloModalOpen(false)}
+      />
     </div>
   );
 };

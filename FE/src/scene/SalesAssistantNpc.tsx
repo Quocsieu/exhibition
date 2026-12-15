@@ -12,6 +12,7 @@ import {
   TARGET_NPC_HEIGHT_METERS,
   computeNormalizedNpcTransform,
   computeNpcPlacement,
+  computeInsideBoothNpcPlacement,
   getNpcAssistantProfile,
 } from '../services/npcPresentationService';
 import { npcWebAudioPlayer } from '../services/npcWebAudioPlayer';
@@ -27,6 +28,7 @@ export interface SalesAssistantNpcProps {
   activeAnimation: NpcAnimationClipName;
   onActivate: (booth: Booth) => void;
   visible?: boolean;
+  insideBooth?: boolean;
   /** Optional single-line action label override (e.g. V28 "🎙 Nghe tư vấn"). Omitted in V27.5 to preserve legacy badge. */
   actionLabel?: string;
   /** Optional compact status label override (e.g. "🔊 Đang tư vấn · Tạm dừng", "⏸ Bấm để tiếp tục"). */
@@ -1017,7 +1019,7 @@ function createNpcBadgeTexture(opts: {
 }
 
 export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
-  ({ booth, isActiveSession, activeAnimation, onActivate, visible = true, actionLabel, statusLabel, lookTargetLocalX = null, showVoiceSelector = false }) => {
+  ({ booth, isActiveSession, activeAnimation, onActivate, visible = true, insideBooth = false, actionLabel, statusLabel, lookTargetLocalX = null, showVoiceSelector = false }) => {
     const [master, setMaster] = useState<CachedNpcMaster | null>(
       () => cachedMasters[isActiveSession ? 0 : 2] ?? cachedMasters[0] ?? null
     );
@@ -1057,7 +1059,10 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
     const npcGroupRef = useRef<THREE.Group>(null);
     const animAccumRef = useRef<number>(0);
 
-    const placement = useMemo(() => computeNpcPlacement(booth), [booth]);
+    const placement = useMemo(
+      () => (insideBooth ? computeInsideBoothNpcPlacement(booth) : computeNpcPlacement(booth)),
+      [booth, insideBooth]
+    );
     const profile = useMemo(() => getNpcAssistantProfile(booth), [booth]);
 
     useEffect(() => {
@@ -1435,6 +1440,7 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
         visible={visible}
         position={[placement.localX, placement.localY, placement.localZ]}
         rotation={[0, placement.localRotationY, 0]}
+        scale={insideBooth ? [1.26, 1.26, 1.26] : [1, 1, 1]}
         onClick={handleTrigger}
         onPointerOver={(e) => {
           e.stopPropagation();

@@ -82,3 +82,67 @@ export async function resolveFacebookVideoUrl(
 
   return cleanCanonicalFacebookVideoUrl(current);
 }
+
+const ALLOWED_FB_CDN_SUFFIXES = [
+  '.fbcdn.net',
+  '.facebook.com',
+  '.fbsbx.com',
+];
+
+export function isAllowedFacebookCdnUrl(rawUrl: string): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_FB_CDN_SUFFIXES.some((s) => host === s.slice(1) || host.endsWith(s));
+  } catch {
+    return false;
+  }
+}
+
+const fbCoverCache = new Map<string, { expiresAt: number; coverUrl: string | null }>();
+
+export async function fetchFacebookLiveCoverUrl(
+  rawUrl: string,
+  fetchImpl: typeof fetch = fetch
+): Promise<string | null> {
+  const canonical = await resolveFacebookVideoUrl(rawUrl, fetchImpl);
+  if (!canonical) return null;
+  const cached = fbCoverCache.get(canonical);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.coverUrl;
+  }
+
+  let coverUrl: string | null = null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 5000);
+  try {
+    const resp = await fetchImpl(canonical, {
+      method: 'GET',
+      signal: controller.signal,
+      headers: {
+        'User-Agent': 'Mozilla/5.0 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)',
+        Accept: 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8',
+      },
+    });
+    if (resp.ok) {
+      const html = await resp.text();
+      const ogMatch =
+        html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+        html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i);
+      if (ogMatch?.[1]) {
+        const candidate = ogMatch[1].replace(/&amp;/g, '&').trim();
+        if (isAllowedFacebookCdnUrl(candidate)) {
+          coverUrl = candidate;
+        }
+      }
+    }
+  } catch {
+    coverUrl = null;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  fbCoverCache.set(canonical, { expiresAt: Date.now() + 60_000, coverUrl });
+  return coverUrl;
+}

@@ -108,6 +108,9 @@ export interface ExhibitionBoothPlacementView {
     liveStatus: string;
     liveTitle: string;
     liveUrl: string;
+    tiktokUrl?: string;
+    facebookUrl?: string;
+    zaloPhone?: string;
     backdropImageUrl: string;
     promoTags: Array<{ label: string; price: string }>;
   } | null;

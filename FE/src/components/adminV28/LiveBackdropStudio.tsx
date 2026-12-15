@@ -11,6 +11,9 @@ export const LiveBackdropStudio: React.FC<{
   const [liveStatus, setLiveStatus] = useState<'off' | 'scheduled' | 'live'>('off');
   const [liveTitle, setLiveTitle] = useState('');
   const [liveUrl, setLiveUrl] = useState('');
+  const [tiktokUrl, setTiktokUrl] = useState('');
+  const [facebookUrl, setFacebookUrl] = useState('');
+  const [zaloPhone, setZaloPhone] = useState('');
   const [templateStyle, setTemplateStyle] = useState<'agri_green' | 'ocop_gold' | 'tech_blue'>('agri_green');
   const [campaignTitle, setCampaignTitle] = useState('MEGA LIVE · TRIỂN LÃM SỐ');
   const [shopName, setShopName] = useState('');
@@ -32,6 +35,22 @@ export const LiveBackdropStudio: React.FC<{
       setLiveStatus(liveConfig.liveStatus);
       setLiveTitle(liveConfig.liveTitle);
       setLiveUrl(liveConfig.liveUrl);
+      const bc = liveConfig.backdropConfig as Record<string, unknown>;
+      setTiktokUrl(
+        typeof bc.tiktokUrl === 'string' && bc.tiktokUrl
+          ? bc.tiktokUrl
+          : liveConfig.livePlatform === 'tiktok'
+            ? liveConfig.liveUrl
+            : ''
+      );
+      setFacebookUrl(
+        typeof bc.facebookUrl === 'string' && bc.facebookUrl
+          ? bc.facebookUrl
+          : liveConfig.livePlatform === 'facebook'
+            ? liveConfig.liveUrl
+            : ''
+      );
+      setZaloPhone(typeof bc.zaloPhone === 'string' ? bc.zaloPhone : '');
       setTemplateStyle(liveConfig.backdropConfig.templateStyle);
       setCampaignTitle(liveConfig.backdropConfig.campaignTitle);
       setShopName(liveConfig.backdropConfig.shopName);
@@ -58,8 +77,41 @@ export const LiveBackdropStudio: React.FC<{
     hotline,
     websiteText,
     showQr,
+    tiktokUrl: tiktokUrl.trim(),
+    facebookUrl: facebookUrl.trim(),
+    zaloPhone: zaloPhone.trim(),
     promoTags: promoTags.filter((t) => t.label.trim() || t.price.trim()).slice(0, 4),
   });
+
+  const broadcastSync = () => {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('v28_live_config_sync');
+      ch.postMessage({ boothId, ts: Date.now() });
+      ch.close();
+    }
+  };
+
+  const handleUploadCustomBackdrop = async (file: File) => {
+    setSaving(true);
+    setMsg('');
+    setErr('');
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Không đọc được file ảnh.'));
+        reader.readAsDataURL(file);
+      });
+      const res = await v28Api.uploadBoothBackdrop(boothId, dataUrl);
+      setBackdropImageUrl(res.imageUrl);
+      setMsg('Đã tải ảnh Background riêng lên vách gian hàng 3D.');
+      broadcastSync();
+    } catch (e2) {
+      setErr((e2 as Error).message || 'Upload ảnh nền thất bại.');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const handleSaveAndRender = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,21 +120,25 @@ export const LiveBackdropStudio: React.FC<{
     setErr('');
     try {
       const backdropConfig = buildBackdropPayload();
+      const effectiveLiveUrl =
+        livePlatform === 'tiktok'
+          ? tiktokUrl.trim() || liveUrl
+          : livePlatform === 'facebook'
+            ? facebookUrl.trim() || liveUrl
+            : liveUrl;
       await v28Api.updateBoothLiveConfig(boothId, {
         livePlatform,
         liveStatus,
         liveTitle,
-        liveUrl,
+        liveUrl: effectiveLiveUrl,
         backdropConfig,
       });
-      const res = await v28Api.renderBoothBackdrop(boothId, backdropConfig);
-      setBackdropImageUrl(res.rendered.imageUrl);
-      setMsg('Đã lưu cấu hình Livestream & render ảnh Backdrop cho gian hàng.');
-      if (typeof BroadcastChannel !== 'undefined') {
-        const ch = new BroadcastChannel('v28_live_config_sync');
-        ch.postMessage({ boothId, ts: Date.now() });
-        ch.close();
+      if (!backdropImageUrl || !backdropImageUrl.includes('backdrop_upload_')) {
+        const res = await v28Api.renderBoothBackdrop(boothId, backdropConfig);
+        setBackdropImageUrl(res.rendered.imageUrl);
       }
+      setMsg('Đã lưu cấu hình Livestream & đồng bộ gian hàng 3D.');
+      broadcastSync();
     } catch (e2) {
       setErr((e2 as Error).message || 'Lưu thất bại.');
     } finally {
@@ -183,22 +239,59 @@ export const LiveBackdropStudio: React.FC<{
           />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          {livePlatform === 'tiktok'
-            ? 'ID TikTok (@ten_kenh) hoặc Link Live'
-            : livePlatform === 'facebook'
-              ? 'Link bài viết / video Facebook Live'
-              : 'Link Live (FB / TikTok / .m3u8)'}
+          ID / Link TikTok Live (Bảng Trái + Tag)
+          <input
+            value={tiktokUrl}
+            onChange={(e) => {
+              setTiktokUrl(e.target.value);
+              if (livePlatform === 'tiktok') setLiveUrl(e.target.value);
+            }}
+            placeholder="vd: nguyenquoc_sieu hoặc https://www.tiktok.com/@..."
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Link Facebook Live (Bảng Phải + Tag)
+          <input
+            value={facebookUrl}
+            onChange={(e) => {
+              setFacebookUrl(e.target.value);
+              if (livePlatform === 'facebook') setLiveUrl(e.target.value);
+            }}
+            placeholder="https://www.facebook.com/<page>/videos/<id>"
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        {livePlatform === 'hls' && (
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Link HLS (.m3u8) / OBS
           <input
             value={liveUrl}
             onChange={(e) => setLiveUrl(e.target.value)}
-            placeholder={
-              livePlatform === 'tiktok'
-                ? 'vd: nguyenquoc_sieu hoặc https://www.tiktok.com/@...'
-                : livePlatform === 'facebook'
-                  ? 'https://www.facebook.com/<page>/videos/<id>'
-                  : 'https://www.facebook.com/... hoặc https://www.tiktok.com/@...'
-            }
+            placeholder="https://.../stream.m3u8"
             style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        )}
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          SĐT / Link Zalo Call
+          <input
+            value={zaloPhone}
+            onChange={(e) => setZaloPhone(e.target.value)}
+            placeholder="vd: 0901234567 hoặc https://zalo.me/..."
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Ảnh Background riêng (tuỳ chọn)
+          <input
+            type="file"
+            accept="image/png,image/jpeg,image/webp"
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (f) void handleUploadCustomBackdrop(f);
+            }}
+            style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc' }}
           />
         </label>
       </div>

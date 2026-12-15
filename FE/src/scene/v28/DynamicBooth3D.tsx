@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
+import Hls from 'hls.js';
 import type { V28BoothPlacementView, V28Product } from '../../services/v28Api';
 import {
   cloneArchetypeShared,
@@ -86,6 +87,117 @@ const FOCUS_RING_GEOM = new THREE.RingGeometry(0.55, 0.72, 24);
 const STANDEE_BASE_GEOM = new THREE.BoxGeometry(0.86, 0.06, 0.36);
 const STANDEE_FRAME_GEOM = new THREE.BoxGeometry(0.76, 1.38, 0.05);
 const STANDEE_SCREEN_GEOM = new THREE.PlaneGeometry(0.68, 1.24);
+const STANDEE_BADGE_GEOM = new THREE.PlaneGeometry(0.62, 0.14);
+
+const LIVE_TABLE_TOP_GEOM = new THREE.BoxGeometry(4.45, 0.08, 1.05);
+const LIVE_TABLE_SKIRT_GEOM = new THREE.BoxGeometry(4.36, 0.68, 0.98);
+const LIVE_TABLE_TRIM_GEOM = new THREE.BoxGeometry(4.40, 0.04, 1.00);
+const RED_CLOTH_MAT = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.78, metalness: 0.04 });
+const RED_CLOTH_TOP_MAT = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.72, metalness: 0.05 });
+const GOLD_TRIM_MAT = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, metalness: 0.45 });
+
+const BACKDROP_FRAME_GEOM = new THREE.BoxGeometry(4.88, 2.55, 0.05);
+const BACKDROP_WALL_GEOM = new THREE.PlaneGeometry(4.80, 2.46);
+const LIVE_TAG_GEOM = new THREE.PlaneGeometry(1.16, 0.34);
+
+const TABLE_PRODUCT_OFFSETS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-1.85, 0.80, 0.16, 0.06],
+  [-1.28, 0.80, 0.16, 0.03],
+  [-0.71, 0.80, 0.16, 0],
+  [0.71, 0.80, 0.16, 0],
+  [1.28, 0.80, 0.16, -0.03],
+  [1.85, 0.80, 0.16, -0.06],
+];
+
+function resolveSceneAssetUrl(raw: string): string {
+  if (!raw) return '';
+  if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) return raw;
+  const base = API_BASE_URL.replace(/\/api$/, '');
+  return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
+}
+
+function createLiveTagTexture(
+  label: string,
+  bgColor: string,
+  isConfigured: boolean,
+  isActivePlatform: boolean,
+  iconKind?: 'ai' | 'facebook' | 'tiktok'
+): THREE.CanvasTexture {
+  const w = 340;
+  const h = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.globalAlpha = isConfigured || isActivePlatform ? 1 : 0.78;
+    ctx.fillStyle = bgColor;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, w - 12, h - 12, 42);
+    ctx.fill();
+
+    ctx.lineWidth = isActivePlatform ? 6 : 3;
+    ctx.strokeStyle = isActivePlatform ? '#fde047' : 'rgba(255,255,255,0.72)';
+    ctx.stroke();
+
+    // Draw crisp vector icon badge on the left when iconKind is provided
+    if (iconKind) {
+      const ix = 54;
+      const iy = h / 2;
+      ctx.fillStyle = 'rgba(255,255,255,0.96)';
+      ctx.beginPath();
+      ctx.arc(ix, iy, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (iconKind === 'facebook') {
+        ctx.fillStyle = '#1877f2';
+        ctx.font = '900 34px "Segoe UI", Arial, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('f', ix + 1, iy + 2);
+      } else if (iconKind === 'tiktok') {
+        // Draw TikTok-style music note with cyan/rose offset
+        const drawNote = (ox: number, oy: number, color: string) => {
+          ctx.fillStyle = color;
+          ctx.beginPath();
+          ctx.arc(ix - 3 + ox, iy + 7 + oy, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(ix + 1 + ox, iy - 12 + oy, 4, 20);
+          ctx.beginPath();
+          ctx.moveTo(ix + 1 + ox, iy - 12 + oy);
+          ctx.quadraticCurveTo(ix + 11 + ox, iy - 10 + oy, ix + 12 + ox, iy - 3 + oy);
+          ctx.lineTo(ix + 8 + ox, iy - 2 + oy);
+          ctx.quadraticCurveTo(ix + 7 + ox, iy - 6 + oy, ix + 1 + ox, iy - 7 + oy);
+          ctx.fill();
+        };
+        drawNote(-1.5, -1, '#25f4ee');
+        drawNote(1.5, 1, '#fe2c55');
+        drawNote(0, 0, '#0f172a');
+      } else if (iconKind === 'ai') {
+        // Draw 4-point AI sparkle star
+        ctx.fillStyle = '#059669';
+        ctx.beginPath();
+        ctx.moveTo(ix, iy - 14);
+        ctx.quadraticCurveTo(ix + 2, iy - 2, ix + 14, iy);
+        ctx.quadraticCurveTo(ix + 2, iy + 2, ix, iy + 14);
+        ctx.quadraticCurveTo(ix - 2, iy + 2, ix - 14, iy);
+        ctx.quadraticCurveTo(ix - 2, iy - 2, ix, iy - 14);
+        ctx.fill();
+      }
+    }
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 30px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = iconKind ? 'left' : 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, iconKind ? 90 : w / 2, h / 2 + 1);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 function createStandeeLiveTexture(
   shopName: string,
@@ -163,6 +275,265 @@ function createStandeeLiveTexture(
   tex.needsUpdate = true;
   return tex;
 }
+
+const LiveStandeeScreen: React.FC<{
+  boothId: string;
+  platform: 'tiktok' | 'facebook';
+  streamOrLinkUrl: string;
+  fallbackTexture: THREE.Texture;
+  fallbackKey: string;
+  lodTier: 0 | 1 | 2;
+}> = React.memo(({ boothId, platform, streamOrLinkUrl, fallbackTexture, fallbackKey, lodTier }) => {
+  const [liveTex, setLiveTex] = useState<THREE.Texture | null>(null);
+  const badgeTex = useMemo(
+    () =>
+      createLiveTagTexture(
+        platform === 'tiktok' ? '● TIKTOK LIVE' : '● FB LIVE',
+        platform === 'tiktok' ? '#fe2c55' : '#1877f2',
+        true,
+        true
+      ),
+    [platform]
+  );
+
+  useEffect(() => {
+    return () => {
+      badgeTex.dispose();
+    };
+  }, [badgeTex]);
+
+  useEffect(() => {
+    if (lodTier === 2 || !streamOrLinkUrl) {
+      setLiveTex(null);
+      return;
+    }
+
+    let cancelled = false;
+    let videoEl: HTMLVideoElement | null = null;
+    let hlsInst: Hls | null = null;
+    let createdTex: THREE.Texture | null = null;
+
+    if (platform === 'tiktok' && lodTier === 0) {
+      const setupTikTok = async () => {
+        try {
+          const r = await fetch(
+            `${API_BASE_URL}/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/resolve`
+          );
+          if (!r.ok || cancelled) return;
+          const data = (await r.json()) as { isLive?: boolean; proxyHlsUrl?: string | null };
+          if (cancelled || !data.isLive || !data.proxyHlsUrl) return;
+          const hlsSrc = resolveSceneAssetUrl(data.proxyHlsUrl);
+          videoEl = document.createElement('video');
+          videoEl.muted = true;
+          videoEl.playsInline = true;
+          videoEl.autoplay = true;
+          videoEl.crossOrigin = 'anonymous';
+          if (Hls.isSupported()) {
+            hlsInst = new Hls({ enableWorker: true, lowLatencyMode: true });
+            hlsInst.loadSource(hlsSrc);
+            hlsInst.attachMedia(videoEl);
+            hlsInst.on(Hls.Events.MANIFEST_PARSED, () => {
+              videoEl?.play().catch(() => {});
+            });
+          } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
+            videoEl.src = hlsSrc;
+            videoEl.play().catch(() => {});
+          }
+          createdTex = new THREE.VideoTexture(videoEl);
+          createdTex.colorSpace = THREE.SRGBColorSpace;
+          if (!cancelled) setLiveTex(createdTex);
+        } catch {
+          // keep fallback canvas texture
+        }
+      };
+      void setupTikTok();
+    } else if (platform === 'facebook') {
+      const setupFb = async () => {
+        try {
+          const r = await fetch(
+            `${API_BASE_URL}/v28/booths/${encodeURIComponent(boothId)}/facebook-live/preview`
+          );
+          if (!r.ok || cancelled) return;
+          const data = (await r.json()) as { proxyCoverUrl?: string | null };
+          if (cancelled || !data.proxyCoverUrl) return;
+          const loader = new THREE.TextureLoader();
+          loader.setCrossOrigin('anonymous');
+          loader.load(
+            resolveSceneAssetUrl(data.proxyCoverUrl),
+            (tex) => {
+              if (cancelled) {
+                tex.dispose();
+                return;
+              }
+              tex.colorSpace = THREE.SRGBColorSpace;
+              createdTex = tex;
+              setLiveTex(tex);
+            },
+            undefined,
+            () => {}
+          );
+        } catch {
+          // keep fallback canvas texture
+        }
+      };
+      void setupFb();
+    }
+
+    return () => {
+      cancelled = true;
+      if (hlsInst) hlsInst.destroy();
+      if (videoEl) {
+        videoEl.pause();
+        videoEl.src = '';
+      }
+      if (createdTex) createdTex.dispose();
+    };
+  }, [boothId, platform, streamOrLinkUrl, lodTier]);
+
+  const activeTex = liveTex || fallbackTexture;
+  return (
+    <>
+      <mesh position={[0, 0.75, 0.028]} geometry={STANDEE_SCREEN_GEOM}>
+        <meshBasicMaterial key={liveTex ? `${fallbackKey}-live` : fallbackKey} map={activeTex} toneMapped={false} />
+      </mesh>
+      {liveTex && (
+        <mesh position={[0, 1.28, 0.032]} geometry={STANDEE_BADGE_GEOM}>
+          <meshBasicMaterial map={badgeTex} transparent alphaTest={0.05} toneMapped={false} />
+        </mesh>
+      )}
+    </>
+  );
+});
+
+const BackdropWallWithTags: React.FC<{
+  booth: V28BoothPlacementView;
+  backdropImageUrl: string;
+  activePlatform: string;
+  hasTiktok: boolean;
+  hasFacebook: boolean;
+  onSelectPlatform: (platform: 'ai_247' | 'facebook' | 'tiktok') => void;
+}> = React.memo(({ booth, backdropImageUrl, activePlatform, hasTiktok, hasFacebook, onSelectPlatform }) => {
+  const [bgTex, setBgTex] = useState<THREE.Texture | null>(null);
+
+  useEffect(() => {
+    if (!backdropImageUrl) {
+      setBgTex(null);
+      return;
+    }
+    let cancelled = false;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    loader.load(
+      resolveSceneAssetUrl(backdropImageUrl),
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        setBgTex(tex);
+      },
+      undefined,
+      () => {
+        if (!cancelled) setBgTex(null);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [backdropImageUrl]);
+
+  const aiTagTex = useMemo(
+    () => createLiveTagTexture('AI Live', '#059669', true, activePlatform === 'ai_247', 'ai'),
+    [activePlatform]
+  );
+  const fbTagTex = useMemo(
+    () => createLiveTagTexture('FB Live', '#1877f2', hasFacebook, activePlatform === 'facebook', 'facebook'),
+    [hasFacebook, activePlatform]
+  );
+  const ttTagTex = useMemo(
+    () => createLiveTagTexture('TikTok Live', '#fe2c55', hasTiktok, activePlatform === 'tiktok', 'tiktok'),
+    [hasTiktok, activePlatform]
+  );
+
+  useEffect(() => {
+    return () => {
+      aiTagTex.dispose();
+      fbTagTex.dispose();
+      ttTagTex.dispose();
+    };
+  }, [aiTagTex, fbTagTex, ttTagTex]);
+
+  return (
+    <group position={[0, 1.56, -1.72]}>
+      <mesh geometry={BACKDROP_FRAME_GEOM} material={STAND_BASE_MAT} />
+      <mesh position={[0, 0, 0.028]} geometry={BACKDROP_WALL_GEOM}>
+        {bgTex ? (
+          <meshBasicMaterial key={backdropImageUrl} map={bgTex} toneMapped={false} />
+        ) : (
+          <meshStandardMaterial color={booth.color || '#064e3b'} roughness={0.65} />
+        )}
+      </mesh>
+      {/* 3 Interactive Live Tags above Backdrop */}
+      <group position={[0, 1.42, 0.04]}>
+        <mesh
+          position={[-1.32, 0, 0]}
+          geometry={LIVE_TAG_GEOM}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectPlatform('ai_247');
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <meshBasicMaterial map={aiTagTex} transparent alphaTest={0.05} toneMapped={false} />
+        </mesh>
+        <mesh
+          position={[0, 0, 0]}
+          geometry={LIVE_TAG_GEOM}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectPlatform('facebook');
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <meshBasicMaterial map={fbTagTex} transparent alphaTest={0.05} toneMapped={false} />
+        </mesh>
+        <mesh
+          position={[1.32, 0, 0]}
+          geometry={LIVE_TAG_GEOM}
+          onClick={(e) => {
+            e.stopPropagation();
+            onSelectPlatform('tiktok');
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <meshBasicMaterial map={ttTagTex} transparent alphaTest={0.05} toneMapped={false} />
+        </mesh>
+      </group>
+    </group>
+  );
+});
 
 const STAND_BASE_MAT = new THREE.MeshStandardMaterial({ color: '#0f172a', roughness: 0.38, metalness: 0.28 });
 const STAND_STRUT_MAT = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.45, metalness: 0.35 });
@@ -893,7 +1264,7 @@ export interface DynamicBooth3DProps {
   onSelectProduct: (booth: V28BoothPlacementView, product: V28Product, slotId: string) => void;
   onToggleFavorite?: (booth: V28BoothPlacementView) => void;
   onClickNpc?: (booth: V28BoothPlacementView) => void;
-  onOpenLiveRoom?: (booth: V28BoothPlacementView) => void;
+  onOpenLiveRoom?: (booth: V28BoothPlacementView, platform?: 'ai_247' | 'facebook' | 'tiktok') => void;
 }
 
 export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
@@ -976,40 +1347,97 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const livePlatform = booth.liveConfig?.livePlatform || 'off';
     const liveStatus = booth.liveConfig?.liveStatus || 'off';
     const liveTitle = booth.liveConfig?.liveTitle || '';
-    const standeeKey = `standee::${booth.boothId}::${booth.companyName}::${livePlatform}::${liveStatus}::${liveTitle}`;
-    const standeeTexture = useMemo(() => {
+    const tiktokUrl =
+      booth.liveConfig?.tiktokUrl ||
+      (livePlatform === 'tiktok' ? booth.liveConfig?.liveUrl || '' : '');
+    const facebookUrl =
+      booth.liveConfig?.facebookUrl ||
+      (livePlatform === 'facebook' ? booth.liveConfig?.liveUrl || '' : '');
+    const backdropImageUrl = booth.liveConfig?.backdropImageUrl || '';
+
+    const tiktokStandeeKey = `standee-tt::${booth.boothId}::${booth.companyName}::${liveStatus}::${tiktokUrl}`;
+    const fbStandeeKey = `standee-fb::${booth.boothId}::${booth.companyName}::${liveStatus}::${facebookUrl}`;
+
+    const tiktokStandeeTexture = useMemo(() => {
       if (lodTier === 2) return null;
-      return getCachedSignTexture(standeeKey, () =>
-        createStandeeLiveTexture(booth.companyName || booth.boothName, livePlatform, liveStatus, liveTitle)
+      return getCachedSignTexture(tiktokStandeeKey, () =>
+        createStandeeLiveTexture(
+          booth.companyName || booth.boothName,
+          'tiktok',
+          tiktokUrl && liveStatus === 'live' ? 'live' : livePlatform === 'tiktok' ? liveStatus : 'off',
+          tiktokUrl ? `TikTok: ${tiktokUrl.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}` : liveTitle || 'TikTok Live Studio'
+        )
       );
-    }, [lodTier, standeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle]);
+    }, [lodTier, tiktokStandeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle, tiktokUrl]);
+
+    const fbStandeeTexture = useMemo(() => {
+      if (lodTier === 2) return null;
+      return getCachedSignTexture(fbStandeeKey, () =>
+        createStandeeLiveTexture(
+          booth.companyName || booth.boothName,
+          'facebook',
+          facebookUrl && liveStatus === 'live' ? 'live' : livePlatform === 'facebook' ? liveStatus : 'off',
+          liveTitle || 'Facebook Live'
+        )
+      );
+    }, [lodTier, fbStandeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle, facebookUrl]);
 
     useEffect(() => {
       if (lodTier === 2) return;
-      retainSignTexture(standeeKey);
-      return () => releaseSignTexture(standeeKey);
-    }, [lodTier, standeeKey]);
+      retainSignTexture(tiktokStandeeKey);
+      retainSignTexture(fbStandeeKey);
+      return () => {
+        releaseSignTexture(tiktokStandeeKey);
+        releaseSignTexture(fbStandeeKey);
+      };
+    }, [lodTier, tiktokStandeeKey, fbStandeeKey]);
 
-    const handleStandeeClick = useCallback(
-      (e: { stopPropagation: () => void }) => {
-        e.stopPropagation();
+    const openLivePlatform = useCallback(
+      (targetPlatform?: 'ai_247' | 'facebook' | 'tiktok') => {
         if (onOpenLiveRoom) {
-          onOpenLiveRoom(booth);
+          onOpenLiveRoom(booth, targetPlatform);
           return;
         }
-        window.history.pushState({}, '', `/live/${encodeURIComponent(booth.boothId)}`);
+        const suffix = targetPlatform ? `?platform=${encodeURIComponent(targetPlatform)}` : '';
+        window.history.pushState({}, '', `/live/${encodeURIComponent(booth.boothId)}${suffix}`);
         window.dispatchEvent(new PopStateEvent('popstate'));
       },
       [booth, onOpenLiveRoom]
     );
 
-    // Only cast shadows on Ring 0 near booths to avoid redundant shadow-map draw calls on distant shells
+    // Only cast shadows on Ring 0 near booths AND hide interior GLB clutter (side chairs/counters/back panels)
     useEffect(() => {
       if (!modelGroup) return;
       const shouldCast = lodTier === 0;
+      modelGroup.updateMatrixWorld(true);
+      const box = new THREE.Box3();
+      const center = new THREE.Vector3();
+      const size = new THREE.Vector3();
       modelGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
-          (obj as THREE.Mesh).castShadow = shouldCast;
+          const mesh = obj as THREE.Mesh;
+          mesh.castShadow = shouldCast;
+          const nameLower = (mesh.name || '').toLowerCase();
+          if (/(chair|seat|sofa|stool|table|desk|counter|kiosk|podium|shelf|lamp|light|panel|display)/i.test(nameLower)) {
+            mesh.visible = false;
+            return;
+          }
+          box.setFromObject(mesh);
+          box.getCenter(center);
+          box.getSize(size);
+          modelGroup.worldToLocal(center);
+          const isInteriorProp =
+            Math.abs(center.x) < 3.05 &&
+            center.z > -2.15 &&
+            center.z < 2.15 &&
+            center.y > 0.05 &&
+            center.y < 3.05 &&
+            size.x < 5.6 &&
+            size.y < 2.85 &&
+            size.z < 3.2;
+          if (isInteriorProp) {
+            mesh.visible = false;
+          }
         }
       });
     }, [modelGroup, lodTier]);
@@ -1123,14 +1551,17 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           </mesh>
         )}
 
-        {/* Phase 3: Clickable 3D Livestream Standee / LED Screen (Ring 0 & Ring 1) */}
-        {lodTier !== 2 && standeeTexture && (
+        {/* Left 3D Standee: TikTok Live (shows live VideoTexture when streaming) */}
+        {lodTier !== 2 && tiktokStandeeTexture && (
           <group
-            name={`booth-live-standee-${booth.boothId}`}
+            name={`booth-live-standee-tiktok-${booth.boothId}`}
             position={[-(booth.footprintWidth / 2 + 0.15), 0, booth.footprintDepth / 2 + 0.35]}
             rotation={[0, 0.22, 0]}
             scale={[instanceScale, instanceScale, instanceScale]}
-            onClick={handleStandeeClick}
+            onClick={(e) => {
+              e.stopPropagation();
+              openLivePlatform('tiktok');
+            }}
             onPointerOver={(e) => {
               e.stopPropagation();
               document.body.style.cursor = 'pointer';
@@ -1142,34 +1573,101 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           >
             <mesh position={[0, 0.03, 0]} geometry={STANDEE_BASE_GEOM} material={STAND_BASE_MAT} />
             <mesh position={[0, 0.75, 0]} geometry={STANDEE_FRAME_GEOM} material={STAND_BASE_MAT} />
-            <mesh position={[0, 0.75, 0.028]} geometry={STANDEE_SCREEN_GEOM}>
-              <meshBasicMaterial key={standeeKey} map={standeeTexture} toneMapped={false} />
-            </mesh>
+            <LiveStandeeScreen
+              boothId={booth.boothId}
+              platform="tiktok"
+              streamOrLinkUrl={tiktokUrl}
+              fallbackTexture={tiktokStandeeTexture}
+              fallbackKey={tiktokStandeeKey}
+              lodTier={lodTier}
+            />
           </group>
         )}
 
-        {/* 6 Archetype-Aligned Product Display Slots (Mounted in the SAME instanceScale group as GLB so every stand rests flush on its real counter/podium/shelf/niche!) */}
+        {/* Right 3D Standee: Facebook Live (shows cover thumbnail + LIVE badge) */}
+        {lodTier !== 2 && fbStandeeTexture && (
+          <group
+            name={`booth-live-standee-facebook-${booth.boothId}`}
+            position={[booth.footprintWidth / 2 + 0.15, 0, booth.footprintDepth / 2 + 0.35]}
+            rotation={[0, -0.22, 0]}
+            scale={[instanceScale, instanceScale, instanceScale]}
+            onClick={(e) => {
+              e.stopPropagation();
+              openLivePlatform('facebook');
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'auto';
+            }}
+          >
+            <mesh position={[0, 0.03, 0]} geometry={STANDEE_BASE_GEOM} material={STAND_BASE_MAT} />
+            <mesh position={[0, 0.75, 0]} geometry={STANDEE_FRAME_GEOM} material={STAND_BASE_MAT} />
+            <LiveStandeeScreen
+              boothId={booth.boothId}
+              platform="facebook"
+              streamOrLinkUrl={facebookUrl}
+              fallbackTexture={fbStandeeTexture}
+              fallbackKey={fbStandeeKey}
+              lodTier={lodTier}
+            />
+          </group>
+        )}
+
+        {/* Center Red-Cloth Livestream Table & Back Wall Backdrop + 3 Interactive Live Tags */}
+        {lodTier !== 2 && (
+          <group scale={[instanceScale, instanceScale, instanceScale]}>
+            {/* Red-cloth livestream table in center-front of booth */}
+            <group name={`booth-red-table-${booth.boothId}`} position={[0, 0, -0.05]}>
+              <mesh position={[0, 0.38, 0]} geometry={LIVE_TABLE_SKIRT_GEOM} material={RED_CLOTH_MAT} />
+              <mesh position={[0, 0.71, 0]} geometry={LIVE_TABLE_TRIM_GEOM} material={GOLD_TRIM_MAT} />
+              <mesh position={[0, 0.76, 0]} geometry={LIVE_TABLE_TOP_GEOM} material={RED_CLOTH_TOP_MAT} />
+            </group>
+
+            {/* Back wall Backdrop & 3 clickable tags (AI Live, FB Live, TikTok Live) */}
+            <BackdropWallWithTags
+              booth={booth}
+              backdropImageUrl={backdropImageUrl}
+              activePlatform={livePlatform}
+              hasTiktok={Boolean(tiktokUrl)}
+              hasFacebook={Boolean(facebookUrl)}
+              onSelectPlatform={(plat) => openLivePlatform(plat)}
+            />
+          </group>
+        )}
+
+        {/* Booth Products arranged directly on the Red-Cloth Livestream Table */}
         {lodTier === 0 && visibleSlotCap > 0 && (
           <group scale={[instanceScale, instanceScale, instanceScale]}>
-            {booth.slots.slice(0, visibleSlotCap).map((slot) => {
-              const spec = getV28BoothSlotSpec(booth.archetypeId, slot.slotId);
+            {booth.slots.slice(0, visibleSlotCap).map((slot, idx) => {
+              if (!slot.product) return null;
+              const offset = TABLE_PRODUCT_OFFSETS[idx % TABLE_PRODUCT_OFFSETS.length];
+              const tableSpec: V28ArchetypeSlotSpec = {
+                ...getV28BoothSlotSpec(booth.archetypeId, slot.slotId),
+                position: [0, 0, 0],
+                rotationY: offset[3],
+                scale: 0.44,
+              };
               const isSlotHighlighted = Boolean(
-                slot.product &&
                 highlightedSlotId &&
                 highlightedProductId &&
                 slot.slotId === highlightedSlotId &&
                 slot.product.id === highlightedProductId
               );
               return (
-                <ProductDisplaySlot
-                  key={slot.slotId}
-                  spec={spec}
-                  product={slot.product}
-                  slotId={slot.slotId}
-                  brandColor={booth.color}
-                  isHighlighted={isSlotHighlighted}
-                  onSelect={handleSelectSlotProduct}
-                />
+                <group key={slot.slotId} position={[offset[0], offset[1], offset[2] - 0.05]}>
+                  <ProductDisplaySlot
+                    spec={tableSpec}
+                    product={slot.product}
+                    slotId={slot.slotId}
+                    brandColor={booth.color}
+                    isHighlighted={isSlotHighlighted}
+                    onSelect={handleSelectSlotProduct}
+                  />
+                </group>
               );
             })}
           </group>

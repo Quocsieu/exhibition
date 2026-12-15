@@ -21,11 +21,168 @@ loader.setDRACOLoader(dracoLoader);
 const prototypeCache = new Map<V28ArchetypeId, Promise<THREE.Group>>();
 const resolvedPrototypes = new Map<V28ArchetypeId, THREE.Group>();
 
+function stripInteriorSideFurniture(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const v0 = new THREE.Vector3();
+  const v1 = new THREE.Vector3();
+  const v2 = new THREE.Vector3();
+  const centroid = new THREE.Vector3();
+  const invRoot = new THREE.Matrix4().copy(root.matrixWorld).invert();
+
+  const isInSideFurnitureZone = (c: THREE.Vector3): boolean => {
+    const inLeftTableZone =
+      c.x >= -2.55 && c.x <= -1.15 && c.y >= 0.13 && c.y <= 1.25 && c.z >= -0.85 && c.z <= 1.35;
+    const inRightCounterZone =
+      c.x >= 1.25 && c.x <= 2.55 && c.y >= 0.13 && c.y <= 1.25 && c.z >= -1.05 && c.z <= 1.15;
+    return inLeftTableZone || inRightCounterZone;
+  };
+
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const geom = mesh.geometry;
+    const posAttr = geom?.getAttribute('position');
+    if (!posAttr) return;
+
+    const toRoot = new THREE.Matrix4().multiplyMatrices(invRoot, mesh.matrixWorld);
+    const index = geom.getIndex();
+    const triCount = index ? Math.floor(index.count / 3) : Math.floor(posAttr.count / 3);
+    if (triCount === 0) return;
+
+    let removedAny = false;
+    if (index) {
+      const kept: number[] = [];
+      for (let t = 0; t < triCount; t += 1) {
+        const i0 = index.getX(t * 3);
+        const i1 = index.getX(t * 3 + 1);
+        const i2 = index.getX(t * 3 + 2);
+        v0.fromBufferAttribute(posAttr, i0).applyMatrix4(toRoot);
+        v1.fromBufferAttribute(posAttr, i1).applyMatrix4(toRoot);
+        v2.fromBufferAttribute(posAttr, i2).applyMatrix4(toRoot);
+        centroid.copy(v0).add(v1).add(v2).multiplyScalar(1 / 3);
+        if (isInSideFurnitureZone(centroid)) {
+          removedAny = true;
+        } else {
+          kept.push(i0, i1, i2);
+        }
+      }
+      if (removedAny) {
+        geom.setIndex(kept);
+        geom.computeBoundingBox();
+        geom.computeBoundingSphere();
+      }
+    }
+  });
+}
+
+function stripInteriorBoothClutter(root: THREE.Group): void {
+  root.updateMatrixWorld(true);
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+
+  const isClutterCentroid = (cx: number, cy: number, cz: number): boolean => {
+    // Left round table + chairs
+    if (cx > -2.85 && cx < -1.15 && cz > -0.85 && cz < 1.45 && cy > 0.09 && cy < 1.25) return true;
+    // Right side counter
+    if (cx > 1.25 && cx < 2.85 && cz > -1.45 && cz < 0.85 && cy > 0.09 && cy < 1.35) return true;
+    // Back wall shelf bars & spotlights behind backdrop
+    if (Math.abs(cx) < 2.65 && cz > -2.25 && cz < -1.05 && cy > 0.85 && cy < 2.95) return true;
+    return false;
+  };
+
+  root.traverse((obj) => {
+    if (!(obj as THREE.Mesh).isMesh) return;
+    const mesh = obj as THREE.Mesh;
+    const geom = mesh.geometry as THREE.BufferGeometry | undefined;
+    const pos = geom?.attributes?.position;
+    if (!geom || !pos) return;
+
+    const index = geom.getIndex();
+    if (!index) return;
+
+    const arr = index.array;
+    const kept: number[] = [];
+    let removed = 0;
+
+    for (let i = 0; i < arr.length; i += 3) {
+      const i0 = arr[i];
+      const i1 = arr[i + 1];
+      const i2 = arr[i + 2];
+      vA.fromBufferAttribute(pos, i0).applyMatrix4(mesh.matrixWorld);
+      vB.fromBufferAttribute(pos, i1).applyMatrix4(mesh.matrixWorld);
+      vC.fromBufferAttribute(pos, i2).applyMatrix4(mesh.matrixWorld);
+
+      const cx = (vA.x + vB.x + vC.x) / 3;
+      const cy = (vA.y + vB.y + vC.y) / 3;
+      const cz = (vA.z + vB.z + vC.z) / 3;
+      if (isClutterCentroid(cx, cy, cz)) {
+        removed += 1;
+      } else {
+        kept.push(i0, i1, i2);
+      }
+    }
+
+    if (removed > 0) {
+      geom.setIndex(kept);
+      geom.computeBoundingBox();
+      geom.computeBoundingSphere();
+    }
+  });
+}
+
 /**
  * Load & cache a V27.4 booth archetype GLB once.
  * All booth instances clone the scene graph while SHARING GPU geometries & materials.
  * NEVER dispose shared prototype geometries/materials when an individual booth unmounts.
  */
+function stripInteriorClutterTriangles(mesh: THREE.Mesh): void {
+  const geom = mesh.geometry;
+  const pos = geom?.getAttribute('position');
+  if (!pos) return;
+
+  const isInClutterZone = (cx: number, cy: number, cz: number): boolean => {
+    // Left round table + 2 chairs
+    const inLeftTableChairs =
+      cx > -2.75 && cx < -0.55 && cz > -0.85 && cz < 1.65 && cy > 0.04 && cy < 1.35;
+    // Right side counter
+    const inRightCounter =
+      cx > 1.15 && cx < 2.75 && cz > -1.05 && cz < 1.35 && cy > 0.04 && cy < 1.30;
+    return inLeftTableChairs || inRightCounter;
+  };
+
+  const vA = new THREE.Vector3();
+  const vB = new THREE.Vector3();
+  const vC = new THREE.Vector3();
+
+  if (geom.index) {
+    const idx = geom.index;
+    const kept: number[] = [];
+    let removed = 0;
+    for (let i = 0; i < idx.count; i += 3) {
+      const a = idx.getX(i);
+      const b = idx.getX(i + 1);
+      const c = idx.getX(i + 2);
+      vA.fromBufferAttribute(pos, a).applyMatrix4(mesh.matrixWorld);
+      vB.fromBufferAttribute(pos, b).applyMatrix4(mesh.matrixWorld);
+      vC.fromBufferAttribute(pos, c).applyMatrix4(mesh.matrixWorld);
+      const cx = (vA.x + vB.x + vC.x) / 3;
+      const cy = (vA.y + vB.y + vC.y) / 3;
+      const cz = (vA.z + vB.z + vC.z) / 3;
+      if (isInClutterZone(cx, cy, cz)) {
+        removed += 1;
+      } else {
+        kept.push(a, b, c);
+      }
+    }
+    if (removed > 0) {
+      geom.setIndex(kept);
+      geom.computeBoundingBox();
+      geom.computeBoundingSphere();
+    }
+  }
+}
+
 export function loadV28ArchetypePrototype(archetypeId: V28ArchetypeId): Promise<THREE.Group> {
   const existing = prototypeCache.get(archetypeId);
   if (existing) return existing;
@@ -41,10 +198,12 @@ export function loadV28ArchetypePrototype(archetypeId: V28ArchetypeId): Promise<
         const box = new THREE.Box3().setFromObject(root);
         if (Number.isFinite(box.min.y)) {
           root.position.y -= box.min.y;
+          root.updateMatrixWorld(true);
         }
         root.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
+            stripInteriorClutterTriangles(mesh);
             mesh.castShadow = true;
             mesh.receiveShadow = true;
             mesh.userData.__v28SharedAsset = true;

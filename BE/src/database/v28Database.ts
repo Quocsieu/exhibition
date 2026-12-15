@@ -1528,15 +1528,15 @@ export class V28CatalogDatabase {
   listBoothSlotAssignments(boothId?: string): BoothSlotAssignment[] {
     const rows = boothId
       ? (this.db
-          .prepare(
-            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC'
-          )
-          .all(boothId) as Array<Record<string, unknown>>)
+        .prepare(
+          'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments WHERE booth_id = ? ORDER BY display_order ASC, slot_id ASC'
+        )
+        .all(boothId) as Array<Record<string, unknown>>)
       : (this.db
-          .prepare(
-            'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, display_order ASC, slot_id ASC'
-          )
-          .all() as Array<Record<string, unknown>>);
+        .prepare(
+          'SELECT booth_id, slot_id, product_id, display_order, updated_at FROM booth_slot_assignments ORDER BY booth_id ASC, display_order ASC, slot_id ASC'
+        )
+        .all() as Array<Record<string, unknown>>);
 
     return rows.map((r) => ({
       boothId: String(r.booth_id),
@@ -2033,6 +2033,19 @@ export class V28CatalogDatabase {
     }
 
     this.runInTransaction(() => {
+      // Enforce 1-to-1 Company <-> Booth ownership: unbind any previous booth owned by this company
+      this.db
+        .prepare(`UPDATE booths SET company_id = NULL, company_name = '' WHERE company_id = ? AND id != ?`)
+        .run(companyId, boothId);
+      this.db
+        .prepare(
+          `UPDATE exhibition_version_booth_meta
+           SET company_id = NULL, company_name = ''
+           WHERE company_id = ? AND booth_id != ?
+             AND version_id IN (SELECT id FROM exhibition_versions WHERE status IN ('published', 'draft'))`
+        )
+        .run(companyId, boothId);
+
       this.db
         .prepare(
           `UPDATE booths
@@ -2665,26 +2678,26 @@ export class V28CatalogDatabase {
       : current.liveVideos;
     const nextMcAvatar: V28McAvatarConfig = patch.mcAvatarConfig
       ? {
-          mode:
-            patch.mcAvatarConfig.mode !== undefined
-              ? patch.mcAvatarConfig.mode === 'human_avatar'
-                ? 'human_avatar'
-                : '3d_npc'
-              : current.mcAvatarConfig.mode,
-          portraitUrl:
-            patch.mcAvatarConfig.portraitUrl !== undefined
-              ? patch.mcAvatarConfig.portraitUrl.trim()
-              : current.mcAvatarConfig.portraitUrl,
-          idleVideoUrl:
-            patch.mcAvatarConfig.idleVideoUrl !== undefined
-              ? patch.mcAvatarConfig.idleVideoUrl.trim()
-              : current.mcAvatarConfig.idleVideoUrl,
-          talkingVideoUrl:
-            patch.mcAvatarConfig.talkingVideoUrl !== undefined
-              ? patch.mcAvatarConfig.talkingVideoUrl.trim()
-              : current.mcAvatarConfig.talkingVideoUrl,
-          updatedAt: new Date().toISOString(),
-        }
+        mode:
+          patch.mcAvatarConfig.mode !== undefined
+            ? patch.mcAvatarConfig.mode === 'human_avatar'
+              ? 'human_avatar'
+              : '3d_npc'
+            : current.mcAvatarConfig.mode,
+        portraitUrl:
+          patch.mcAvatarConfig.portraitUrl !== undefined
+            ? patch.mcAvatarConfig.portraitUrl.trim()
+            : current.mcAvatarConfig.portraitUrl,
+        idleVideoUrl:
+          patch.mcAvatarConfig.idleVideoUrl !== undefined
+            ? patch.mcAvatarConfig.idleVideoUrl.trim()
+            : current.mcAvatarConfig.idleVideoUrl,
+        talkingVideoUrl:
+          patch.mcAvatarConfig.talkingVideoUrl !== undefined
+            ? patch.mcAvatarConfig.talkingVideoUrl.trim()
+            : current.mcAvatarConfig.talkingVideoUrl,
+        updatedAt: new Date().toISOString(),
+      }
       : current.mcAvatarConfig;
 
     this.db
@@ -2728,6 +2741,9 @@ export class V28CatalogDatabase {
       liveStatus: V28BoothLiveConfig['liveStatus'];
       liveTitle: string;
       liveUrl: string;
+      tiktokUrl: string;
+      facebookUrl: string;
+      zaloPhone: string;
       backdropImageUrl: string;
       promoTags: Array<{ label: string; price: string }>;
     }
@@ -2739,6 +2755,9 @@ export class V28CatalogDatabase {
         liveStatus: V28BoothLiveConfig['liveStatus'];
         liveTitle: string;
         liveUrl: string;
+        tiktokUrl: string;
+        facebookUrl: string;
+        zaloPhone: string;
         backdropImageUrl: string;
         promoTags: Array<{ label: string; price: string }>;
       }
@@ -2754,17 +2773,34 @@ export class V28CatalogDatabase {
       .all(...boothIds) as Array<Record<string, unknown>>;
     for (const row of rows) {
       let promoTags: Array<{ label: string; price: string }> = [];
+      let tiktokUrl = '';
+      let facebookUrl = '';
+      let zaloPhone = '';
       try {
         const parsed = JSON.parse(String(row.backdrop_config_json || '{}'));
         if (Array.isArray(parsed?.promoTags)) promoTags = parsed.promoTags;
+        if (typeof parsed?.tiktokUrl === 'string') tiktokUrl = parsed.tiktokUrl.trim();
+        if (typeof parsed?.facebookUrl === 'string') facebookUrl = parsed.facebookUrl.trim();
+        if (typeof parsed?.zaloPhone === 'string' && parsed.zaloPhone.trim()) {
+          zaloPhone = parsed.zaloPhone.trim();
+        } else if (typeof parsed?.hotline === 'string' && parsed.hotline.trim()) {
+          zaloPhone = parsed.hotline.trim();
+        }
       } catch {
         promoTags = [];
       }
+      const livePlat = (row.live_platform as V28BoothLiveConfig['livePlatform']) || 'off';
+      const liveUrl = String(row.live_url || '');
+      if (!tiktokUrl && livePlat === 'tiktok' && liveUrl) tiktokUrl = liveUrl;
+      if (!facebookUrl && livePlat === 'facebook' && liveUrl) facebookUrl = liveUrl;
       result.set(String(row.booth_id), {
-        livePlatform: (row.live_platform as V28BoothLiveConfig['livePlatform']) || 'off',
+        livePlatform: livePlat,
         liveStatus: (row.live_status as V28BoothLiveConfig['liveStatus']) || 'off',
         liveTitle: String(row.live_title || ''),
-        liveUrl: String(row.live_url || ''),
+        liveUrl,
+        tiktokUrl,
+        facebookUrl,
+        zaloPhone,
         backdropImageUrl: String(row.backdrop_image_url || ''),
         promoTags,
       });
@@ -2899,11 +2935,11 @@ export class V28CatalogDatabase {
   listDomainOnboardingRequests(status?: V28DomainOnboardingRequest['status']): V28DomainOnboardingRequest[] {
     const rows = status
       ? (this.db
-          .prepare('SELECT * FROM domain_onboarding_requests WHERE status = ? ORDER BY created_at DESC')
-          .all(status) as Array<Record<string, unknown>>)
+        .prepare('SELECT * FROM domain_onboarding_requests WHERE status = ? ORDER BY created_at DESC')
+        .all(status) as Array<Record<string, unknown>>)
       : (this.db
-          .prepare('SELECT * FROM domain_onboarding_requests ORDER BY created_at DESC')
-          .all() as Array<Record<string, unknown>>);
+        .prepare('SELECT * FROM domain_onboarding_requests ORDER BY created_at DESC')
+        .all() as Array<Record<string, unknown>>);
     return rows.map((r) => this.mapOnboardingRow(r));
   }
 

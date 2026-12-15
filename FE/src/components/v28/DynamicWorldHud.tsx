@@ -23,6 +23,7 @@ import { MobileProductBottomSheet } from './MobileProductBottomSheet';
 import { DesktopProductDetailCard } from './DesktopProductDetailCard';
 import { WorldMinimapTopRight } from './WorldMinimapTopRight';
 import { NearbyDiscoveryWidget } from './NearbyDiscoveryWidget';
+import { ZaloCallModal } from '../ZaloCallModal';
 import { V28SvgIcon } from './V28SvgIcon';
 import { GlobalVoiceSelector } from './GlobalVoiceSelector';
 import { resolveFavoriteBoothEntries } from '../../services/v28FavoriteBooths';
@@ -281,6 +282,13 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   const [draftColor, setDraftColor] = useState<string>(playerColor);
 
   const focusedWebsiteUrl = getSafeWebsiteUrl(focusedBooth?.contactUrl);
+  const focusedZaloPhone =
+    focusedBooth?.liveConfig?.zaloPhone || focusedBooth?.contactPhone || '';
+  const [zaloModalOpen, setZaloModalOpen] = useState(false);
+
+  useEffect(() => {
+    setZaloModalOpen(false);
+  }, [focusedBooth?.boothId, cameraMode]);
   const focusedTotalSlots = Math.max(1, focusedBooth?.slots?.length || 6);
   const focusedCategoryLabel =
     (focusedBooth?.zoneCategoryTag && focusedBooth.zoneCategoryTag !== 'Chưa phân bổ'
@@ -510,6 +518,33 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               </button>
             )}
 
+            <button
+              type="button"
+              data-testid="v28-focus-zalo-btn"
+              onClick={() => setZaloModalOpen(true)}
+              aria-label="Gọi Zalo cửa hàng"
+              style={{
+                minWidth: 44,
+                minHeight: 40,
+                padding: '0 10px',
+                borderRadius: 9,
+                border: 'none',
+                background: '#0068ff',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: 12.5,
+                cursor: 'pointer',
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              📞 Zalo Call
+            </button>
+
             {focusedWebsiteUrl && (
               <a
                 href={focusedWebsiteUrl}
@@ -725,7 +760,34 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 </button>
               )}
 
-              {focusedWebsiteUrl && (
+              <button
+              type="button"
+              data-testid="v28-focus-zalo-btn"
+              onClick={() => setZaloModalOpen(true)}
+              aria-label="Gọi Zalo cửa hàng"
+              style={{
+                minWidth: 44,
+                minHeight: 40,
+                padding: '0 10px',
+                borderRadius: 9,
+                border: 'none',
+                background: '#0068ff',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: 12.5,
+                cursor: 'pointer',
+                flexShrink: 0,
+                whiteSpace: 'nowrap',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              📞 Zalo Call
+            </button>
+
+            {focusedWebsiteUrl && (
                 <a
                   href={focusedWebsiteUrl}
                   target="_blank"
@@ -2172,7 +2234,14 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         onClose={() => setDesktopGuideModalOpen(false)}
       />
 
-      {/* Onboarding overlay removed per user request */}
+      {focusedBooth && (
+        <ZaloCallModal
+          open={zaloModalOpen}
+          shopName={focusedBooth.companyName || focusedBooth.boothName}
+          rawPhoneOrUrl={focusedZaloPhone}
+          onClose={() => setZaloModalOpen(false)}
+        />
+      )}
     </div>
   );
 };

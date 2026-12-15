@@ -496,9 +496,16 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       const demoAgriRequested =
         typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).get('demoAgri') === '1';
-      const loaded = demoAgriRequested
+      const overlaid = demoAgriRequested
         ? applyAgriDemoShowcaseOverlay(rawLoaded).world
         : rawLoaded;
+      // Only show booths that have an assigned company in the 3D exhibition world
+      const loaded = previewVersionId
+        ? overlaid
+        : {
+            ...overlaid,
+            booths: overlaid.booths.filter((b) => Boolean(b.companyId && b.companyId.trim())),
+          };
       const isInitial = !hasLoadedWorldRef.current;
       hasLoadedWorldRef.current = true;
       setWorld(loaded);

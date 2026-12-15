@@ -24,15 +24,16 @@ import { AssetLifecycleProgressCard } from './AssetLifecycleProgressCard';
 
 export interface ProductCatalogProps {
   initialCompanyId?: string;
+  lockedCompanyId?: string;
 }
 
 const SLOT_IDS = ['slot_01', 'slot_02', 'slot_03', 'slot_04', 'slot_05', 'slot_06'] as const;
 
-export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId = '' }) => {
+export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId = '', lockedCompanyId }) => {
   const [ownerCompany, setOwnerCompany] = useState<V28Company | null>(null);
   const [exhibitionId, setExhibitionId] = useState<string>('');
   const [ownerStatus, setOwnerStatus] = useState<'loading' | 'empty' | 'selection_required' | 'bound'>('loading');
-  const [companyId, setCompanyId] = useState(initialCompanyId);
+  const [companyId, setCompanyId] = useState(lockedCompanyId || initialCompanyId);
   const [booths, setBooths] = useState<V28BoothSummary[]>([]);
   const [slotAssignments, setSlotAssignments] = useState<Array<{ boothId: string; slotId: string; productId: string }>>([]);
   const [products, setProducts] = useState<V28Product[]>([]);
@@ -182,7 +183,10 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         setOwnerStatus(res.state);
         setExhibitionId(res.exhibitionId || '');
         const activeComp = res.latestDraftCompany || res.company;
-        if (res.state === 'bound' && activeComp) {
+        if (lockedCompanyId) {
+          setOwnerCompany(activeComp && activeComp.id === lockedCompanyId ? activeComp : null);
+          setCompanyId(lockedCompanyId);
+        } else if (res.state === 'bound' && activeComp) {
           setOwnerCompany(activeComp);
           setCompanyId(activeComp.id);
         } else {
@@ -194,7 +198,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         setOwnerStatus('empty');
         setError((err as Error).message);
       });
-  }, [initialCompanyId]);
+  }, [initialCompanyId, lockedCompanyId]);
 
   const loadCatalog = useCallback(async () => {
     if (!companyId) return;

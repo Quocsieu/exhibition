@@ -1130,6 +1130,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             >
               <SalesAssistantNpc
                 booth={toLegacyBoothAdapter(booth)}
+                insideBooth={true}
                 isActiveSession={isThisNpcSpeaking}
                 activeAnimation={isThisNpcSpeaking ? toV27NpcAnim(npcAnimState) : 'IDLE'}
                 actionLabel="🎙 Nghe tư vấn"
