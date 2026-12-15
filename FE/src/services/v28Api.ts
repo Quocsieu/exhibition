@@ -1427,7 +1427,9 @@ export const v28Api = {
 
   updateBoothMcAvatar: (
     boothId: string,
-    patch: Partial<Pick<V28McAvatarConfig, 'mode' | 'portraitUrl' | 'idleVideoUrl' | 'talkingVideoUrl'>>
+    patch: Partial<
+      Pick<V28McAvatarConfig, 'mode' | 'presetGender' | 'portraitUrl' | 'idleVideoUrl' | 'talkingVideoUrl'>
+    >
   ) =>
     v28Request<{ mcAvatarConfig: V28McAvatarConfig }>(
       `/booths/${encodeURIComponent(boothId)}/mc-avatar`,
@@ -1452,6 +1454,7 @@ export const v28Api = {
 
 export interface V28McAvatarConfig {
   mode: '3d_npc' | 'human_avatar';
+  presetGender?: 'female' | 'male' | 'custom';
   portraitUrl: string;
   idleVideoUrl: string;
   talkingVideoUrl: string;

@@ -123,12 +123,14 @@ function HumanAvatarStage({
   idleUrl,
   talkingUrl,
   posterUrl,
+  presetGender = 'female',
   isTalking,
   fitContain = false,
 }: {
   idleUrl: string;
   talkingUrl: string;
   posterUrl?: string;
+  presetGender?: 'female' | 'male' | 'custom';
   isTalking: boolean;
   fitContain?: boolean;
 }) {
@@ -137,6 +139,7 @@ function HumanAvatarStage({
   const resolvedIdle = hasDistinctIdle ? resolveAssetUrl(idleUrl) : '';
   const resolvedTalking = resolveAssetUrl(talkingUrl || idleUrl);
   const resolvedPoster = posterUrl ? resolveAssetUrl(posterUrl) : undefined;
+  const hasVisualMedia = Boolean(resolvedIdle || resolvedTalking || resolvedPoster);
 
   useEffect(() => {
     const vid = talkingVideoRef.current;
@@ -153,6 +156,47 @@ function HumanAvatarStage({
       }
     }
   }, [isTalking, resolvedTalking]);
+
+  if (!hasVisualMedia) {
+    const genderLabel = presetGender === 'male' ? 'MC AI Nam' : 'MC AI Nữ';
+    return (
+      <div
+        style={{
+          position: 'relative',
+          width: '100%',
+          height: '100%',
+          background: 'radial-gradient(circle at 50% 30%, rgba(16,185,129,0.22), #020617 75%)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          padding: 12,
+          textAlign: 'center',
+          gap: 8,
+        }}
+      >
+        <div
+          style={{
+            width: 72,
+            height: 72,
+            borderRadius: '50%',
+            border: isTalking ? '2.5px solid #10b981' : '2px dashed rgba(148,163,184,0.55)',
+            background: 'rgba(15, 23, 42, 0.85)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontSize: 32,
+          }}
+        >
+          {presetGender === 'male' ? '🧑' : '👩'}
+        </div>
+        <div style={{ fontSize: 12, fontWeight: 800, color: '#e2e8f0' }}>{genderLabel}</div>
+        <div style={{ fontSize: 10.5, color: '#94a3b8', lineHeight: 1.35 }}>
+          Đang chờ ảnh / clip mẫu
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: '#020617' }}>
@@ -947,12 +991,12 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   : `linear-gradient(160deg, ${primaryColor} 0%, #0f172a 100%)`,
               }}
             >
-              {liveCfg?.mcAvatarConfig?.mode === 'human_avatar' &&
-              (liveCfg.mcAvatarConfig.idleVideoUrl || liveCfg.mcAvatarConfig.talkingVideoUrl) ? (
+              {!liveCfg?.mcAvatarConfig?.mode || liveCfg.mcAvatarConfig.mode === 'human_avatar' ? (
                 <HumanAvatarStage
-                  idleUrl={liveCfg.mcAvatarConfig.idleVideoUrl}
-                  talkingUrl={liveCfg.mcAvatarConfig.talkingVideoUrl}
-                  posterUrl={liveCfg.mcAvatarConfig.portraitUrl}
+                  idleUrl={liveCfg?.mcAvatarConfig?.idleVideoUrl || ''}
+                  talkingUrl={liveCfg?.mcAvatarConfig?.talkingVideoUrl || ''}
+                  posterUrl={liveCfg?.mcAvatarConfig?.portraitUrl || ''}
+                  presetGender={liveCfg?.mcAvatarConfig?.presetGender || 'female'}
                   isTalking={aiSpeakingNow && !aiMuted}
                   fitContain={obsRatio === '16:9'}
                 />
@@ -1483,12 +1527,12 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                         }}
                       >
                         <div style={{ width: 176, height: 236, borderRadius: 12, overflow: 'hidden', background: 'radial-gradient(circle at 50% 35%, rgba(16,185,129,0.22), rgba(2,6,23,0.72))' }}>
-                          {liveCfg?.mcAvatarConfig?.mode === 'human_avatar' &&
-                          (liveCfg.mcAvatarConfig.idleVideoUrl || liveCfg.mcAvatarConfig.talkingVideoUrl) ? (
+                          {!liveCfg?.mcAvatarConfig?.mode || liveCfg.mcAvatarConfig.mode === 'human_avatar' ? (
                             <HumanAvatarStage
-                              idleUrl={liveCfg.mcAvatarConfig.idleVideoUrl}
-                              talkingUrl={liveCfg.mcAvatarConfig.talkingVideoUrl}
-                              posterUrl={liveCfg.mcAvatarConfig.portraitUrl}
+                              idleUrl={liveCfg?.mcAvatarConfig?.idleVideoUrl || ''}
+                              talkingUrl={liveCfg?.mcAvatarConfig?.talkingVideoUrl || ''}
+                              posterUrl={liveCfg?.mcAvatarConfig?.portraitUrl || ''}
+                              presetGender={liveCfg?.mcAvatarConfig?.presetGender || 'female'}
                               isTalking={aiSpeakingNow && !aiMuted}
                             />
                           ) : (() => {

@@ -50,7 +50,11 @@ export const LiveBackdropStudio: React.FC<{
             ? liveConfig.liveUrl
             : ''
       );
-      setZaloPhone(typeof bc.zaloPhone === 'string' ? bc.zaloPhone : '');
+      setZaloPhone(
+        typeof bc.zaloPhone === 'string' && bc.zaloPhone.trim()
+          ? bc.zaloPhone.trim()
+          : liveConfig.backdropConfig.hotline || ''
+      );
       setTemplateStyle(liveConfig.backdropConfig.templateStyle);
       setCampaignTitle(liveConfig.backdropConfig.campaignTitle);
       setShopName(liveConfig.backdropConfig.shopName);
@@ -69,19 +73,23 @@ export const LiveBackdropStudio: React.FC<{
     void loadConfig();
   }, [loadConfig]);
 
-  const buildBackdropPayload = () => ({
-    templateStyle,
-    campaignTitle,
-    shopName,
-    scheduleText,
-    hotline,
-    websiteText,
-    showQr,
-    tiktokUrl: tiktokUrl.trim(),
-    facebookUrl: facebookUrl.trim(),
-    zaloPhone: zaloPhone.trim(),
-    promoTags: promoTags.filter((t) => t.label.trim() || t.price.trim()).slice(0, 4),
-  });
+  const buildBackdropPayload = () => {
+    const cleanZalo = zaloPhone.trim() || hotline.trim();
+    const cleanHotline = hotline.trim() || zaloPhone.trim();
+    return {
+      templateStyle,
+      campaignTitle,
+      shopName,
+      scheduleText,
+      hotline: cleanHotline,
+      websiteText,
+      showQr,
+      tiktokUrl: tiktokUrl.trim(),
+      facebookUrl: facebookUrl.trim(),
+      zaloPhone: cleanZalo,
+      promoTags: promoTags.filter((t) => t.label.trim() || t.price.trim()).slice(0, 4),
+    };
+  };
 
   const broadcastSync = () => {
     if (typeof BroadcastChannel !== 'undefined') {

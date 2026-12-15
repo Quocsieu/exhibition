@@ -15,9 +15,16 @@ function resolveAssetUrl(raw: string): string {
   return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
 }
 
+const MC_FEMALE_PRESET = {
+  portraitUrl: '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg',
+  idleVideoUrl: '',
+  talkingVideoUrl: '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4',
+};
+
 export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId }) => {
   const [config, setConfig] = useState<V28McAvatarConfig>({
-    mode: '3d_npc',
+    mode: 'human_avatar',
+    presetGender: 'female',
     portraitUrl: '',
     idleVideoUrl: '',
     talkingVideoUrl: '',
@@ -41,24 +48,37 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
     void loadConfig();
   }, [loadConfig]);
 
-  const handleSave = async (nextMode?: '3d_npc' | 'human_avatar') => {
+  const handleSave = async (
+    nextMode?: '3d_npc' | 'human_avatar',
+    presetGender?: 'female' | 'male' | 'custom',
+    overrideUrls?: { portraitUrl: string; idleVideoUrl: string; talkingVideoUrl: string }
+  ) => {
     if (busy) return;
     setBusy(true);
     setErr('');
     setMsg('');
     try {
       const modeToSave = nextMode ?? config.mode;
-      const res = await v28Api.updateBoothMcAvatar(boothId, {
-        mode: modeToSave,
+      const genderToSave = presetGender ?? config.presetGender ?? 'female';
+      const urls = overrideUrls ?? {
         portraitUrl: config.portraitUrl,
         idleVideoUrl: config.idleVideoUrl,
         talkingVideoUrl: config.talkingVideoUrl,
+      };
+      const res = await v28Api.updateBoothMcAvatar(boothId, {
+        mode: modeToSave,
+        presetGender: genderToSave,
+        portraitUrl: urls.portraitUrl,
+        idleVideoUrl: urls.idleVideoUrl,
+        talkingVideoUrl: urls.talkingVideoUrl,
       });
       setConfig(res.mcAvatarConfig);
       setMsg(
         res.mcAvatarConfig.mode === '3d_npc'
-          ? 'Đã chuyển về Model 3D mặc định!'
-          : 'Đã lưu cấu hình Nhân vật AI Video (IDLE / TALKING)!'
+          ? 'Đã chuyển về Model 3D!'
+          : res.mcAvatarConfig.presetGender === 'male'
+            ? 'Đã chọn MC AI Nam (Video người thật)!'
+            : 'Đã chọn MC AI Nữ (Mặc định)!'
       );
     } catch (error) {
       setErr((error as Error).message);
@@ -131,20 +151,24 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleSave('3d_npc')}
-            className={`v28-btn ${config.mode === '3d_npc' ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
+            onClick={() => void handleSave('human_avatar', 'female', MC_FEMALE_PRESET)}
+            className={`v28-btn ${
+              config.mode === 'human_avatar'
+                ? 'v28-btn--primary'
+                : 'v28-btn--secondary'
+            }`}
             style={{ fontSize: 12 }}
           >
-            🤖 Model 3D (Mặc định)
+            👩 MC Nữ (Mặc định)
           </button>
           <button
             type="button"
             disabled={busy}
-            onClick={() => void handleSave('human_avatar')}
-            className={`v28-btn ${config.mode === 'human_avatar' ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
+            onClick={() => void handleSave('3d_npc')}
+            className={`v28-btn ${config.mode === '3d_npc' ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
             style={{ fontSize: 12 }}
           >
-            🧑 Nhân vật AI Video (TALKING)
+            🤖 Model 3D
           </button>
         </div>
       </div>

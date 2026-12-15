@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 
 export function normalizeZaloCallInfo(rawInput: string): {
   raw: string;
@@ -40,6 +40,19 @@ export const ZaloCallModal: React.FC<{
   onClose: () => void;
 }> = ({ open, shopName, rawPhoneOrUrl, onClose }) => {
   const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown, true);
+    return () => window.removeEventListener('keydown', onKeyDown, true);
+  }, [open, onClose]);
+
   if (!open) return null;
 
   const info = normalizeZaloCallInfo(rawPhoneOrUrl);
@@ -61,10 +74,12 @@ export const ZaloCallModal: React.FC<{
       aria-modal="true"
       aria-label={`Zalo Call - ${shopName}`}
       onClick={onClose}
+      onPointerDown={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
         inset: 0,
         zIndex: 1200,
+        pointerEvents: 'auto',
         background: 'rgba(2, 6, 23, 0.72)',
         display: 'flex',
         alignItems: 'center',
@@ -110,15 +125,22 @@ export const ZaloCallModal: React.FC<{
           </div>
           <button
             type="button"
-            onClick={onClose}
+            aria-label="Đóng"
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
             style={{
               border: 'none',
               background: '#1e293b',
               color: '#cbd5e1',
               borderRadius: 8,
+              minWidth: 32,
+              minHeight: 32,
               padding: '4px 10px',
               cursor: 'pointer',
               fontWeight: 700,
+              fontSize: 15,
             }}
           >
             ✕

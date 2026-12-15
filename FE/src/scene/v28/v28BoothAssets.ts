@@ -137,18 +137,42 @@ function stripInteriorBoothClutter(root: THREE.Group): void {
  * NEVER dispose shared prototype geometries/materials when an individual booth unmounts.
  */
 function stripInteriorClutterTriangles(mesh: THREE.Mesh): void {
+  const meshName = (mesh.name || '').toLowerCase();
+  // Never strip floor slabs
+  if (meshName.includes('floor')) return;
+
+  const isLedOrGlassMesh =
+    meshName.includes('led') || meshName.includes('glow') || meshName.includes('glass');
+  const isFurnitureMesh =
+    meshName.includes('boucle') ||
+    meshName.includes('velvet') ||
+    meshName.includes('linen') ||
+    meshName.includes('travertine') ||
+    meshName.includes('sandstone') ||
+    meshName.includes('plumaccent');
+
   const geom = mesh.geometry;
   const pos = geom?.getAttribute('position');
   if (!pos) return;
 
   const isInClutterZone = (cx: number, cy: number, cz: number): boolean => {
-    // Left round table + 2 chairs
-    const inLeftTableChairs =
-      cx > -2.75 && cx < -0.55 && cz > -0.85 && cz < 1.65 && cy > 0.04 && cy < 1.35;
-    // Right side counter
-    const inRightCounter =
-      cx > 1.15 && cx < 2.75 && cz > -1.05 && cz < 1.35 && cy > 0.04 && cy < 1.30;
-    return inLeftTableChairs || inRightCounter;
+    // Back-wall light panels, spotlights & smoked glass behind/on the backdrop
+    if (isLedOrGlassMesh && cy > 0.25 && cz > -2.15 && cz < 1.65 && Math.abs(cx) < 2.95) {
+      return true;
+    }
+    // Dedicated interior seating/counter/table material groups above floor level
+    if (isFurnitureMesh && cy > 0.18 && cy < 1.45 && Math.abs(cx) < 2.95 && cz > -1.95 && cz < 1.85) {
+      return true;
+    }
+    // Back-wall & side-wall protruding shelves, racks, wires & interior panels
+    if (Math.abs(cx) < 2.94 && cy > 0.25 && cy < 2.95 && cz > -1.76 && cz < 0.85) {
+      return true;
+    }
+    // Interior furniture footprint (old tables, chairs, side counters, pedestals) across all 6 archetypes
+    if (Math.abs(cx) < 2.75 && cy > 0.18 && cy < 1.35 && cz > -1.58 && cz < 1.55) {
+      return true;
+    }
+    return false;
   };
 
   const vA = new THREE.Vector3();

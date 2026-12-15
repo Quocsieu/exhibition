@@ -87,7 +87,7 @@ const FOCUS_RING_GEOM = new THREE.RingGeometry(0.55, 0.72, 24);
 const STANDEE_BASE_GEOM = new THREE.BoxGeometry(0.86, 0.06, 0.36);
 const STANDEE_FRAME_GEOM = new THREE.BoxGeometry(0.76, 1.38, 0.05);
 const STANDEE_SCREEN_GEOM = new THREE.PlaneGeometry(0.68, 1.24);
-const STANDEE_BADGE_GEOM = new THREE.PlaneGeometry(0.62, 0.14);
+const STANDEE_BADGE_GEOM = new THREE.PlaneGeometry(0.32, 0.075);
 
 const LIVE_TABLE_TOP_GEOM = new THREE.BoxGeometry(4.45, 0.08, 1.05);
 const LIVE_TABLE_SKIRT_GEOM = new THREE.BoxGeometry(4.36, 0.68, 0.98);
@@ -312,22 +312,73 @@ const LiveStandeeScreen: React.FC<{
     let videoEl: HTMLVideoElement | null = null;
     let hlsInst: Hls | null = null;
     let createdTex: THREE.Texture | null = null;
+    let pollTimer: number | null = null;
+    let startedLive = false;
 
-    if (platform === 'tiktok' && lodTier === 0) {
+    const cleanupMedia = () => {
+      if (hlsInst) {
+        hlsInst.destroy();
+        hlsInst = null;
+      }
+      if (videoEl) {
+        videoEl.pause();
+        videoEl.src = '';
+        if (videoEl.parentNode) videoEl.parentNode.removeChild(videoEl);
+        videoEl = null;
+      }
+      if (createdTex) {
+        createdTex.dispose();
+        createdTex = null;
+      }
+    };
+
+    if (platform === 'tiktok') {
       const setupTikTok = async () => {
+        if (startedLive || cancelled) return;
         try {
           const r = await fetch(
-            `${API_BASE_URL}/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/resolve`
+            `${API_BASE_URL}/api/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/resolve`
           );
           if (!r.ok || cancelled) return;
           const data = (await r.json()) as { isLive?: boolean; proxyHlsUrl?: string | null };
           if (cancelled || !data.isLive || !data.proxyHlsUrl) return;
+          startedLive = true;
+          if (pollTimer !== null) {
+            window.clearInterval(pollTimer);
+            pollTimer = null;
+          }
           const hlsSrc = resolveSceneAssetUrl(data.proxyHlsUrl);
           videoEl = document.createElement('video');
           videoEl.muted = true;
           videoEl.playsInline = true;
           videoEl.autoplay = true;
           videoEl.crossOrigin = 'anonymous';
+          // Keep offscreen <video> inside viewport so Chromium/Brave actively decodes HLS frames
+          videoEl.style.position = 'fixed';
+          videoEl.style.left = '0px';
+          videoEl.style.top = '0px';
+          videoEl.style.width = '4px';
+          videoEl.style.height = '4px';
+          videoEl.style.opacity = '0.01';
+          videoEl.style.zIndex = '-1';
+          videoEl.style.pointerEvents = 'none';
+          document.body.appendChild(videoEl);
+
+          const tex = new THREE.VideoTexture(videoEl);
+          tex.colorSpace = THREE.SRGBColorSpace;
+          tex.minFilter = THREE.LinearFilter;
+          tex.magFilter = THREE.LinearFilter;
+          tex.generateMipmaps = false;
+          createdTex = tex;
+
+          const revealWhenReady = () => {
+            if (!cancelled && createdTex) {
+              setLiveTex(createdTex);
+            }
+          };
+          videoEl.addEventListener('loadeddata', revealWhenReady, { once: true });
+          videoEl.addEventListener('playing', revealWhenReady, { once: true });
+
           if (Hls.isSupported()) {
             hlsInst = new Hls({ enableWorker: true, lowLatencyMode: true });
             hlsInst.loadSource(hlsSrc);
@@ -335,23 +386,30 @@ const LiveStandeeScreen: React.FC<{
             hlsInst.on(Hls.Events.MANIFEST_PARSED, () => {
               videoEl?.play().catch(() => {});
             });
+            hlsInst.on(Hls.Events.ERROR, (_ev, errData) => {
+              if (errData?.fatal && !cancelled) {
+                startedLive = false;
+                setLiveTex(null);
+                cleanupMedia();
+              }
+            });
           } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
             videoEl.src = hlsSrc;
             videoEl.play().catch(() => {});
           }
-          createdTex = new THREE.VideoTexture(videoEl);
-          createdTex.colorSpace = THREE.SRGBColorSpace;
-          if (!cancelled) setLiveTex(createdTex);
         } catch {
           // keep fallback canvas texture
         }
       };
       void setupTikTok();
+      pollTimer = window.setInterval(() => {
+        if (!startedLive && !cancelled) void setupTikTok();
+      }, 15000);
     } else if (platform === 'facebook') {
       const setupFb = async () => {
         try {
           const r = await fetch(
-            `${API_BASE_URL}/v28/booths/${encodeURIComponent(boothId)}/facebook-live/preview`
+            `${API_BASE_URL}/api/v28/booths/${encodeURIComponent(boothId)}/facebook-live/preview`
           );
           if (!r.ok || cancelled) return;
           const data = (await r.json()) as { proxyCoverUrl?: string | null };
@@ -381,12 +439,8 @@ const LiveStandeeScreen: React.FC<{
 
     return () => {
       cancelled = true;
-      if (hlsInst) hlsInst.destroy();
-      if (videoEl) {
-        videoEl.pause();
-        videoEl.src = '';
-      }
-      if (createdTex) createdTex.dispose();
+      if (pollTimer !== null) window.clearInterval(pollTimer);
+      cleanupMedia();
     };
   }, [boothId, platform, streamOrLinkUrl, lodTier]);
 
@@ -397,13 +451,66 @@ const LiveStandeeScreen: React.FC<{
         <meshBasicMaterial key={liveTex ? `${fallbackKey}-live` : fallbackKey} map={activeTex} toneMapped={false} />
       </mesh>
       {liveTex && (
-        <mesh position={[0, 1.28, 0.032]} geometry={STANDEE_BADGE_GEOM}>
+        <mesh position={[-0.15, 1.31, 0.032]} geometry={STANDEE_BADGE_GEOM}>
           <meshBasicMaterial map={badgeTex} transparent alphaTest={0.05} toneMapped={false} />
         </mesh>
       )}
     </>
   );
 });
+
+function createDefaultBackdropTexture(
+  shopName: string,
+  boothName: string,
+  accentColor: string
+): THREE.CanvasTexture {
+  const w = 1024;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#042f2e');
+    grad.addColorStop(0.55, '#064e3b');
+    grad.addColorStop(1, '#0f172a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+
+    // Subtle accent bar at top & bottom
+    ctx.fillStyle = accentColor || '#10b981';
+    ctx.fillRect(0, 0, w, 10);
+    ctx.fillRect(0, h - 10, w, 10);
+
+    // Top badge
+    ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(w / 2 - 190, 44, 380, 40, 20);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 64);
+
+    // Shop / Booth title
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 46px "Segoe UI", system-ui, sans-serif';
+    const title = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().slice(0, 30);
+    ctx.fillText(title, w / 2, 165);
+
+    // Subtitle
+    ctx.fillStyle = '#a7f3d0';
+    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Trưng bày & Livestream 3D`, w / 2, 222);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  tex.needsUpdate = true;
+  return tex;
+}
 
 const BackdropWallWithTags: React.FC<{
   booth: V28BoothPlacementView;
@@ -414,6 +521,25 @@ const BackdropWallWithTags: React.FC<{
   onSelectPlatform: (platform: 'ai_247' | 'facebook' | 'tiktok') => void;
 }> = React.memo(({ booth, backdropImageUrl, activePlatform, hasTiktok, hasFacebook, onSelectPlatform }) => {
   const [bgTex, setBgTex] = useState<THREE.Texture | null>(null);
+  const defaultBgKey = `default-bg::${booth.boothId}::${booth.companyName}::${booth.boothName}::${booth.color}`;
+  const defaultBgTex = useMemo(
+    () =>
+      getCachedSignTexture(defaultBgKey, () =>
+        createDefaultBackdropTexture(
+          booth.companyName || booth.boothName,
+          booth.boothName,
+          booth.color
+        )
+      ),
+    [defaultBgKey, booth.companyName, booth.boothName, booth.color]
+  );
+
+  useEffect(() => {
+    retainSignTexture(defaultBgKey);
+    return () => {
+      releaseSignTexture(defaultBgKey);
+    };
+  }, [defaultBgKey]);
 
   useEffect(() => {
     if (!backdropImageUrl) {
@@ -465,14 +591,14 @@ const BackdropWallWithTags: React.FC<{
   }, [aiTagTex, fbTagTex, ttTagTex]);
 
   return (
-    <group position={[0, 1.56, -1.72]}>
+    <group position={[0, 1.56, -1.68]}>
       <mesh geometry={BACKDROP_FRAME_GEOM} material={STAND_BASE_MAT} />
       <mesh position={[0, 0, 0.028]} geometry={BACKDROP_WALL_GEOM}>
-        {bgTex ? (
-          <meshBasicMaterial key={backdropImageUrl} map={bgTex} toneMapped={false} />
-        ) : (
-          <meshStandardMaterial color={booth.color || '#064e3b'} roughness={0.65} />
-        )}
+        <meshBasicMaterial
+          key={bgTex ? backdropImageUrl : defaultBgKey}
+          map={bgTex || defaultBgTex}
+          toneMapped={false}
+        />
       </mesh>
       {/* 3 Interactive Live Tags above Backdrop */}
       <group position={[0, 1.42, 0.04]}>

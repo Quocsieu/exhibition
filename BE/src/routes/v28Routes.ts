@@ -5044,6 +5044,7 @@ export function createV28ApiRoutes(
     if (booth.companyId && !assertExhibitorCompanyScope(res, booth.companyId)) return;
     const body = (req.body || {}) as {
       mode?: '3d_npc' | 'human_avatar';
+      presetGender?: 'female' | 'male' | 'custom';
       portraitUrl?: string;
       idleVideoUrl?: string;
       talkingVideoUrl?: string;
@@ -5051,6 +5052,7 @@ export function createV28ApiRoutes(
     try {
       const nextPatch: {
         mode?: '3d_npc' | 'human_avatar';
+        presetGender?: 'female' | 'male' | 'custom';
         portraitUrl?: string;
         idleVideoUrl?: string;
         talkingVideoUrl?: string;
@@ -5061,6 +5063,13 @@ export function createV28ApiRoutes(
           return;
         }
         nextPatch.mode = body.mode;
+      }
+      if (body.presetGender !== undefined) {
+        if (body.presetGender !== 'female' && body.presetGender !== 'male' && body.presetGender !== 'custom') {
+          res.status(400).json({ error: 'Giới tính MC không hợp lệ (chỉ hỗ trợ female, male hoặc custom).' });
+          return;
+        }
+        nextPatch.presetGender = body.presetGender;
       }
       if (body.portraitUrl !== undefined) {
         const trimmed = String(body.portraitUrl).trim();

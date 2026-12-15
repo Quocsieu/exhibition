@@ -53,6 +53,7 @@ export interface V28BoothLiveVideoItem {
 
 export interface V28McAvatarConfig {
   mode: '3d_npc' | 'human_avatar';
+  presetGender?: 'female' | 'male' | 'custom';
   portraitUrl: string;
   idleVideoUrl: string;
   talkingVideoUrl: string;
@@ -2567,11 +2568,17 @@ export class V28CatalogDatabase {
       showQr: true,
     };
 
+    const DEFAULT_FEMALE_MC_PORTRAIT =
+      '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg';
+    const DEFAULT_FEMALE_MC_TALKING =
+      '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4';
+
     const defaultMcAvatar: V28McAvatarConfig = {
-      mode: '3d_npc',
-      portraitUrl: '',
+      mode: 'human_avatar',
+      presetGender: 'female',
+      portraitUrl: DEFAULT_FEMALE_MC_PORTRAIT,
       idleVideoUrl: '',
-      talkingVideoUrl: '',
+      talkingVideoUrl: DEFAULT_FEMALE_MC_TALKING,
       updatedAt: '',
     };
 
@@ -2606,11 +2613,28 @@ export class V28CatalogDatabase {
         };
         if (rawAvatar && typeof rawAvatar === 'object') {
           const av = rawAvatar as Partial<V28McAvatarConfig>;
+          const parsedMode = av.mode === '3d_npc' ? '3d_npc' : 'human_avatar';
+          const parsedGender =
+            av.presetGender === 'male'
+              ? 'male'
+              : av.presetGender === 'custom'
+                ? 'custom'
+                : 'female';
+          const rawPortrait = typeof av.portraitUrl === 'string' ? av.portraitUrl : '';
+          const rawIdle = typeof av.idleVideoUrl === 'string' ? av.idleVideoUrl : '';
+          const rawTalking = typeof av.talkingVideoUrl === 'string' ? av.talkingVideoUrl : '';
+          const useFemaleDefault =
+            parsedMode === 'human_avatar' &&
+            parsedGender === 'female' &&
+            !rawPortrait &&
+            !rawIdle &&
+            !rawTalking;
           parsedMcAvatar = {
-            mode: av.mode === 'human_avatar' ? 'human_avatar' : '3d_npc',
-            portraitUrl: typeof av.portraitUrl === 'string' ? av.portraitUrl : '',
-            idleVideoUrl: typeof av.idleVideoUrl === 'string' ? av.idleVideoUrl : '',
-            talkingVideoUrl: typeof av.talkingVideoUrl === 'string' ? av.talkingVideoUrl : '',
+            mode: parsedMode,
+            presetGender: parsedGender,
+            portraitUrl: useFemaleDefault ? DEFAULT_FEMALE_MC_PORTRAIT : rawPortrait,
+            idleVideoUrl: rawIdle,
+            talkingVideoUrl: useFemaleDefault ? DEFAULT_FEMALE_MC_TALKING : rawTalking,
             updatedAt: typeof av.updatedAt === 'string' ? av.updatedAt : '',
           };
         }
@@ -2664,13 +2688,29 @@ export class V28CatalogDatabase {
     const nextUrl = patch.liveUrl !== undefined ? patch.liveUrl.trim() : current.liveUrl;
     const nextStatus = patch.liveStatus ?? current.liveStatus;
     const nextTitle = patch.liveTitle !== undefined ? patch.liveTitle.trim() : current.liveTitle;
+    const rawPatchZalo = (patch.backdropConfig as Record<string, unknown> | undefined)?.zaloPhone;
+    const syncedZalo =
+      typeof rawPatchZalo === 'string'
+        ? rawPatchZalo.trim()
+        : typeof (current.backdropConfig as Record<string, unknown>)?.zaloPhone === 'string'
+          ? String((current.backdropConfig as Record<string, unknown>).zaloPhone).trim()
+          : '';
     const nextBackdrop: V28BoothLiveConfig['backdropConfig'] = {
       ...current.backdropConfig,
       ...(patch.backdropConfig || {}),
+      hotline:
+        (patch.backdropConfig?.hotline !== undefined
+          ? patch.backdropConfig.hotline
+          : current.backdropConfig.hotline) || syncedZalo,
       promoTags: Array.isArray(patch.backdropConfig?.promoTags)
         ? patch.backdropConfig.promoTags.slice(0, 4)
         : current.backdropConfig.promoTags,
     };
+    if (syncedZalo && current.companyId) {
+      this.db
+        .prepare(`UPDATE companies SET contact_phone = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`)
+        .run(syncedZalo, current.companyId);
+    }
     const nextImageUrl =
       patch.backdropImageUrl !== undefined ? patch.backdropImageUrl.trim() : current.backdropImageUrl;
     const nextVideos = Array.isArray(patch.liveVideos)
@@ -2680,10 +2720,18 @@ export class V28CatalogDatabase {
       ? {
         mode:
           patch.mcAvatarConfig.mode !== undefined
-            ? patch.mcAvatarConfig.mode === 'human_avatar'
-              ? 'human_avatar'
-              : '3d_npc'
+            ? patch.mcAvatarConfig.mode === '3d_npc'
+              ? '3d_npc'
+              : 'human_avatar'
             : current.mcAvatarConfig.mode,
+        presetGender:
+          patch.mcAvatarConfig.presetGender !== undefined
+            ? patch.mcAvatarConfig.presetGender === 'male'
+              ? 'male'
+              : patch.mcAvatarConfig.presetGender === 'custom'
+                ? 'custom'
+                : 'female'
+            : current.mcAvatarConfig.presetGender || 'female',
         portraitUrl:
           patch.mcAvatarConfig.portraitUrl !== undefined
             ? patch.mcAvatarConfig.portraitUrl.trim()
