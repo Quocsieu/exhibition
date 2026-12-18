@@ -224,16 +224,16 @@ function createStandeeLiveTexture(
     ctx.lineWidth = 6;
     ctx.strokeRect(8, 8, w - 16, h - 16);
 
-    // Top LIVE / 24-7 pill
-    ctx.fillStyle = isLive ? '#dc2626' : '#0284c7';
+    // Top LIVE / Offline status pill
+    ctx.fillStyle = isLive ? '#dc2626' : '#334155';
     ctx.beginPath();
-    ctx.roundRect(70, 34, w - 140, 44, 22);
+    ctx.roundRect(42, 34, w - 84, 44, 22);
     ctx.fill();
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 22px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '800 19px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isLive ? '● ĐANG LIVE' : 'LIVE ROOM 24/7', w / 2, 57);
+    ctx.fillText(isLive ? '● ĐANG LIVE' : 'CHƯA CÓ PHIÊN LIVE', w / 2, 57);
 
     // Platform badge
     const platLabel =
@@ -1226,6 +1226,7 @@ interface ProductDisplaySlotProps {
   slotId: string;
   brandColor: string;
   isHighlighted?: boolean;
+  tabletopOnly?: boolean;
   onSelect: (product: V28Product, slotId: string) => void;
 }
 
@@ -1245,10 +1246,78 @@ const HighlightPulseDriver: React.FC<{ targetRef: React.RefObject<THREE.Group | 
   return null;
 };
 
+const TABLETOP_IMG_GEOM = new THREE.PlaneGeometry(1.16, 1.16);
+const TABLETOP_PRICE_GEOM = new THREE.PlaneGeometry(1.06, 0.25);
+
+function createTabletopPriceTexture(priceText: string, accentColor: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 256, 64);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+    ctx.beginPath();
+    ctx.roundRect(4, 4, 248, 56, 20);
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = accentColor || '#f59e0b';
+    ctx.stroke();
+    ctx.fillStyle = '#fde047';
+    ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(priceText.slice(0, 18), 128, 33);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
 const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
-  ({ spec, product, slotId, brandColor, isHighlighted = false, onSelect }) => {
+  ({ spec, product, slotId, brandColor, isHighlighted = false, tabletopOnly = false, onSelect }) => {
     const [hovered, setHovered] = useState(false);
     const pulseGroupRef = useRef<THREE.Group>(null);
+    const [rawProductImgTex, setRawProductImgTex] = useState<THREE.Texture | null>(null);
+
+    const rawImgUrl = product?.images?.[0] ? resolveSceneAssetUrl(product.images[0]) : '';
+    useEffect(() => {
+      if (!tabletopOnly || !rawImgUrl) {
+        setRawProductImgTex(null);
+        return;
+      }
+      let cancelled = false;
+      const loader = new THREE.TextureLoader();
+      loader.setCrossOrigin('anonymous');
+      loader.load(
+        rawImgUrl,
+        (tex) => {
+          if (cancelled) {
+            tex.dispose();
+            return;
+          }
+          tex.colorSpace = THREE.SRGBColorSpace;
+          setRawProductImgTex(tex);
+        },
+        undefined,
+        () => {
+          if (!cancelled) setRawProductImgTex(null);
+        }
+      );
+      return () => {
+        cancelled = true;
+      };
+    }, [tabletopOnly, rawImgUrl]);
+
+    const tabletopPriceTex = useMemo(() => {
+      if (!tabletopOnly || !product) return null;
+      const priceText =
+        product.price > 0 ? formatCurrency(product.price, product.currency || 'VND') : 'Liên hệ';
+      return createTabletopPriceTexture(priceText, brandColor);
+    }, [tabletopOnly, product, brandColor]);
+
+    useEffect(() => () => tabletopPriceTex?.dispose(), [tabletopPriceTex]);
 
     const accentMat = useMemo(
       () => getSharedSlotAccentMaterial(brandColor || '#0ea5e9'),
@@ -1324,6 +1393,28 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
         <group scale={[s, s, s]}>
           <group ref={pulseGroupRef}>
             {isHighlighted && <HighlightPulseDriver targetRef={pulseGroupRef} />}
+            {tabletopOnly ? (
+              <>
+                <mesh position={[0, 0.015, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
+                {rawProductImgTex ? (
+                  <mesh position={[0, 0.68, 0.02]} geometry={TABLETOP_IMG_GEOM}>
+                    <meshBasicMaterial map={rawProductImgTex} transparent alphaTest={0.03} toneMapped={false} />
+                  </mesh>
+                ) : (
+                  cardTexture && (
+                    <mesh position={[0, 0.68, 0.02]} geometry={TABLETOP_IMG_GEOM}>
+                      <meshBasicMaterial map={cardTexture} transparent alphaTest={0.03} toneMapped={false} />
+                    </mesh>
+                  )
+                )}
+                {tabletopPriceTex && (
+                  <mesh position={[0, 0.14, 0.06]} geometry={TABLETOP_PRICE_GEOM}>
+                    <meshBasicMaterial map={tabletopPriceTex} transparent alphaTest={0.05} toneMapped={false} />
+                  </mesh>
+                )}
+              </>
+            ) : (
+              <>
             {/* Weighted Architectural Display Base resting flush on counter / podium / shelf */}
             <mesh position={[0, 0.018, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
             <mesh
@@ -1358,6 +1449,8 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
                 </mesh>
               )}
             </group>
+              </>
+            )}
             {/* Synchronized NPC narration compact label (no dynamic pointLight -> avoids WebGL shader recompile stutter) */}
             {isHighlighted && (
               <Billboard
@@ -1481,8 +1574,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       (livePlatform === 'facebook' ? booth.liveConfig?.liveUrl || '' : '');
     const backdropImageUrl = booth.liveConfig?.backdropImageUrl || '';
 
-    const tiktokStandeeKey = `standee-tt::${booth.boothId}::${booth.companyName}::${liveStatus}::${tiktokUrl}`;
-    const fbStandeeKey = `standee-fb::${booth.boothId}::${booth.companyName}::${liveStatus}::${facebookUrl}`;
+    const tiktokStandeeKey = `standee-tt-v2::${booth.boothId}::${booth.companyName}::${tiktokUrl}`;
+    const fbStandeeKey = `standee-fb-v2::${booth.boothId}::${booth.companyName}::${liveStatus}::${facebookUrl}`;
 
     const tiktokStandeeTexture = useMemo(() => {
       if (lodTier === 2) return null;
@@ -1490,11 +1583,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         createStandeeLiveTexture(
           booth.companyName || booth.boothName,
           'tiktok',
-          tiktokUrl && liveStatus === 'live' ? 'live' : livePlatform === 'tiktok' ? liveStatus : 'off',
-          tiktokUrl ? `TikTok: ${tiktokUrl.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}` : liveTitle || 'TikTok Live Studio'
+          'off',
+          tiktokUrl ? `TikTok: ${tiktokUrl.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}` : 'TikTok Live Studio'
         )
       );
-    }, [lodTier, tiktokStandeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle, tiktokUrl]);
+    }, [lodTier, tiktokStandeeKey, booth.companyName, booth.boothName, tiktokUrl]);
 
     const fbStandeeTexture = useMemo(() => {
       if (lodTier === 2) return null;
@@ -1502,11 +1595,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         createStandeeLiveTexture(
           booth.companyName || booth.boothName,
           'facebook',
-          facebookUrl && liveStatus === 'live' ? 'live' : livePlatform === 'facebook' ? liveStatus : 'off',
+          facebookUrl && liveStatus === 'live' ? 'live' : 'off',
           liveTitle || 'Facebook Live'
         )
       );
-    }, [lodTier, fbStandeeKey, booth.companyName, booth.boothName, livePlatform, liveStatus, liveTitle, facebookUrl]);
+    }, [lodTier, fbStandeeKey, booth.companyName, booth.boothName, liveStatus, liveTitle, facebookUrl]);
 
     useEffect(() => {
       if (lodTier === 2) return;
@@ -1791,6 +1884,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                     slotId={slot.slotId}
                     brandColor={booth.color}
                     isHighlighted={isSlotHighlighted}
+                    tabletopOnly={true}
                     onSelect={handleSelectSlotProduct}
                   />
                 </group>

@@ -205,6 +205,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedZoneCode, setSelectedZoneCode] = useState<string>('ALL');
   const [favoritesOnly, setFavoritesOnly] = useState<boolean>(false);
+  const [liveOnly, setLiveOnly] = useState<boolean>(false);
   const [selectedBoothId, setSelectedBoothId] = useState<string | null>(focusedBooth?.boothId ?? null);
   const [hoveredBoothId, setHoveredBoothId] = useState<string | null>(null);
   const [navFeedback, setNavFeedback] = useState<string | null>(null);
@@ -260,6 +261,20 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
     [orderedBooths, favoriteSet]
   );
 
+  const isBoothLive = useCallback((booth: V28BoothPlacementView) => {
+    const lc = booth.liveConfig;
+    if (!lc) return false;
+    return (
+      lc.liveStatus === 'live' &&
+      (lc.livePlatform === 'facebook' || lc.livePlatform === 'tiktok')
+    );
+  }, []);
+
+  const liveEntries = useMemo(
+    () => orderedBooths.filter((item) => isBoothLive(item.booth)),
+    [orderedBooths, isBoothLive]
+  );
+
   const boothById = useMemo(() => {
     const map = new Map<string, (typeof orderedBooths)[number]>();
     for (const item of orderedBooths) {
@@ -282,6 +297,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return orderedBooths.filter(({ booth, boothNumber }) => {
       if (favoritesOnly && !favoriteSet.has(booth.boothId)) return false;
+      if (liveOnly && !isBoothLive(booth)) return false;
       if (selectedZoneCode !== 'ALL' && booth.zoneCode !== selectedZoneCode) return false;
       if (!q) return true;
       const numStr = String(boothNumber);
@@ -296,7 +312,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
         booth.slots.some((s) => s.product?.name.toLowerCase().includes(q))
       );
     });
-  }, [orderedBooths, searchQuery, selectedZoneCode, favoritesOnly, favoriteSet]);
+  }, [orderedBooths, searchQuery, selectedZoneCode, favoritesOnly, favoriteSet, liveOnly, isBoothLive]);
 
   const filteredBoothIdSet = useMemo(
     () => new Set(filteredBooths.map((item) => item.booth.boothId)),
@@ -641,6 +657,43 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
         >
           <span aria-hidden="true">{favoritesOnly || favoriteEntries.length > 0 ? '♥' : '♡'}</span>
           Yêu thích ({favoriteEntries.length})
+        </button>
+        <button
+          type="button"
+          data-testid="v28-map-live-filter-btn"
+          aria-pressed={liveOnly}
+          onClick={() => setLiveOnly((prev) => !prev)}
+          style={{
+            minHeight: 38,
+            padding: '0 11px',
+            borderRadius: 9,
+            border: liveOnly
+              ? '1.5px solid #dc2626'
+              : liveEntries.length > 0
+                ? '1px solid #fca5a5'
+                : '1px solid #cbd5e1',
+            background: liveOnly
+              ? '#dc2626'
+              : liveEntries.length > 0
+                ? '#fef2f2'
+                : '#f8fafc',
+            color: liveOnly
+              ? '#ffffff'
+              : liveEntries.length > 0
+                ? '#b91c1c'
+                : '#475569',
+            fontWeight: 700,
+            fontSize: 12.5,
+            cursor: 'pointer',
+            flexShrink: 0,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 5,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          <span aria-hidden="true">●</span>
+          Đang Live ({liveEntries.length})
         </button>
         <div
           style={{

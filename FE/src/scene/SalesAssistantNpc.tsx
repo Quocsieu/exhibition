@@ -1476,11 +1476,15 @@ export const SalesAssistantNpc: React.FC<SalesAssistantNpcProps> = React.memo(
 
         {/* Unified Floating 3D Consultation + Voice Selector Card above NPC (inside 3D WebGL) */}
         <Billboard
-          position={[
-            NPC_NAMEPLATE_OFFSET[0],
-            show3dVoicePill ? NPC_NAMEPLATE_OFFSET[1] + 0.06 : NPC_NAMEPLATE_OFFSET[1],
-            NPC_NAMEPLATE_OFFSET[2],
-          ]}
+          position={
+            insideBooth
+              ? [-1.02, 0.48, 0.66]
+              : [
+                  NPC_NAMEPLATE_OFFSET[0],
+                  show3dVoicePill ? NPC_NAMEPLATE_OFFSET[1] + 0.06 : NPC_NAMEPLATE_OFFSET[1],
+                  NPC_NAMEPLATE_OFFSET[2],
+                ]
+          }
           follow
         >
           <mesh

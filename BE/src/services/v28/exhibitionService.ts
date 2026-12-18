@@ -113,6 +113,14 @@ export interface ExhibitionBoothPlacementView {
     zaloPhone?: string;
     backdropImageUrl: string;
     promoTags: Array<{ label: string; price: string }>;
+    mcAvatarConfig?: {
+      mode: '3d_npc' | 'human_avatar';
+      presetGender?: 'female' | 'male' | 'custom';
+      portraitUrl: string;
+      idleVideoUrl: string;
+      talkingVideoUrl: string;
+      updatedAt: string;
+    };
   } | null;
 }
 

@@ -30,7 +30,7 @@ import {
   resolveTikTokLiveStream,
   isAllowedTikTokCdnUrl,
   rewriteHlsPlaylistUrls,
-  getTikTokProxyHeaders,
+  fetchTikTokProxyResource,
 } from '../services/v28/tiktokLiveStreamService.js';
 import {
   isFacebookShortShareUrl,
@@ -4639,22 +4639,15 @@ export function createV28ApiRoutes(
     }
 
     try {
-      const upstream = await fetch(targetUrl, {
-        headers: getTikTokProxyHeaders(),
-        signal: AbortSignal.timeout(10_000),
-      });
-      if (!upstream.ok) {
-        res.status(upstream.status).json({ error: `TikTok CDN HTTP ${upstream.status}` });
+      const resource = await fetchTikTokProxyResource(targetUrl);
+      if (resource.status < 200 || resource.status >= 300) {
+        res.status(resource.status || 502).json({ error: `TikTok CDN HTTP ${resource.status}` });
         return;
       }
 
-      const contentType = upstream.headers.get('content-type') || '';
-      const isPlaylist =
-        /mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(targetUrl);
-
       res.setHeader('Cache-Control', 'no-store');
-      if (isPlaylist) {
-        const text = await upstream.text();
+      if (resource.isPlaylist) {
+        const text = resource.body.toString('utf8');
         const prefix = `/api/v28/booths/${encodeURIComponent(boothId)}/tiktok-live/proxy`;
         const rewritten = rewriteHlsPlaylistUrls(text, targetUrl, prefix);
         res.setHeader('Content-Type', 'application/vnd.apple.mpegurl; charset=utf-8');
@@ -4662,13 +4655,12 @@ export function createV28ApiRoutes(
         return;
       }
 
-      if (contentType) {
-        res.setHeader('Content-Type', contentType);
+      if (resource.contentType) {
+        res.setHeader('Content-Type', resource.contentType);
       } else {
         res.setHeader('Content-Type', 'video/mp2t');
       }
-      const arrayBuf = await upstream.arrayBuffer();
-      res.send(Buffer.from(arrayBuf));
+      res.send(resource.body);
     } catch (err) {
       res.status(502).json({
         error: err instanceof Error ? err.message : 'Lỗi proxy TikTok stream.',

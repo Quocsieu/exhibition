@@ -1855,6 +1855,7 @@ export interface V28BoothPlacementView {
     zaloPhone?: string;
     backdropImageUrl: string;
     promoTags?: Array<{ label: string; price: string }>;
+    mcAvatarConfig?: V28McAvatarConfig;
   } | null;
 }
 

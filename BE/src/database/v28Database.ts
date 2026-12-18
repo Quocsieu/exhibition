@@ -2623,18 +2623,13 @@ export class V28CatalogDatabase {
           const rawPortrait = typeof av.portraitUrl === 'string' ? av.portraitUrl : '';
           const rawIdle = typeof av.idleVideoUrl === 'string' ? av.idleVideoUrl : '';
           const rawTalking = typeof av.talkingVideoUrl === 'string' ? av.talkingVideoUrl : '';
-          const useFemaleDefault =
-            parsedMode === 'human_avatar' &&
-            parsedGender === 'female' &&
-            !rawPortrait &&
-            !rawIdle &&
-            !rawTalking;
+          const isFemaleHuman = parsedMode === 'human_avatar' && parsedGender === 'female';
           parsedMcAvatar = {
             mode: parsedMode,
             presetGender: parsedGender,
-            portraitUrl: useFemaleDefault ? DEFAULT_FEMALE_MC_PORTRAIT : rawPortrait,
+            portraitUrl: rawPortrait || (isFemaleHuman ? DEFAULT_FEMALE_MC_PORTRAIT : ''),
             idleVideoUrl: rawIdle,
-            talkingVideoUrl: useFemaleDefault ? DEFAULT_FEMALE_MC_TALKING : rawTalking,
+            talkingVideoUrl: rawTalking || (isFemaleHuman ? DEFAULT_FEMALE_MC_TALKING : ''),
             updatedAt: typeof av.updatedAt === 'string' ? av.updatedAt : '',
           };
         }
@@ -2794,6 +2789,7 @@ export class V28CatalogDatabase {
       zaloPhone: string;
       backdropImageUrl: string;
       promoTags: Array<{ label: string; price: string }>;
+      mcAvatarConfig: V28McAvatarConfig;
     }
   > {
     const result = new Map<
@@ -2808,9 +2804,14 @@ export class V28CatalogDatabase {
         zaloPhone: string;
         backdropImageUrl: string;
         promoTags: Array<{ label: string; price: string }>;
+        mcAvatarConfig: V28McAvatarConfig;
       }
     >();
     if (boothIds.length === 0) return result;
+    const DEFAULT_FEMALE_MC_PORTRAIT =
+      '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg';
+    const DEFAULT_FEMALE_MC_TALKING =
+      '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4';
     const placeholders = boothIds.map(() => '?').join(', ');
     const rows = this.db
       .prepare(
@@ -2841,6 +2842,39 @@ export class V28CatalogDatabase {
       const liveUrl = String(row.live_url || '');
       if (!tiktokUrl && livePlat === 'tiktok' && liveUrl) tiktokUrl = liveUrl;
       if (!facebookUrl && livePlat === 'facebook' && liveUrl) facebookUrl = liveUrl;
+      let mcAvatarConfig: V28McAvatarConfig = {
+        mode: 'human_avatar',
+        presetGender: 'female',
+        portraitUrl: DEFAULT_FEMALE_MC_PORTRAIT,
+        idleVideoUrl: '',
+        talkingVideoUrl: DEFAULT_FEMALE_MC_TALKING,
+        updatedAt: '',
+      };
+      try {
+        const parsedCfg = JSON.parse(String(row.backdrop_config_json || '{}')) as {
+          mcAvatarConfig?: Partial<V28McAvatarConfig> | null;
+        };
+        const rawAv = parsedCfg?.mcAvatarConfig;
+        if (rawAv && typeof rawAv === 'object') {
+          const parsedMode = rawAv.mode === '3d_npc' ? '3d_npc' : 'human_avatar';
+          const parsedGender =
+            rawAv.presetGender === 'male' ? 'male' : rawAv.presetGender === 'custom' ? 'custom' : 'female';
+          const pUrl = typeof rawAv.portraitUrl === 'string' ? rawAv.portraitUrl : '';
+          const iUrl = typeof rawAv.idleVideoUrl === 'string' ? rawAv.idleVideoUrl : '';
+          const tUrl = typeof rawAv.talkingVideoUrl === 'string' ? rawAv.talkingVideoUrl : '';
+          const isFemaleHuman = parsedMode === 'human_avatar' && parsedGender === 'female';
+          mcAvatarConfig = {
+            mode: parsedMode,
+            presetGender: parsedGender,
+            portraitUrl: pUrl || (isFemaleHuman ? DEFAULT_FEMALE_MC_PORTRAIT : ''),
+            idleVideoUrl: iUrl,
+            talkingVideoUrl: tUrl || (isFemaleHuman ? DEFAULT_FEMALE_MC_TALKING : ''),
+            updatedAt: typeof rawAv.updatedAt === 'string' ? rawAv.updatedAt : '',
+          };
+        }
+      } catch {
+        // keep default female MC
+      }
       result.set(String(row.booth_id), {
         livePlatform: livePlat,
         liveStatus: (row.live_status as V28BoothLiveConfig['liveStatus']) || 'off',
@@ -2851,6 +2885,7 @@ export class V28CatalogDatabase {
         zaloPhone,
         backdropImageUrl: String(row.backdrop_image_url || ''),
         promoTags,
+        mcAvatarConfig,
       });
     }
     return result;

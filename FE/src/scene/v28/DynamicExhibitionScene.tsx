@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import type {
@@ -43,6 +43,10 @@ import {
 } from './v28CameraController';
 import { AvatarCharacter } from '../LocalPlayer';
 import { SalesAssistantNpc } from '../SalesAssistantNpc';
+import { Billboard } from '@react-three/drei';
+import { API_BASE_URL } from '../../config/apiConfig';
+import { globalVoiceManager, useGlobalVoiceSnapshot, type LogicalVoiceId } from '../../services/globalVoiceManager';
+import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
 import type { Booth as LegacyBooth } from '../../types/expo';
 import type { NpcAnimationClipName } from '../../services/npcPresentationService';
 import {
@@ -159,6 +163,242 @@ export interface DynamicExhibitionSceneProps {
   renderFarProxies?: () => React.ReactNode;
   paginatedBooth?: V28BoothPlacementView | null;
 }
+
+function resolveMcSceneUrl(raw: string): string {
+  if (!raw) return '';
+  if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) return raw;
+  const base = API_BASE_URL.replace(/\/api$/, '');
+  return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
+}
+
+function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId): THREE.CanvasTexture {
+  const w = 440;
+  const h = 112;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.beginPath();
+    ctx.roundRect(4, 4, w - 8, h - 8, 22);
+    ctx.fill();
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = isSpeaking ? '#10b981' : 'rgba(56, 189, 248, 0.65)';
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 24px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(isSpeaking ? '🔊 Đang tư vấn' : '🎙 Nghe tư vấn', w / 2, 30);
+
+    const drawBtn = (x: number, bw: number, label: string, active: boolean) => {
+      ctx.fillStyle = active ? '#0284c7' : 'rgba(51, 65, 85, 0.85)';
+      ctx.beginPath();
+      ctx.roundRect(x, 56, bw, 42, 14);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '700 20px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(label, x + bw / 2, 78);
+    };
+    drawBtn(20, 194, 'Miền Bắc', voice === 'vi-north');
+    drawBtn(226, 194, 'Miền Nam', voice === 'vi-south');
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(0.96, 1.32);
+const HUMAN_MC_FRAME_GEOM = new THREE.BoxGeometry(1.02, 1.38, 0.04);
+const HUMAN_MC_PILL_GEOM = new THREE.PlaneGeometry(1.22, 0.31);
+
+function createFallbackMcTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 512;
+  canvas.height = 704;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createLinearGradient(0, 0, 0, canvas.height);
+    grad.addColorStop(0, '#0f766e');
+    grad.addColorStop(1, '#115e59');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.beginPath();
+    ctx.arc(256, 250, 92, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(256, 540, 175, Math.PI, 0);
+    ctx.fill();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 38px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('MC AI 24/7', 256, 610);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const HumanAiMc3D: React.FC<{
+  portraitUrl: string;
+  talkingVideoUrl: string;
+  isSpeaking: boolean;
+  onActivate: () => void;
+}> = React.memo(({ portraitUrl, talkingVideoUrl, isSpeaking, onActivate }) => {
+  const voiceSnapshot = useGlobalVoiceSnapshot();
+  const [portraitTex, setPortraitTex] = useState<THREE.Texture | null>(null);
+  const [videoTex, setVideoTex] = useState<THREE.Texture | null>(null);
+
+  useEffect(() => {
+    const src = resolveMcSceneUrl(portraitUrl);
+    if (!src) {
+      setPortraitTex(null);
+      return;
+    }
+    let cancelled = false;
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    loader.load(
+      src,
+      (tex) => {
+        if (cancelled) {
+          tex.dispose();
+          return;
+        }
+        tex.colorSpace = THREE.SRGBColorSpace;
+        setPortraitTex(tex);
+      },
+      undefined,
+      () => {
+        if (!cancelled) setPortraitTex(null);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [portraitUrl]);
+
+  useEffect(() => {
+    const vSrc = resolveMcSceneUrl(talkingVideoUrl);
+    if (!isSpeaking || !vSrc) {
+      setVideoTex(null);
+      return;
+    }
+    let cancelled = false;
+    const vid = document.createElement('video');
+    vid.src = vSrc;
+    vid.muted = true;
+    vid.loop = true;
+    vid.playsInline = true;
+    vid.autoplay = true;
+    vid.crossOrigin = 'anonymous';
+    vid.style.position = 'fixed';
+    vid.style.left = '0px';
+    vid.style.top = '0px';
+    vid.style.width = '4px';
+    vid.style.height = '4px';
+    vid.style.opacity = '0.01';
+    vid.style.pointerEvents = 'none';
+    vid.style.zIndex = '-1';
+    document.body.appendChild(vid);
+
+    const tex = new THREE.VideoTexture(vid);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.minFilter = THREE.LinearFilter;
+    tex.magFilter = THREE.LinearFilter;
+    tex.generateMipmaps = false;
+
+    const reveal = () => {
+      if (!cancelled) setVideoTex(tex);
+    };
+    vid.addEventListener('loadeddata', reveal, { once: true });
+    vid.addEventListener('playing', reveal, { once: true });
+    vid.play().catch(() => {});
+
+    return () => {
+      cancelled = true;
+      vid.pause();
+      vid.src = '';
+      vid.remove();
+      tex.dispose();
+    };
+  }, [isSpeaking, talkingVideoUrl]);
+
+  const pillTex = useMemo(
+    () => createLowerVoicePillTexture(isSpeaking, voiceSnapshot.selectedVoice),
+    [isSpeaking, voiceSnapshot.selectedVoice]
+  );
+  const fallbackTex = useMemo(() => createFallbackMcTexture(), []);
+
+  useEffect(() => () => pillTex.dispose(), [pillTex]);
+  useEffect(() => () => fallbackTex.dispose(), [fallbackTex]);
+
+  const activeTex = (isSpeaking && videoTex) || portraitTex || fallbackTex;
+
+  return (
+    <group>
+      {/* Human AI MC Presenter behind the red-cloth table */}
+      <group
+        position={[0, 1.44, -0.84]}
+        onClick={(e) => {
+          e.stopPropagation();
+          onActivate();
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'pointer';
+        }}
+        onPointerOut={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = 'auto';
+        }}
+      >
+        <mesh geometry={HUMAN_MC_FRAME_GEOM}>
+          <meshStandardMaterial color={isSpeaking ? '#10b981' : '#064e3b'} roughness={0.35} metalness={0.4} />
+        </mesh>
+        <mesh position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
+          <meshBasicMaterial map={activeTex} toneMapped={false} />
+        </mesh>
+      </group>
+
+      {/* Voice selector pill positioned on front-left of the red tablecloth: unobstructed by player, never covers MC or backdrop */}
+      <Billboard position={[-1.02, 0.48, 0.66]} follow>
+        <mesh
+          geometry={HUMAN_MC_PILL_GEOM}
+          onClick={(e) => {
+            if ((e.uv?.y ?? 1) < 0.48) {
+              e.stopPropagation();
+              npcWebAudioPlayer.unlockFromUserGesture();
+              const nextVoice: LogicalVoiceId = (e.uv?.x ?? 0.5) < 0.5 ? 'vi-north' : 'vi-south';
+              globalVoiceManager.switchVoice(nextVoice);
+              return;
+            }
+            e.stopPropagation();
+            onActivate();
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+          }}
+        >
+          <meshBasicMaterial map={pillTex} transparent side={THREE.DoubleSide} toneMapped={false} />
+        </mesh>
+      </Billboard>
+    </group>
+  );
+});
 
 function createZoneBannerTexture(code: string, displayName: string): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -1122,28 +1362,45 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
               ? getV28BoothSlotSpec(booth.archetypeId, highlightedProduct.slotId).position[0]
               : null;
 
+          const mcAvatar = booth.liveConfig?.mcAvatarConfig;
+          const useHumanAiMc =
+            mcAvatar?.mode !== '3d_npc' &&
+            Boolean(mcAvatar?.portraitUrl || mcAvatar?.talkingVideoUrl);
+
           return (
             <group
               key={`v27-npc-${booth.boothId}`}
               position={[booth.positionX, 0, booth.positionZ]}
               rotation={[0, booth.rotationY, 0]}
             >
-              <SalesAssistantNpc
-                booth={toLegacyBoothAdapter(booth)}
-                insideBooth={true}
-                isActiveSession={isThisNpcSpeaking}
-                activeAnimation={isThisNpcSpeaking ? toV27NpcAnim(npcAnimState) : 'IDLE'}
-                actionLabel="🎙 Nghe tư vấn"
-                statusLabel={npcStatusLabel}
-                lookTargetLocalX={lookTargetLocalX}
-                showVoiceSelector={focusedBooth?.boothId === booth.boothId}
-                npcSessionState={npcSessionState}
-                onRetryAudio={() => onClickNpc?.(booth)}
-                onActivate={() => {
-                  if (shouldSuppressInteractionClick()) return;
-                  onClickNpc?.(booth);
-                }}
-              />
+              {useHumanAiMc ? (
+                <HumanAiMc3D
+                  portraitUrl={mcAvatar?.portraitUrl || ''}
+                  talkingVideoUrl={mcAvatar?.talkingVideoUrl || ''}
+                  isSpeaking={isThisNpcSpeaking}
+                  onActivate={() => {
+                    if (shouldSuppressInteractionClick()) return;
+                    onClickNpc?.(booth);
+                  }}
+                />
+              ) : (
+                <SalesAssistantNpc
+                  booth={toLegacyBoothAdapter(booth)}
+                  insideBooth={true}
+                  isActiveSession={isThisNpcSpeaking}
+                  activeAnimation={isThisNpcSpeaking ? toV27NpcAnim(npcAnimState) : 'IDLE'}
+                  actionLabel="🎙 Nghe tư vấn"
+                  statusLabel={npcStatusLabel}
+                  lookTargetLocalX={lookTargetLocalX}
+                  showVoiceSelector={focusedBooth?.boothId === booth.boothId}
+                  npcSessionState={npcSessionState}
+                  onRetryAudio={() => onClickNpc?.(booth)}
+                  onActivate={() => {
+                    if (shouldSuppressInteractionClick()) return;
+                    onClickNpc?.(booth);
+                  }}
+                />
+              )}
             </group>
           );
         })}
@@ -1179,6 +1436,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         name={playerName}
         color={playerColor}
         isSelf
+        showNameTag={cameraMode !== 'focus'}
         liveTransform={getLivePlayerTransform}
         activeBoothName={focusedBooth?.boothName ?? null}
       />

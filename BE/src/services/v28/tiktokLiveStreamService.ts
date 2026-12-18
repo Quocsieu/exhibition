@@ -35,7 +35,45 @@ const ALLOWED_CDN_HOST_SUFFIXES = [
 ];
 
 const resolveCache = new Map<string, { expiresAt: number; result: TikTokLiveResolveResult }>();
-const RESOLVE_CACHE_TTL_MS = 20_000;
+const resolveInFlight = new Map<string, Promise<TikTokLiveResolveResult>>();
+const RESOLVE_CACHE_TTL_MS = 45_000;
+const RESOLVE_OFFLINE_TTL_MS = 10_000;
+
+interface ProxyCacheEntry {
+  expiresAt: number;
+  status: number;
+  contentType: string;
+  body: Buffer;
+  isPlaylist: boolean;
+}
+
+const proxyResourceCache = new Map<string, ProxyCacheEntry>();
+const proxyInFlight = new Map<string, Promise<ProxyCacheEntry>>();
+let proxyCacheBytes = 0;
+const MAX_PROXY_CACHE_ENTRIES = 64;
+const MAX_PROXY_CACHE_BYTES = 48 * 1024 * 1024;
+const PLAYLIST_CACHE_TTL_MS = 2_000;
+const SEGMENT_CACHE_TTL_MS = 15_000;
+
+function evictProxyCacheIfNeeded(): void {
+  const now = Date.now();
+  for (const [k, v] of proxyResourceCache.entries()) {
+    if (v.expiresAt <= now) {
+      proxyCacheBytes -= v.body.byteLength;
+      proxyResourceCache.delete(k);
+    }
+  }
+  while (
+    proxyResourceCache.size >= MAX_PROXY_CACHE_ENTRIES ||
+    proxyCacheBytes > MAX_PROXY_CACHE_BYTES
+  ) {
+    const oldestKey = proxyResourceCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldest = proxyResourceCache.get(oldestKey);
+    if (oldest) proxyCacheBytes -= oldest.body.byteLength;
+    proxyResourceCache.delete(oldestKey);
+  }
+}
 
 export function extractTikTokUniqueId(rawInput: string): string | null {
   const trimmed = String(rawInput || '').trim();
@@ -123,14 +161,80 @@ export async function resolveTikTokLiveStream(
     return cached.result;
   }
 
-  const apiUrl = `https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId=${encodeURIComponent(uniqueId)}&sourceType=54`;
-  try {
-    const res = await fetchFn(apiUrl, {
-      headers: DEFAULT_HEADERS,
-      signal: AbortSignal.timeout(6500),
-    });
-    if (!res.ok) {
-      return {
+  const existingFlight = resolveInFlight.get(cacheKey);
+  if (existingFlight) {
+    return existingFlight;
+  }
+
+  const work = (async (): Promise<TikTokLiveResolveResult> => {
+    const apiUrl = `https://www.tiktok.com/api-live/user/room/?aid=1988&uniqueId=${encodeURIComponent(uniqueId)}&sourceType=54`;
+    try {
+      const res = await fetchFn(apiUrl, {
+        headers: DEFAULT_HEADERS,
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!res.ok) {
+        const errRes: TikTokLiveResolveResult = {
+          isLive: false,
+          status: 0,
+          uniqueId,
+          roomId: null,
+          title: '',
+          coverUrl: null,
+          viewerCount: 0,
+          hlsUrl: null,
+          reason: `TikTok trả về HTTP ${res.status}.`,
+        };
+        resolveCache.set(cacheKey, {
+          expiresAt: Date.now() + RESOLVE_OFFLINE_TTL_MS,
+          result: errRes,
+        });
+        return errRes;
+      }
+
+      const json = (await res.json()) as {
+        data?: {
+          user?: { roomId?: string; nickname?: string };
+          liveRoom?: {
+            status?: number;
+            title?: string;
+            coverUrl?: string;
+            liveRoomStats?: { userCount?: number };
+            streamData?: { pull_data?: { stream_data?: unknown } };
+          };
+        };
+      };
+
+      const liveRoom = json.data?.liveRoom;
+      const status = Number(liveRoom?.status ?? 0);
+      const isLive = status === 2;
+      const hlsUrl = isLive
+        ? pickBestHlsUrlFromStreamData(liveRoom?.streamData?.pull_data?.stream_data)
+        : null;
+
+      const result: TikTokLiveResolveResult = {
+        isLive: Boolean(isLive && hlsUrl),
+        status,
+        uniqueId,
+        roomId: json.data?.user?.roomId ? String(json.data.user.roomId) : null,
+        title: String(liveRoom?.title || ''),
+        coverUrl: liveRoom?.coverUrl ? String(liveRoom.coverUrl) : null,
+        viewerCount: Number(liveRoom?.liveRoomStats?.userCount || 0),
+        hlsUrl,
+        reason: !isLive
+          ? 'Kênh TikTok hiện chưa bật phiên Live (status !== 2).'
+          : !hlsUrl
+            ? 'Không tìm thấy luồng HLS từ phiên Live TikTok.'
+            : undefined,
+      };
+
+      resolveCache.set(cacheKey, {
+        expiresAt: Date.now() + (result.isLive ? RESOLVE_CACHE_TTL_MS : RESOLVE_OFFLINE_TTL_MS),
+        result,
+      });
+      return result;
+    } catch (err) {
+      const errRes: TikTokLiveResolveResult = {
         isLive: false,
         status: 0,
         uniqueId,
@@ -139,64 +243,20 @@ export async function resolveTikTokLiveStream(
         coverUrl: null,
         viewerCount: 0,
         hlsUrl: null,
-        reason: `TikTok trả về HTTP ${res.status}.`,
+        reason: err instanceof Error ? err.message : 'Lỗi kết nối TikTok Live API.',
       };
+      resolveCache.set(cacheKey, {
+        expiresAt: Date.now() + RESOLVE_OFFLINE_TTL_MS,
+        result: errRes,
+      });
+      return errRes;
+    } finally {
+      resolveInFlight.delete(cacheKey);
     }
+  })();
 
-    const json = (await res.json()) as {
-      data?: {
-        user?: { roomId?: string; nickname?: string };
-        liveRoom?: {
-          status?: number;
-          title?: string;
-          coverUrl?: string;
-          liveRoomStats?: { userCount?: number };
-          streamData?: { pull_data?: { stream_data?: unknown } };
-        };
-      };
-    };
-
-    const liveRoom = json.data?.liveRoom;
-    const status = Number(liveRoom?.status ?? 0);
-    const isLive = status === 2;
-    const hlsUrl = isLive
-      ? pickBestHlsUrlFromStreamData(liveRoom?.streamData?.pull_data?.stream_data)
-      : null;
-
-    const result: TikTokLiveResolveResult = {
-      isLive: Boolean(isLive && hlsUrl),
-      status,
-      uniqueId,
-      roomId: json.data?.user?.roomId ? String(json.data.user.roomId) : null,
-      title: String(liveRoom?.title || ''),
-      coverUrl: liveRoom?.coverUrl ? String(liveRoom.coverUrl) : null,
-      viewerCount: Number(liveRoom?.liveRoomStats?.userCount || 0),
-      hlsUrl,
-      reason: !isLive
-        ? 'Kênh TikTok hiện chưa bật phiên Live (status !== 2).'
-        : !hlsUrl
-          ? 'Không tìm thấy luồng HLS từ phiên Live TikTok.'
-          : undefined,
-    };
-
-    resolveCache.set(cacheKey, {
-      expiresAt: Date.now() + RESOLVE_CACHE_TTL_MS,
-      result,
-    });
-    return result;
-  } catch (err) {
-    return {
-      isLive: false,
-      status: 0,
-      uniqueId,
-      roomId: null,
-      title: '',
-      coverUrl: null,
-      viewerCount: 0,
-      hlsUrl: null,
-      reason: err instanceof Error ? err.message : 'Lỗi kết nối TikTok Live API.',
-    };
-  }
+  resolveInFlight.set(cacheKey, work);
+  return work;
 }
 
 export function rewriteHlsPlaylistUrls(
@@ -235,5 +295,73 @@ export function getTikTokProxyHeaders(): Record<string, string> {
     Referer: 'https://www.tiktok.com/',
     Origin: 'https://www.tiktok.com',
   };
+}
+
+/**
+ * Fetches and caches a TikTok HLS playlist (.m3u8) or media segment (.ts/.m4s)
+ * with in-flight deduplication so concurrent viewers share a single upstream fetch.
+ */
+export async function fetchTikTokProxyResource(
+  targetUrl: string,
+  fetchFn: typeof fetch = fetch
+): Promise<ProxyCacheEntry> {
+  const now = Date.now();
+  const cached = proxyResourceCache.get(targetUrl);
+  if (cached && cached.expiresAt > now) {
+    return cached;
+  }
+
+  const inflight = proxyInFlight.get(targetUrl);
+  if (inflight) {
+    return inflight;
+  }
+
+  const work = (async (): Promise<ProxyCacheEntry> => {
+    try {
+      const upstream = await fetchFn(targetUrl, {
+        headers: getTikTokProxyHeaders(),
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!upstream.ok) {
+        return {
+          expiresAt: 0,
+          status: upstream.status,
+          contentType: 'application/json',
+          body: Buffer.alloc(0),
+          isPlaylist: false,
+        };
+      }
+
+      const contentType = upstream.headers.get('content-type') || '';
+      const isPlaylist = /mpegurl/i.test(contentType) || /\.m3u8(\?|$)/i.test(targetUrl);
+      const body = Buffer.from(await upstream.arrayBuffer());
+      const ttl = isPlaylist ? PLAYLIST_CACHE_TTL_MS : SEGMENT_CACHE_TTL_MS;
+      const entry: ProxyCacheEntry = {
+        expiresAt: Date.now() + ttl,
+        status: upstream.status,
+        contentType,
+        body,
+        isPlaylist,
+      };
+
+      if (body.byteLength > 0 && body.byteLength <= 8 * 1024 * 1024) {
+        const existing = proxyResourceCache.get(targetUrl);
+        if (existing) {
+          proxyCacheBytes -= existing.body.byteLength;
+          proxyResourceCache.delete(targetUrl);
+        }
+        evictProxyCacheIfNeeded();
+        proxyResourceCache.set(targetUrl, entry);
+        proxyCacheBytes += body.byteLength;
+      }
+
+      return entry;
+    } finally {
+      proxyInFlight.delete(targetUrl);
+    }
+  })();
+
+  proxyInFlight.set(targetUrl, work);
+  return work;
 }
 

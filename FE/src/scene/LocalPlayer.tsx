@@ -19,6 +19,7 @@ export interface AvatarProps {
   } | undefined;
   isSelf?: boolean;
   activeBoothName?: string | null;
+  showNameTag?: boolean;
 }
 
 // ============================================================================
@@ -226,6 +227,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
     liveTransform,
     isSelf = false,
     activeBoothName,
+    showNameTag = true,
   }) => {
     const groupRef = useRef<THREE.Group>(null);
     const bodyRef = useRef<THREE.Group>(null);
@@ -733,6 +735,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
         </group>
 
         {/* Compact 3D Floating Billboard Nametag */}
+        {showNameTag && (
         <Billboard position={[0, AVATAR_NAMETAG_OFFSET_Y, 0]}>
           <group ref={nametagGroupRef}>
             <mesh geometry={NAMETAG_PLANE_GEOM} raycast={() => null}>
@@ -746,6 +749,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
             </mesh>
           </group>
         </Billboard>
+        )}
       </group>
     );
   }
