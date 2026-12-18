@@ -1389,9 +1389,13 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
               : null;
 
           const mcAvatar = booth.liveConfig?.mcAvatarConfig;
-          const useHumanAiMc =
-            mcAvatar?.mode !== '3d_npc' &&
-            Boolean(mcAvatar?.portraitUrl || mcAvatar?.talkingVideoUrl);
+          const useHumanAiMc = mcAvatar?.mode !== '3d_npc';
+          const effectivePortraitUrl =
+            mcAvatar?.portraitUrl ||
+            '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg';
+          const effectiveTalkingUrl =
+            mcAvatar?.talkingVideoUrl ||
+            '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4';
 
           return (
             <group
@@ -1401,8 +1405,8 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             >
               {useHumanAiMc ? (
                 <HumanAiMc3D
-                  portraitUrl={mcAvatar?.portraitUrl || ''}
-                  talkingVideoUrl={mcAvatar?.talkingVideoUrl || ''}
+                  portraitUrl={effectivePortraitUrl}
+                  talkingVideoUrl={effectiveTalkingUrl}
                   isSpeaking={isThisNpcSpeaking}
                   onActivate={() => {
                     if (shouldSuppressInteractionClick()) return;

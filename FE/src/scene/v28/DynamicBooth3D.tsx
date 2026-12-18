@@ -494,11 +494,24 @@ function createDefaultBackdropTexture(
     ctx.textBaseline = 'middle';
     ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 64);
 
-    // Shop / Booth title
+    // Shop / Booth title (auto-fit width so full names like "TRIỂN LÃM SỐ CON ĐƯỜNG NÔNG SẢN" never clip)
     ctx.fillStyle = '#ffffff';
-    ctx.font = '900 46px "Segoe UI", system-ui, sans-serif';
-    const title = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().slice(0, 30);
-    ctx.fillText(title, w / 2, 165);
+    const rawTitle = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().trim();
+    const maxTitleW = w - 96;
+    let titleFontSize = 46;
+    ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
+    while (titleFontSize > 28 && ctx.measureText(rawTitle).width > maxTitleW) {
+      titleFontSize -= 2;
+      ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
+    }
+    let fittedTitle = rawTitle;
+    if (ctx.measureText(fittedTitle).width > maxTitleW) {
+      while (fittedTitle.length > 10 && ctx.measureText(`${fittedTitle}…`).width > maxTitleW) {
+        fittedTitle = fittedTitle.slice(0, -1).trimEnd();
+      }
+      fittedTitle = `${fittedTitle}…`;
+    }
+    ctx.fillText(fittedTitle, w / 2, 165);
 
     // Subtitle
     ctx.fillStyle = '#a7f3d0';

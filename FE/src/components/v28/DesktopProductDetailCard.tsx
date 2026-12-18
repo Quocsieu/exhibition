@@ -394,7 +394,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
         </div>
       </div>
 
-      {/* Compact Action Footer: Split into AI Chat and Zalo Business Chat */}
+      {/* Compact Action Footer: Buy Now + AI Chat + Zalo Business Chat */}
       <div
         style={{
           padding: '10px 14px',
@@ -405,6 +405,81 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
           background: '#ffffff',
         }}
       >
+        {salesWebsiteUrl ? (
+          <a
+            href={salesWebsiteUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="v28-product-buy-now"
+            style={{
+              flex: 1.1,
+              minHeight: 38,
+              borderRadius: 10,
+              border: 'none',
+              background: 'linear-gradient(135deg, #f97316, #ea580c)',
+              color: '#ffffff',
+              fontWeight: 800,
+              fontSize: 12.5,
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
+            }}
+          >
+            🛒 Mua ngay
+          </a>
+        ) : zaloChatUrl ? (
+          <a
+            href={zaloChatUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            data-testid="v28-product-buy-now"
+            style={{
+              flex: 1.1,
+              minHeight: 38,
+              borderRadius: 10,
+              border: 'none',
+              background: 'linear-gradient(135deg, #f97316, #ea580c)',
+              color: '#ffffff',
+              fontWeight: 800,
+              fontSize: 12.5,
+              textDecoration: 'none',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
+            }}
+          >
+            🛒 Mua ngay
+          </a>
+        ) : onOpenChat ? (
+          <button
+            type="button"
+            data-testid="v28-product-buy-now"
+            onClick={onOpenChat}
+            style={{
+              flex: 1.1,
+              minHeight: 38,
+              borderRadius: 10,
+              border: 'none',
+              background: 'linear-gradient(135deg, #f97316, #ea580c)',
+              color: '#ffffff',
+              fontWeight: 800,
+              fontSize: 12.5,
+              cursor: 'pointer',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              gap: 5,
+              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
+            }}
+          >
+            🛒 Mua ngay
+          </button>
+        ) : null}
         {onOpenChat && (
           <button
             type="button"

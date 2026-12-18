@@ -2888,6 +2888,29 @@ export class V28CatalogDatabase {
         mcAvatarConfig,
       });
     }
+    for (const id of boothIds) {
+      if (!result.has(id)) {
+        result.set(id, {
+          livePlatform: 'off',
+          liveStatus: 'off',
+          liveTitle: '',
+          liveUrl: '',
+          tiktokUrl: '',
+          facebookUrl: '',
+          zaloPhone: '',
+          backdropImageUrl: '',
+          promoTags: [],
+          mcAvatarConfig: {
+            mode: 'human_avatar',
+            presetGender: 'female',
+            portraitUrl: DEFAULT_FEMALE_MC_PORTRAIT,
+            idleVideoUrl: '',
+            talkingVideoUrl: DEFAULT_FEMALE_MC_TALKING,
+            updatedAt: '',
+          },
+        });
+      }
+    }
     return result;
   }
 

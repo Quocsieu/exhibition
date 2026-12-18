@@ -341,7 +341,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
         })()}
       </div>
 
-      {/* Thumb-friendly Action Footer: Split into AI Chat and Zalo Business Chat */}
+      {/* Thumb-friendly Action Footer: Buy Now + AI Chat + Zalo Business Chat */}
       <div
         style={{
           padding: '10px 16px 4px',
@@ -351,6 +351,66 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
           flexShrink: 0,
         }}
       >
+        {(() => {
+          const buyUrl =
+            getSafeV28HttpUrl(contactUrl || booth.contactUrl || product.contactUrl || product.sourceUrl) ||
+            buildZaloChatUrl(booth.contactPhone);
+          return buyUrl ? (
+            <a
+              href={buyUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              data-testid="v28-product-buy-now"
+              style={{
+                flex: 1.1,
+                minHeight: 44,
+                borderRadius: 12,
+                border: 'none',
+                background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: 13.5,
+                textDecoration: 'none',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              🛒 Mua ngay
+            </a>
+          ) : (
+            <button
+              type="button"
+              data-testid="v28-product-buy-now"
+              onClick={() => {
+                if (onOpenChat) {
+                  onOpenChat();
+                } else {
+                  onClose();
+                  onOpenNpc?.();
+                }
+              }}
+              style={{
+                flex: 1.1,
+                minHeight: 44,
+                borderRadius: 12,
+                border: 'none',
+                background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                color: '#fff',
+                fontWeight: 800,
+                fontSize: 13.5,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 5,
+              }}
+            >
+              🛒 Mua ngay
+            </button>
+          );
+        })()}
         {onOpenChat ? (
           <button
             type="button"
