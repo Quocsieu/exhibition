@@ -404,13 +404,48 @@ export const ExhibitionEnvironmentLayer: React.FC<{
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.01, -halfD - 29]} material={FOAM_MAT}>
             <planeGeometry args={[world.hallWidth + 160, 2.2]} />
           </mesh>
-          {/* Coconut Palms along the coastal promenade */}
+          {/* Coconut Palms & Sailboats along the coastal promenade */}
           {Array.from({ length: palmCount }).map((_, idx) => {
             const x = -halfW + 6 + idx * ((world.hallWidth - 12) / Math.max(1, palmCount - 1));
+            if (lowDetail) {
+              return <CoconutPalm key={`north-${idx}`} position={[x, 0, -halfD - 4]} scale={1 + (idx % 3) * 0.12} />;
+            }
             return (
-              <CoconutPalm key={`north-${idx}`} position={[x, 0, -halfD - 4]} scale={1 + (idx % 3) * 0.12} />
+              <V27PlazaGlb
+                key={`north-${idx}`}
+                url="/models/env/nha_trang_beach/coconut_palm_opt.glb"
+                position={[x, 0, -halfD - 4]}
+                rotation={[0, idx * 1.1, 0]}
+                targetHeight={7.2}
+                disableShadows
+              />
             );
           })}
+          {!lowDetail && (
+            <>
+              <V27PlazaGlb
+                url="/models/env/nha_trang_beach/sailboat.glb"
+                position={[-halfW * 0.4, 0, -halfD - 52]}
+                rotation={[0, 0.5, 0]}
+                targetHeight={6.2}
+                disableShadows
+              />
+              <V27PlazaGlb
+                url="/models/env/nha_trang_beach/sailboat.glb"
+                position={[halfW * 0.45, 0, -halfD - 62]}
+                rotation={[0, -0.4, 0]}
+                targetHeight={5.6}
+                disableShadows
+              />
+              <V27PlazaGlb
+                url="/models/env/nha_trang_beach/sailboat.glb"
+                position={[halfW + 45, 0, 0]}
+                rotation={[0, 0.2, 0]}
+                targetHeight={5.8}
+                disableShadows
+              />
+            </>
+          )}
           {Array.from({ length: 4 }).map((_, idx) => {
             const z = -halfD + 10 + idx * ((world.hallDepth - 20) / 3);
             return (
@@ -440,19 +475,77 @@ export const ExhibitionEnvironmentLayer: React.FC<{
     }
 
     if (theme === 'hoi_an_old_town') {
-      const houseCount = Math.max(5, Math.floor(world.hallDepth / 18));
+      const houseCount = Math.min(4, Math.max(3, Math.floor(world.hallDepth / 30)));
       return (
         <group name="EnvHoiAnOldTown">
           <MorningClouds spreadX={world.hallWidth} spreadZ={world.hallDepth} />
-          {/* Hoai River along the North horizon */}
+          {/* Hoai River & Wooden Boats along the North horizon */}
           <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.05, -halfD - 28]} material={LOTUS_POND_MAT}>
             <planeGeometry args={[world.hallWidth + 200, 36]} />
           </mesh>
-          {/* Yellow-walled Ancient Shophouses & Colorful Lanterns flanking both sides */}
+          {!lowDetail && (
+            <>
+              <V27PlazaGlb
+                url="/models/env/hoi_an_old_town/boat_opt.glb"
+                position={[-halfW * 0.35, 0.05, -halfD - 20]}
+                rotation={[0, 0.35, 0]}
+                targetHeight={1.8}
+                disableShadows
+              />
+              <V27PlazaGlb
+                url="/models/env/hoi_an_old_town/boat_opt.glb"
+                position={[halfW * 0.35, 0.05, -halfD - 24]}
+                rotation={[0, -0.45, 0]}
+                targetHeight={1.8}
+                disableShadows
+              />
+            </>
+          )}
+          {/* Real GLB Hoi An Ancient Houses (fallback to stylized boxes in lowDetail) */}
           {Array.from({ length: houseCount }).map((_, idx) => {
-            const z = -halfD + 10 + idx * (world.hallDepth / houseCount);
+            const z = -halfD + 16 + idx * ((world.hallDepth - 32) / Math.max(1, houseCount - 1));
             const lMat = LANTERN_MATS[idx % LANTERN_MATS.length];
             const lMat2 = LANTERN_MATS[(idx + 2) % LANTERN_MATS.length];
+            if (!lowDetail) {
+              return (
+                <React.Fragment key={`hoian-glb-${idx}`}>
+                  {isNearPlayer(-halfW - 9, z, 72) && (
+                    <group>
+                      <V27PlazaGlb
+                        url="/models/env/hoi_an_old_town/hoian_house_opt.glb"
+                        position={[-halfW - 9, 0, z]}
+                        rotation={[0, Math.PI / 2, 0]}
+                        targetHeight={8.5}
+                        disableShadows
+                      />
+                      <mesh position={[-halfW - 3.4, 4.8, z - 2]} material={lMat}>
+                        <sphereGeometry args={[0.38, 8, 6]} />
+                      </mesh>
+                      <mesh position={[-halfW - 3.4, 4.8, z + 2]} material={lMat2}>
+                        <sphereGeometry args={[0.38, 8, 6]} />
+                      </mesh>
+                    </group>
+                  )}
+                  {isNearPlayer(halfW + 9, z, 72) && (
+                    <group>
+                      <V27PlazaGlb
+                        url="/models/env/hoi_an_old_town/hoian_house_opt.glb"
+                        position={[halfW + 9, 0, z]}
+                        rotation={[0, -Math.PI / 2, 0]}
+                        targetHeight={8.5}
+                        disableShadows
+                      />
+                      <mesh position={[halfW + 3.4, 4.8, z - 2]} material={lMat2}>
+                        <sphereGeometry args={[0.38, 8, 6]} />
+                      </mesh>
+                      <mesh position={[halfW + 3.4, 4.8, z + 2]} material={lMat}>
+                        <sphereGeometry args={[0.38, 8, 6]} />
+                      </mesh>
+                    </group>
+                  )}
+                </React.Fragment>
+              );
+            }
             return (
               <React.Fragment key={idx}>
                 {/* Left Old Town Shophouse */}
@@ -510,51 +603,127 @@ export const ExhibitionEnvironmentLayer: React.FC<{
           <mesh position={[halfW * 0.45, -2, -halfD - 42]} scale={[2.0, 0.65, 1.3]} material={DALAT_HILL_MAT}>
             <sphereGeometry args={[30, 18, 12]} />
           </mesh>
-          {/* Pine Trees & Hydrangea / Wild Sunflower Beds flanking the avenue */}
+          {/* Pine Trees & Sunflowers flanking the avenue (real GLBs when !lowDetail) */}
           {Array.from({ length: pineCount }).map((_, idx) => {
             const z = -halfD + 8 + idx * (world.hallDepth / pineCount);
             const flowerMat = HYDRANGEA_MATS[idx % HYDRANGEA_MATS.length];
             const hScale = 1 + (idx % 3) * 0.18;
             return (
               <React.Fragment key={idx}>
-                <group position={[-halfW - 5.5, 0, z]} scale={[hScale, hScale, hScale]}>
-                  <mesh position={[0, 2.2, 0]} material={TRUNK_MAT}>
-                    <cylinderGeometry args={[0.18, 0.28, 4.4, 7]} />
-                  </mesh>
-                  <mesh position={[0, 4.6, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[2.1, 3.6, 8]} />
-                  </mesh>
-                  <mesh position={[0, 6.4, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[1.55, 3.0, 8]} />
-                  </mesh>
-                  <mesh position={[0, 7.9, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[1.0, 2.2, 8]} />
-                  </mesh>
-                </group>
-                <group position={[halfW + 5.5, 0, z]} scale={[hScale, hScale, hScale]}>
-                  <mesh position={[0, 2.2, 0]} material={TRUNK_MAT}>
-                    <cylinderGeometry args={[0.18, 0.28, 4.4, 7]} />
-                  </mesh>
-                  <mesh position={[0, 4.6, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[2.1, 3.6, 8]} />
-                  </mesh>
-                  <mesh position={[0, 6.4, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[1.55, 3.0, 8]} />
-                  </mesh>
-                  <mesh position={[0, 7.9, 0]} material={PINE_LEAF_MAT}>
-                    <coneGeometry args={[1.0, 2.2, 8]} />
-                  </mesh>
-                </group>
-                {/* Colorful flower clusters */}
-                <mesh position={[-halfW - 1.8, 0.45, z]} material={flowerMat}>
-                  <sphereGeometry args={[0.65, 8, 6]} />
-                </mesh>
-                <mesh position={[halfW + 1.8, 0.45, z]} material={flowerMat}>
-                  <sphereGeometry args={[0.65, 8, 6]} />
-                </mesh>
+                {lowDetail ? (
+                  <>
+                    <group position={[-halfW - 5.5, 0, z]} scale={[hScale, hScale, hScale]}>
+                      <mesh position={[0, 2.2, 0]} material={TRUNK_MAT}>
+                        <cylinderGeometry args={[0.18, 0.28, 4.4, 7]} />
+                      </mesh>
+                      <mesh position={[0, 4.6, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[2.1, 3.6, 8]} />
+                      </mesh>
+                      <mesh position={[0, 6.4, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[1.55, 3.0, 8]} />
+                      </mesh>
+                      <mesh position={[0, 7.9, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[1.0, 2.2, 8]} />
+                      </mesh>
+                    </group>
+                    <group position={[halfW + 5.5, 0, z]} scale={[hScale, hScale, hScale]}>
+                      <mesh position={[0, 2.2, 0]} material={TRUNK_MAT}>
+                        <cylinderGeometry args={[0.18, 0.28, 4.4, 7]} />
+                      </mesh>
+                      <mesh position={[0, 4.6, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[2.1, 3.6, 8]} />
+                      </mesh>
+                      <mesh position={[0, 6.4, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[1.55, 3.0, 8]} />
+                      </mesh>
+                      <mesh position={[0, 7.9, 0]} material={PINE_LEAF_MAT}>
+                        <coneGeometry args={[1.0, 2.2, 8]} />
+                      </mesh>
+                    </group>
+                    <mesh position={[-halfW - 1.8, 0.45, z]} material={flowerMat}>
+                      <sphereGeometry args={[0.65, 8, 6]} />
+                    </mesh>
+                    <mesh position={[halfW + 1.8, 0.45, z]} material={flowerMat}>
+                      <sphereGeometry args={[0.65, 8, 6]} />
+                    </mesh>
+                  </>
+                ) : (
+                  <>
+                    {isNearPlayer(-halfW - 5.5, z, 68) && (
+                      <>
+                        <V27PlazaGlb
+                          url="/models/env/da_lat_highland/pine_opt.glb"
+                          position={[-halfW - 5.5, 0, z]}
+                          rotation={[0, idx * 0.9, 0]}
+                          targetHeight={8.5 * hScale}
+                          disableShadows
+                        />
+                        <V27PlazaGlb
+                          url="/models/env/da_lat_highland/sunflowers.glb"
+                          position={[-halfW - 2.0, 0, z]}
+                          targetHeight={1.25}
+                          disableShadows
+                        />
+                      </>
+                    )}
+                    {isNearPlayer(halfW + 5.5, z, 68) && (
+                      <>
+                        <V27PlazaGlb
+                          url="/models/env/da_lat_highland/pine_opt.glb"
+                          position={[halfW + 5.5, 0, z]}
+                          rotation={[0, idx * 1.3, 0]}
+                          targetHeight={8.5 * hScale}
+                          disableShadows
+                        />
+                        <V27PlazaGlb
+                          url="/models/env/da_lat_highland/sunflowers.glb"
+                          position={[halfW + 2.0, 0, z]}
+                          targetHeight={1.25}
+                          disableShadows
+                        />
+                      </>
+                    )}
+                  </>
+                )}
+                {!lowDetail && isNearPlayer(-halfW - 2.2, z, 52) && (
+                  <V27PlazaGlb
+                    url="/models/env/da_lat_highland/wooden_bench_opt.glb"
+                    position={[-halfW - 2.2, 0, z + 3.2]}
+                    rotation={[0, Math.PI / 2, 0]}
+                    targetHeight={0.95}
+                    disableShadows
+                  />
+                )}
+                {!lowDetail && isNearPlayer(halfW + 2.2, z, 52) && (
+                  <V27PlazaGlb
+                    url="/models/env/da_lat_highland/wooden_bench_opt.glb"
+                    position={[halfW + 2.2, 0, z + 3.2]}
+                    rotation={[0, -Math.PI / 2, 0]}
+                    targetHeight={0.95}
+                    disableShadows
+                  />
+                )}
               </React.Fragment>
             );
           })}
+          {!lowDetail && (
+            <>
+              <V27PlazaGlb
+                url="/models/env/da_lat_highland/wood_cabin.glb"
+                position={[-halfW - 14, 0, -halfD * 0.4]}
+                rotation={[0, Math.PI / 3, 0]}
+                targetHeight={6.8}
+                disableShadows
+              />
+              <V27PlazaGlb
+                url="/models/env/da_lat_highland/wood_cabin.glb"
+                position={[halfW + 14, 0, halfD * 0.25]}
+                rotation={[0, -Math.PI / 3, 0]}
+                targetHeight={6.8}
+                disableShadows
+              />
+            </>
+          )}
         </group>
       );
     }
@@ -581,27 +750,67 @@ export const ExhibitionEnvironmentLayer: React.FC<{
             const cargoR = FRUIT_CARGO_MATS[(idx + 1) % FRUIT_CARGO_MATS.length];
             return (
               <React.Fragment key={idx}>
-                <group position={[-halfW - 7.5, 0.12, z]} rotation={[0, 0.12, 0]}>
-                  <mesh position={[0, 0.25, 0]} material={BOAT_WOOD_MAT}>
-                    <boxGeometry args={[2.2, 0.65, 6.2]} />
-                  </mesh>
-                  <mesh position={[0, 0.72, 0]} material={cargoL}>
-                    <sphereGeometry args={[0.95, 10, 8]} />
-                  </mesh>
-                  <mesh position={[0, 1.4, -2.5]} material={BOAT_WOOD_MAT}>
-                    <cylinderGeometry args={[0.05, 0.05, 2.4, 6]} />
-                  </mesh>
-                </group>
-                <group position={[halfW + 7.5, 0.12, z]} rotation={[0, -0.14, 0]}>
-                  <mesh position={[0, 0.25, 0]} material={BOAT_WOOD_MAT}>
-                    <boxGeometry args={[2.2, 0.65, 6.2]} />
-                  </mesh>
-                  <mesh position={[0, 0.72, 0]} material={cargoR}>
-                    <sphereGeometry args={[0.95, 10, 8]} />
-                  </mesh>
-                </group>
+                {lowDetail ? (
+                  <>
+                    <group position={[-halfW - 7.5, 0.12, z]} rotation={[0, 0.12, 0]}>
+                      <mesh position={[0, 0.25, 0]} material={BOAT_WOOD_MAT}>
+                        <boxGeometry args={[2.2, 0.65, 6.2]} />
+                      </mesh>
+                      <mesh position={[0, 0.72, 0]} material={cargoL}>
+                        <sphereGeometry args={[0.95, 10, 8]} />
+                      </mesh>
+                    </group>
+                    <group position={[halfW + 7.5, 0.12, z]} rotation={[0, -0.14, 0]}>
+                      <mesh position={[0, 0.25, 0]} material={BOAT_WOOD_MAT}>
+                        <boxGeometry args={[2.2, 0.65, 6.2]} />
+                      </mesh>
+                      <mesh position={[0, 0.72, 0]} material={cargoR}>
+                        <sphereGeometry args={[0.95, 10, 8]} />
+                      </mesh>
+                    </group>
+                  </>
+                ) : (
+                  <>
+                    {isNearPlayer(-halfW - 7.5, z, 62) && (
+                      <V27PlazaGlb
+                        url="/models/env/mekong_floating_market/boat_opt.glb"
+                        position={[-halfW - 7.5, 0.05, z]}
+                        rotation={[0, 0.15, 0]}
+                        targetHeight={2.0}
+                        disableShadows
+                      />
+                    )}
+                    {isNearPlayer(halfW + 7.5, z, 62) && (
+                      <V27PlazaGlb
+                        url="/models/env/mekong_floating_market/boat_opt.glb"
+                        position={[halfW + 7.5, 0.05, z]}
+                        rotation={[0, -0.15, 0]}
+                        targetHeight={2.0}
+                        disableShadows
+                      />
+                    )}
+                  </>
+                )}
                 <CoconutPalm position={[-halfW - 2.2, 0, z + 3]} scale={0.95} />
                 <CoconutPalm position={[halfW + 2.2, 0, z - 3]} scale={0.95} />
+                {!lowDetail && isNearPlayer(-halfW - 2.8, z, 52) && (
+                  <V27PlazaGlb
+                    url="/models/env/mekong_floating_market/dock.glb"
+                    position={[-halfW - 2.8, 0, z]}
+                    rotation={[0, Math.PI / 2, 0]}
+                    targetHeight={1.5}
+                    disableShadows
+                  />
+                )}
+                {!lowDetail && isNearPlayer(halfW + 2.8, z, 52) && (
+                  <V27PlazaGlb
+                    url="/models/env/mekong_floating_market/dock.glb"
+                    position={[halfW + 2.8, 0, z]}
+                    rotation={[0, -Math.PI / 2, 0]}
+                    targetHeight={1.5}
+                    disableShadows
+                  />
+                )}
               </React.Fragment>
             );
           })}
@@ -610,7 +819,7 @@ export const ExhibitionEnvironmentLayer: React.FC<{
     }
 
     // countryside_village (Làng quê / Nông thôn Việt Nam - buổi sáng)
-    const bambooCount = Math.max(5, Math.floor(world.hallDepth / 16));
+    const propCount = Math.min(4, Math.max(3, Math.floor(world.hallDepth / 32)));
     return (
       <group name="EnvCountrysideVillage">
         <MorningClouds spreadX={world.hallWidth} spreadZ={world.hallDepth} />
@@ -626,13 +835,59 @@ export const ExhibitionEnvironmentLayer: React.FC<{
             <coneGeometry args={[9.2, 2.8, 4]} />
           </mesh>
         </group>
-        {/* Bamboo Groves & Lotus Ponds flanking the village courtyard */}
-        {Array.from({ length: bambooCount }).map((_, idx) => {
-          const z = -halfD + 8 + idx * (world.hallDepth / bambooCount);
+        {/* Streamed Bamboo Groves, Planters & Wooden Benches */}
+        {Array.from({ length: propCount }).map((_, idx) => {
+          const z = -halfD + 16 + idx * ((world.hallDepth - 32) / Math.max(1, propCount - 1));
           return (
             <React.Fragment key={idx}>
-              <BambooCluster position={[-halfW - 4.5, 0, z]} />
-              <BambooCluster position={[halfW + 4.5, 0, z]} />
+              {!lowDetail && isNearPlayer(-halfW - 3.5, z, 56) && (
+                <>
+                  <V27PlazaGlb
+                    url="/models/env/countryside_village/bamboo_01_opt.glb"
+                    position={[-halfW - 4.2, 0, z - 2]}
+                    rotation={[0, idx * 0.8, 0]}
+                    targetHeight={6.2}
+                    disableShadows
+                  />
+                  <V27PlazaGlb
+                    url="/models/env/planter.glb"
+                    position={[-halfW - 2.4, 0, z]}
+                    targetHeight={1.1}
+                    disableShadows
+                  />
+                  <V27PlazaGlb
+                    url="/models/env/da_lat_highland/wooden_bench_opt.glb"
+                    position={[-halfW - 2.4, 0, z + 4]}
+                    rotation={[0, Math.PI / 2, 0]}
+                    targetHeight={0.95}
+                    disableShadows
+                  />
+                </>
+              )}
+              {!lowDetail && isNearPlayer(halfW + 3.5, z, 56) && (
+                <>
+                  <V27PlazaGlb
+                    url="/models/env/countryside_village/bamboo_01_opt.glb"
+                    position={[halfW + 4.2, 0, z - 2]}
+                    rotation={[0, idx * 1.1, 0]}
+                    targetHeight={6.2}
+                    disableShadows
+                  />
+                  <V27PlazaGlb
+                    url="/models/env/planter.glb"
+                    position={[halfW + 2.4, 0, z]}
+                    targetHeight={1.1}
+                    disableShadows
+                  />
+                  <V27PlazaGlb
+                    url="/models/env/da_lat_highland/wooden_bench_opt.glb"
+                    position={[halfW + 2.4, 0, z + 4]}
+                    rotation={[0, -Math.PI / 2, 0]}
+                    targetHeight={0.95}
+                    disableShadows
+                  />
+                </>
+              )}
             </React.Fragment>
           );
         })}

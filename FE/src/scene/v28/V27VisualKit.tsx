@@ -132,7 +132,7 @@ function getNormalizedPlazaClone(url: string, proto: THREE.Group, targetHeight?:
     box.getSize(size);
     box.getCenter(center);
     const h = Math.max(0.05, size.y);
-    const scale = THREE.MathUtils.clamp(targetHeight / h, 0.05, 10.0);
+    const scale = THREE.MathUtils.clamp(targetHeight / h, 0.0002, 500.0);
     cloned.scale.setScalar(scale);
     cloned.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
     wrapper.add(cloned);
