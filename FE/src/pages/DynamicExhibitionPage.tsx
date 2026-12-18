@@ -563,6 +563,10 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         setWorld((prev) => {
           if (!prev) return prev;
           let changed = false;
+          const nextEnvTheme = fresh.environmentTheme || 'indoor_hall';
+          if ((prev.environmentTheme || 'indoor_hall') !== nextEnvTheme) {
+            changed = true;
+          }
           const nextBooths = prev.booths.map((b) => {
             const nextCfg = freshMap.get(b.boothId);
             if (JSON.stringify(b.liveConfig ?? null) !== JSON.stringify(nextCfg ?? null)) {
@@ -571,7 +575,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
             }
             return b;
           });
-          return changed ? { ...prev, booths: nextBooths } : prev;
+          return changed ? { ...prev, environmentTheme: nextEnvTheme, booths: nextBooths } : prev;
         });
         setFocusedBooth((prev) => {
           if (!prev) return prev;
@@ -1510,7 +1514,9 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const roofBoundsRef = world?.roofBounds;
   const renderExpoRoof = useCallback(
     ({ cameraMode: cm, isMobilePortrait: mp }: { cameraMode: V28CameraMode; isMobilePortrait: boolean }) =>
-      roofBoundsRef ? <ParametricExpoRoof roofBounds={roofBoundsRef} cameraMode={cm} isMobilePortrait={mp} /> : null,
+      roofBoundsRef && (world?.environmentTheme || 'indoor_hall') === 'indoor_hall'
+        ? <ParametricExpoRoof roofBounds={roofBoundsRef} cameraMode={cm} isMobilePortrait={mp} />
+        : null,
     [roofBoundsRef]
   );
 

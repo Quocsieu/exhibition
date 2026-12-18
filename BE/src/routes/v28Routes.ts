@@ -1779,6 +1779,30 @@ export function createV28ApiRoutes(
     }
   });
 
+  router.put('/exhibitions/:id/environment-theme', requireAuthenticatedUser, (req: Request, res: Response) => {
+    const exhibitionId = getParam(req.params.id);
+    const rawTheme = (req.body as { environmentTheme?: string } | undefined)?.environmentTheme;
+    if (
+      rawTheme !== 'indoor_hall' &&
+      rawTheme !== 'nguyen_hue_street' &&
+      rawTheme !== 'nha_trang_beach' &&
+      rawTheme !== 'countryside_village' &&
+      rawTheme !== 'hoi_an_old_town' &&
+      rawTheme !== 'da_lat_highland' &&
+      rawTheme !== 'mekong_floating_market'
+    ) {
+      res.status(400).json({ error: 'Không gian triển lãm không hợp lệ.' });
+      return;
+    }
+    try {
+      const updated = exhibitionService.updateExhibitionEnvironmentTheme(exhibitionId, rawTheme);
+      invalidatePublishedWorldCache();
+      res.json(updated);
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
   router.post('/exhibitions/:id/drafts', requireAdminAuth, (req: Request, res: Response) => {
     const parsed = CreateDraftLayoutInputSchema.safeParse(req.body);
     if (!parsed.success) {
@@ -2351,6 +2375,7 @@ export function createV28ApiRoutes(
           preferredZoneCapacity: boothsPerZone,
           baseVersionId: baseVersionId || undefined,
           ownerCompanyId: baseDetail?.ownerCompanyId || undefined,
+          environmentTheme: baseDetail?.environmentTheme,
         });
         res.json({ version, created: true });
       } catch (err) {

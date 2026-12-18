@@ -726,11 +726,24 @@ export const v28Api = {
     );
   },
   listExhibitions: () => v28Request<{ exhibitions: V28ExhibitionSummary[] }>('/exhibitions'),
-  createExhibition: (payload: { name: string; targetBoothCount?: number; preferredZoneCapacity?: number }) =>
+  createExhibition: (payload: {
+    name: string;
+    targetBoothCount?: number;
+    preferredZoneCapacity?: number;
+    environmentTheme?: V28EnvironmentTheme;
+  }) =>
     v28Request<{ exhibition: V28ExhibitionSummary }>('/exhibitions', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+  updateExhibitionEnvironmentTheme: (exhibitionId: string, environmentTheme: V28EnvironmentTheme) =>
+    v28Request<{ exhibitionId: string; environmentTheme: V28EnvironmentTheme }>(
+      `/exhibitions/${encodeURIComponent(exhibitionId)}/environment-theme`,
+      {
+        method: 'PUT',
+        body: JSON.stringify({ environmentTheme }),
+      }
+    ),
   createDraftVersion: (
     exhibitionId: string,
     payload: {
@@ -747,6 +760,7 @@ export const v28Api = {
       ownerCompanyId?: string;
       cleanSlots?: boolean;
       zonePlan?: V28ZonePlanItem[];
+      environmentTheme?: V28EnvironmentTheme;
     }
   ) =>
     v28Request<{ version: V28ExhibitionVersionDetail }>(
@@ -1859,12 +1873,72 @@ export interface V28BoothPlacementView {
   } | null;
 }
 
+export type V28EnvironmentTheme =
+  | 'indoor_hall'
+  | 'nguyen_hue_street'
+  | 'nha_trang_beach'
+  | 'countryside_village'
+  | 'hoi_an_old_town'
+  | 'da_lat_highland'
+  | 'mekong_floating_market';
+
+export const V28_ENVIRONMENT_THEMES: ReadonlyArray<{
+  id: V28EnvironmentTheme;
+  label: string;
+  icon: string;
+  description: string;
+}> = [
+  {
+    id: 'indoor_hall',
+    label: 'Hội chợ trong nhà',
+    icon: '🏛️',
+    description: 'Mái vòm kính triển lãm tiêu chuẩn',
+  },
+  {
+    id: 'nguyen_hue_street',
+    label: 'Phố đi bộ Nguyễn Huệ',
+    icon: '🌆',
+    description: 'Ngoài trời buổi sáng, lát đá granite, hàng cây & tòa nhà đô thị',
+  },
+  {
+    id: 'nha_trang_beach',
+    label: 'Quảng trường biển Nha Trang',
+    icon: '🏖️',
+    description: 'Quảng trường nắng sáng, bãi cát, biển xanh & hàng dừa',
+  },
+  {
+    id: 'countryside_village',
+    label: 'Khuôn viên Làng quê / Nông thôn',
+    icon: '🌾',
+    description: 'Sân gạch đỏ, cổng làng mái ngói, lũy tre xanh & ao sen',
+  },
+  {
+    id: 'hoi_an_old_town',
+    label: 'Phố cổ Hội An',
+    icon: '🏮',
+    description: 'Nhà tường vàng mái ngói, đèn lồng nhiều màu & sông Hoài buổi sáng',
+  },
+  {
+    id: 'da_lat_highland',
+    label: 'Đồi thông Đà Lạt',
+    icon: '🌲',
+    description: 'Rừng thông cao nguyên, đồi cỏ xanh & thảm hoa rực rỡ buổi sáng',
+  },
+  {
+    id: 'mekong_floating_market',
+    label: 'Miền Tây Sông Nước',
+    icon: '⛵',
+    description: 'Bến sông miền Tây, thuyền ghe chở nông sản & dừa nước buổi sáng',
+  },
+];
+
 export interface V28ExhibitionVersionDetail {
   exhibitionId: string;
   exhibitionName: string;
   versionId: string;
   versionNumber: number;
   status: 'draft' | 'published' | 'archived';
+  environmentTheme?: V28EnvironmentTheme;
   targetBoothCount: number;
   ownerCompanyId?: string | null;
   ownerCompany?: {

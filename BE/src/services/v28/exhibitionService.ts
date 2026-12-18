@@ -124,12 +124,37 @@ export interface ExhibitionBoothPlacementView {
   } | null;
 }
 
+export type ExhibitionEnvironmentTheme =
+  | 'indoor_hall'
+  | 'nguyen_hue_street'
+  | 'nha_trang_beach'
+  | 'countryside_village'
+  | 'hoi_an_old_town'
+  | 'da_lat_highland'
+  | 'mekong_floating_market';
+
+export function normalizeEnvironmentTheme(raw: unknown): ExhibitionEnvironmentTheme {
+  if (
+    raw === 'nguyen_hue_street' ||
+    raw === 'nha_trang_beach' ||
+    raw === 'countryside_village' ||
+    raw === 'hoi_an_old_town' ||
+    raw === 'da_lat_highland' ||
+    raw === 'mekong_floating_market' ||
+    raw === 'indoor_hall'
+  ) {
+    return raw;
+  }
+  return 'indoor_hall';
+}
+
 export interface ExhibitionVersionDetail {
   exhibitionId: string;
   exhibitionName: string;
   versionId: string;
   versionNumber: number;
   status: ExhibitionVersionStatus;
+  environmentTheme?: ExhibitionEnvironmentTheme;
   targetBoothCount: number;
   ownerCompanyId?: string | null;
   ownerCompany?: {
@@ -271,6 +296,7 @@ export class V28ExhibitionService {
     name: string;
     targetBoothCount?: number;
     preferredZoneCapacity?: number;
+    environmentTheme?: ExhibitionEnvironmentTheme;
   }): ExhibitionSummary {
     const id = `exh-${crypto.randomBytes(4).toString('hex')}`;
     this.db
@@ -283,9 +309,44 @@ export class V28ExhibitionService {
     this.createDraftVersion(id, {
       targetBoothCount: input.targetBoothCount ?? 20,
       preferredZoneCapacity: input.preferredZoneCapacity ?? 10,
+      environmentTheme: input.environmentTheme,
     });
 
     return this.getExhibitionSummary(id)!;
+  }
+
+  public updateExhibitionEnvironmentTheme(
+    exhibitionId: string,
+    environmentTheme: ExhibitionEnvironmentTheme
+  ): { exhibitionId: string; environmentTheme: ExhibitionEnvironmentTheme } {
+    const normalized = normalizeEnvironmentTheme(environmentTheme);
+    const rows = this.db
+      .prepare(
+        `SELECT id, layout_config_json
+         FROM exhibition_versions
+         WHERE exhibition_id = ? AND status IN ('published', 'draft')`
+      )
+      .all(exhibitionId) as Array<{ id: string; layout_config_json: string | null }>;
+
+    if (rows.length === 0) {
+      throw httpError(404, 'Không tìm thấy phiên bản triển lãm để cập nhật không gian.');
+    }
+
+    const updateStmt = this.db.prepare(
+      `UPDATE exhibition_versions SET layout_config_json = ? WHERE id = ?`
+    );
+    for (const r of rows) {
+      let meta: Record<string, unknown> = {};
+      try {
+        meta = JSON.parse(String(r.layout_config_json || '{}')) as Record<string, unknown>;
+      } catch {
+        meta = {};
+      }
+      meta.environmentTheme = normalized;
+      updateStmt.run(JSON.stringify(meta), r.id);
+    }
+
+    return { exhibitionId, environmentTheme: normalized };
   }
 
   /**
@@ -297,7 +358,11 @@ export class V28ExhibitionService {
    */
   public createDraftVersion(
     exhibitionId: string,
-    input: LayoutGeneratorInput & { baseVersionId?: string; ownerCompanyId?: string }
+    input: LayoutGeneratorInput & {
+      baseVersionId?: string;
+      ownerCompanyId?: string;
+      environmentTheme?: ExhibitionEnvironmentTheme;
+    }
   ): ExhibitionVersionDetail {
     const exh = this.db.prepare('SELECT id FROM exhibitions WHERE id = ?').get(exhibitionId) as
       | { id: string }
@@ -481,6 +546,7 @@ export class V28ExhibitionService {
           layout.placements.length,
           JSON.stringify({
             ownerCompanyId: explicitOwnerCompany ? explicitOwnerCompany.id : null,
+            environmentTheme: normalizeEnvironmentTheme(input.environmentTheme),
             config: layout.config,
             hallWidth: layout.hallWidth,
             hallDepth: layout.hallDepth,
@@ -1004,6 +1070,7 @@ export class V28ExhibitionService {
       versionId,
       versionNumber: Number(ver.version_number),
       status: String(ver.status) as ExhibitionVersionStatus,
+      environmentTheme: normalizeEnvironmentTheme((layoutMeta as { environmentTheme?: unknown }).environmentTheme),
       targetBoothCount: Number(ver.target_booth_count),
       ownerCompanyId: resolvedOwnerId,
       ownerCompany,

@@ -258,10 +258,21 @@ export const V28ArchetypeIdSchema = z.enum([
 export const ExhibitionVersionStatusSchema = z.enum(['draft', 'published', 'archived']);
 export type ExhibitionVersionStatus = z.infer<typeof ExhibitionVersionStatusSchema>;
 
+export const ENVIRONMENT_THEME_VALUES = [
+  'indoor_hall',
+  'nguyen_hue_street',
+  'nha_trang_beach',
+  'countryside_village',
+  'hoi_an_old_town',
+  'da_lat_highland',
+  'mekong_floating_market',
+] as const;
+
 export const CreateExhibitionInputSchema = z.object({
   name: z.string().trim().min(2, 'Tên triển lãm tối thiểu 2 ký tự').max(140),
   targetBoothCount: z.number().int().min(1).max(200).optional().default(20),
   preferredZoneCapacity: z.number().int().min(4).max(50).optional().default(10),
+  environmentTheme: z.enum(ENVIRONMENT_THEME_VALUES).optional().default('indoor_hall'),
 });
 
 export const CreateDraftLayoutInputSchema = z.object({
@@ -280,6 +291,7 @@ export const CreateDraftLayoutInputSchema = z.object({
   sourceUrl: z.string().trim().max(1000).optional(),
   sourceFilename: z.string().trim().max(240).optional(),
   ownerCompanyId: z.string().trim().min(1).optional(),
+  environmentTheme: z.enum(ENVIRONMENT_THEME_VALUES).optional().default('indoor_hall'),
   clearExistingSlots: z.boolean().optional().default(false),
 });
 

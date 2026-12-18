@@ -1,5 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { v28Api, type V28Product } from '../../services/v28Api';
+import {
+  V28_ENVIRONMENT_THEMES,
+  v28Api,
+  type V28EnvironmentTheme,
+  type V28Product,
+} from '../../services/v28Api';
+import { EnvironmentThemeSelector } from './EnvironmentThemeSelector';
 import { LiveBackdropStudio } from './LiveBackdropStudio';
 import { DomainOnboardingPanel } from './DomainOnboardingPanel';
 
@@ -327,13 +333,21 @@ export const ExhibitorPortalView: React.FC<{
   const [msg, setMsg] = useState('');
   const [err, setErr] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const [activeExhId, setActiveExhId] = useState('');
+  const [envTheme, setEnvTheme] = useState<V28EnvironmentTheme>('indoor_hall');
+  const [savingEnvTheme, setSavingEnvTheme] = useState(false);
 
   const loadBooth = useCallback(async () => {
     try {
-      const [res, prodRes] = await Promise.all([
+      const [res, prodRes, activeRes] = await Promise.all([
         v28Api.getExhibitorBooth(companyId),
         v28Api.listProducts({ companyId, status: 'active', limit: 50 }),
+        v28Api.getActiveWorld(null, true).catch(() => null),
       ]);
+      if (activeRes?.world) {
+        setActiveExhId(activeRes.world.exhibitionId);
+        setEnvTheme(activeRes.world.environmentTheme || 'indoor_hall');
+      }
       if (res.booth) {
         setBoothId(res.booth.id);
         setBoothName(res.booth.name);
@@ -432,6 +446,56 @@ export const ExhibitorPortalView: React.FC<{
       {err && (
         <div style={{ padding: '10px 14px', borderRadius: 10, background: '#fef2f2', color: '#991b1b', fontSize: 13 }}>
           {err}
+        </div>
+      )}
+
+      {activeExhId && (
+        <div
+          style={{
+            background: '#fff',
+            borderRadius: 14,
+            padding: '14px 18px',
+            border: '1px solid #e2e8f0',
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            flexWrap: 'wrap',
+            gap: 12,
+          }}
+        >
+          <div>
+            <div style={{ fontWeight: 700, fontSize: 14.5, color: '#0f172a' }}>
+              Không gian Triển lãm 3D (Buổi sáng)
+            </div>
+            <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
+              Chọn bối cảnh không gian 3D cho triển lãm (Trong nhà, Phố đi bộ Nguyễn Huệ, Quảng trường biển Nha Trang, Làng quê).
+            </div>
+          </div>
+          <EnvironmentThemeSelector
+            value={envTheme}
+            disabled={savingEnvTheme}
+            onChange={(nextTheme) => {
+              setEnvTheme(nextTheme);
+              setSavingEnvTheme(true);
+              setMsg('');
+              setErr('');
+              void v28Api
+                .updateExhibitionEnvironmentTheme(activeExhId, nextTheme)
+                .then(() => {
+                  if (typeof BroadcastChannel !== 'undefined') {
+                    const ch = new BroadcastChannel('v28_live_config_sync');
+                    ch.postMessage({ environmentTheme: nextTheme, ts: Date.now() });
+                    ch.close();
+                  }
+                  const label = V28_ENVIRONMENT_THEMES.find((t) => t.id === nextTheme)?.label || nextTheme;
+                  setMsg(`Đã đổi không gian 3D sang "${label}". Web 3D sẽ tự cập nhật ngay lập tức!`);
+                })
+                .catch((error) => {
+                  setErr((error as Error).message || 'Không thể đổi không gian 3D.');
+                })
+                .finally(() => setSavingEnvTheme(false));
+            }}
+          />
         </div>
       )}
 

@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   resolveV28CompanyLogoUrl,
+  V28_ENVIRONMENT_THEMES,
   v28Api,
   type V28ArchetypeId,
   type V28ArchetypeSpec,
   type V28BoothPlacementView,
   type V28CompanyMismatchWarning,
+  type V28EnvironmentTheme,
   type V28ExhibitionSummary,
   type V28ExhibitionVersionDetail,
   type V28OwnerCompanyState,
@@ -14,6 +16,7 @@ import {
   type V28WebsiteDiscoveryStatus,
 } from '../../services/v28Api';
 import { BoothInspectorPanel } from './BoothInspectorPanel';
+import { EnvironmentThemeSelector } from './EnvironmentThemeSelector';
 import { V28SvgIcon } from '../v28/V28SvgIcon';
 import {
   mapRawDiscoveredItemsToEditable,
@@ -150,6 +153,8 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
   // String-backed numeric inputs (allow clearing completely, typing/pasting freely, zero wheel jumps or focus loss!)
   const [zoneCountInput, setZoneCountInput] = useState<string>('10');
   const [boothsPerZoneInput, setBoothsPerZoneInput] = useState<string>('10');
+  const [environmentTheme, setEnvironmentTheme] = useState<V28EnvironmentTheme>('indoor_hall');
+  const [savingEnvTheme, setSavingEnvTheme] = useState(false);
   const [sourceMode, setSourceMode] = useState<'url' | 'excel'>('url');
   const [sourceWebsiteUrl, setSourceWebsiteUrl] = useState<string>('');
   const [discoveryMode, setDiscoveryMode] = useState<'full' | 'target'>('full');
@@ -840,6 +845,7 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
         sourceFilename: sourceMode === 'excel' ? sourceExcelFile?.name : undefined,
         ownerCompanyId: targetCompanyId,
         cleanSlots: true,
+        environmentTheme,
       });
       setStepState('layout', 'done', `Draft v${version.versionNumber} (${version.zones.length} khu · ${version.booths.length} gian · ${version.hallWidth}×${version.hallDepth}m)`);
 
@@ -1253,6 +1259,39 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
 
             {/* Phase 4: Single Current Exhibition Actions */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }} data-testid="v28-single-exhibition-actions">
+              {selectedExhId && (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>Không gian 3D:</span>
+                  <EnvironmentThemeSelector
+                    compact
+                    disabled={savingEnvTheme}
+                    value={versionDetail?.environmentTheme || environmentTheme}
+                    onChange={(nextTheme) => {
+                      setEnvironmentTheme(nextTheme);
+                      if (!selectedExhId) return;
+                      setSavingEnvTheme(true);
+                      void v28Api
+                        .updateExhibitionEnvironmentTheme(selectedExhId, nextTheme)
+                        .then(() => {
+                          setError('');
+                          setVersionDetail((prev) =>
+                            prev ? { ...prev, environmentTheme: nextTheme } : prev
+                          );
+                          if (typeof BroadcastChannel !== 'undefined') {
+                            const ch = new BroadcastChannel('v28_live_config_sync');
+                            ch.postMessage({ environmentTheme: nextTheme, ts: Date.now() });
+                            ch.close();
+                          }
+                          onDataChanged?.();
+                        })
+                        .catch((err) => {
+                          setError((err as Error).message || 'Không thể đổi không gian 3D.');
+                        })
+                        .finally(() => setSavingEnvTheme(false));
+                    }}
+                  />
+                </div>
+              )}
               {versionDetail?.status === 'draft' && (
                 <button
                   type="button"
@@ -1793,6 +1832,14 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
             >
               Tổng dự kiến: <strong style={{ fontSize: 15 }}>{computedTotalBooths}</strong> gian hàng (tối đa{' '}
               <strong>{computedTotalBooths * 6}</strong> SP)
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>Không gian 3D:</span>
+              <EnvironmentThemeSelector
+                compact
+                value={environmentTheme}
+                onChange={setEnvironmentTheme}
+              />
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, color: '#334155' }}>
               <input

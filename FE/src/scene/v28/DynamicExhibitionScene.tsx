@@ -22,6 +22,10 @@ import {
 } from '../../services/v28NavigationEngine';
 import { getTextureCacheStats } from './v28BoothAssets';
 import { V27VisualKitLayer, useV27TerrazzoFloorTexture } from './V27VisualKit';
+import {
+  ExhibitionEnvironmentLayer,
+  getEnvironmentLightingSpec,
+} from './ExhibitionEnvironmentLayer';
 import { YouthEntranceArch3D } from './YouthEntranceArch3D';
 import type { V28OnboardingGuideSignal } from '../../services/v28OnboardingStateMachine';
 import {
@@ -1251,23 +1255,31 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     }
   });
 
+  const envLighting = useMemo(
+    () => getEnvironmentLightingSpec(world.environmentTheme),
+    [world.environmentTheme]
+  );
+
   return (
     <>
-      {/* Bright Architectural Exhibition Lighting matched to V27.5 */}
-      <color attach="background" args={['#eef2f7']} />
-      <fog attach="fog" args={['#eef2f7', Math.max(110, world.hallDepth * 0.95), Math.max(240, world.hallDepth * 2.4)]} />
-      <ambientLight intensity={0.82} color="#ffffff" />
-      <hemisphereLight args={['#f0f6ff', '#d8dee8', 0.72]} />
+      {/* Dynamic Exhibition Lighting (Indoor Hall vs Morning Outdoor Environments) */}
+      <color attach="background" args={[envLighting.skyColor]} />
+      <fog
+        attach="fog"
+        args={[envLighting.fogColor, Math.max(110, world.hallDepth * 0.95), Math.max(240, world.hallDepth * 2.4)]}
+      />
+      <ambientLight intensity={envLighting.ambientIntensity} color="#ffffff" />
+      <hemisphereLight args={[envLighting.hemiSky, envLighting.hemiGround, envLighting.hemiIntensity]} />
       <directionalLight
         position={[world.hallWidth * 0.35, 48, world.hallDepth * 0.3]}
-        intensity={1.18}
-        color="#fffbf0"
+        intensity={envLighting.sunIntensity}
+        color={envLighting.sunColor}
         castShadow={graphicsProfile.shadows}
         shadow-mapSize-width={graphicsProfile.shadowMapSize}
         shadow-mapSize-height={graphicsProfile.shadowMapSize}
       />
 
-      {/* Dynamic Hall Floor with V27.5 Satin Architectural Terrazzo Texture */}
+      {/* Dynamic Hall Floor */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
         position={[0, 0, 0]}
@@ -1290,14 +1302,28 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         }}
       >
         <planeGeometry args={[world.hallWidth, world.hallDepth]} />
-        <meshStandardMaterial map={terrazzoTex} roughness={0.62} metalness={0.08} />
+        <meshStandardMaterial
+          map={terrazzoTex}
+          color={envLighting.floorTint}
+          roughness={0.62}
+          metalness={0.08}
+        />
       </mesh>
 
       {/* Architectural Perimeter Floor Apron */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.04, 0]}>
         <planeGeometry args={[world.hallWidth + 50, world.hallDepth + 50]} />
-        <meshStandardMaterial color="#cfd7e3" roughness={0.88} />
+        <meshStandardMaterial color={envLighting.apronColor} roughness={0.88} />
       </mesh>
+
+      {/* Morning Outdoor Environment Layer (Nguyễn Huệ / Nha Trang Beach / Làng quê) */}
+      <ExhibitionEnvironmentLayer
+        world={world}
+        playerX={Math.round(playerPosRef.current.x / 8) * 8}
+        playerZ={Math.round(playerPosRef.current.z / 8) * 8}
+        isOverview={cameraMode === 'overview'}
+        lowDetail={graphicsProfile.resolvedTier === 'performance'}
+      />
 
       {/* V27.5 Visual Heritage Layer: Central Avenue, Champagne Inlays, Welcome Plaza, Check-In Stage & Streamed Cluster Courtyards */}
       <V27VisualKitLayer

@@ -142,12 +142,13 @@ function getNormalizedPlazaClone(url: string, proto: THREE.Group, targetHeight?:
   return normalizedProto.clone(true);
 }
 
-const V27PlazaGlb: React.FC<{
+export const V27PlazaGlb: React.FC<{
   url: string;
   position?: [number, number, number];
   rotation?: [number, number, number];
   targetHeight?: number;
-}> = React.memo(({ url, position = [0, 0, 0], rotation = [0, 0, 0], targetHeight }) => {
+  disableShadows?: boolean;
+}> = React.memo(({ url, position = [0, 0, 0], rotation = [0, 0, 0], targetHeight, disableShadows = false }) => {
   const [group, setGroup] = useState<THREE.Group | null>(() => {
     const cached = plazaProtoResolved.get(url);
     return cached ? getNormalizedPlazaClone(url, cached, targetHeight) : null;
@@ -178,10 +179,14 @@ const V27PlazaGlb: React.FC<{
     group.rotation.set(rotation[0], rotation[1], rotation[2]);
     group.updateMatrixWorld(true);
     group.traverse((obj) => {
+      if (disableShadows && (obj as THREE.Mesh).isMesh) {
+        (obj as THREE.Mesh).castShadow = false;
+        (obj as THREE.Mesh).receiveShadow = false;
+      }
       obj.matrixAutoUpdate = false;
       obj.updateMatrix();
     });
-  }, [group, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2]]);
+  }, [group, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], disableShadows]);
 
   if (!group) return null;
   return <primitive object={group} dispose={null} />;
