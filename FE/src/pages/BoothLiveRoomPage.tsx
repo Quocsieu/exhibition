@@ -32,6 +32,9 @@ interface BoothLiveRoomPageProps {
 
 function resolveAssetUrl(raw: string): string {
   if (!raw) return '';
+  if (raw.includes('portrait-3d0baa65-4.jpg')) return '/mc/mc-female-portrait.jpg';
+  if (raw.includes('vid-15f57211-a.mp4')) return '/mc/mc-female-talking.mp4';
+  if (raw.startsWith('/mc/')) return raw;
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
     return raw;
   }

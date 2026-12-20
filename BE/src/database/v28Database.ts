@@ -2568,10 +2568,8 @@ export class V28CatalogDatabase {
       showQr: true,
     };
 
-    const DEFAULT_FEMALE_MC_PORTRAIT =
-      '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg';
-    const DEFAULT_FEMALE_MC_TALKING =
-      '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4';
+    const DEFAULT_FEMALE_MC_PORTRAIT = '/mc/mc-female-portrait.jpg';
+    const DEFAULT_FEMALE_MC_TALKING = '/mc/mc-female-talking.mp4';
 
     const defaultMcAvatar: V28McAvatarConfig = {
       mode: 'human_avatar',
@@ -2808,10 +2806,8 @@ export class V28CatalogDatabase {
       }
     >();
     if (boothIds.length === 0) return result;
-    const DEFAULT_FEMALE_MC_PORTRAIT =
-      '/api/v28/booths/v28-46a2b5-b012/mc-avatar/portrait/portrait-3d0baa65-4.jpg';
-    const DEFAULT_FEMALE_MC_TALKING =
-      '/api/v28/booths/v28-46a2b5-b012/live-videos/file/vid-15f57211-a.mp4';
+    const DEFAULT_FEMALE_MC_PORTRAIT = '/mc/mc-female-portrait.jpg';
+    const DEFAULT_FEMALE_MC_TALKING = '/mc/mc-female-talking.mp4';
     const placeholders = boothIds.map(() => '?').join(', ');
     const rows = this.db
       .prepare(
