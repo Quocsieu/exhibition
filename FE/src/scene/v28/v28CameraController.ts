@@ -100,9 +100,9 @@ export function computeV28BoothFocusCamera(
   const signCenterY = (booth.archetypeId === 'wave_pavilion' ? 3.85 : 3.45) * instanceScale;
   const signTopY = signCenterY + 0.55 * instanceScale;
 
-  // UAT Fix 04: ~14-16% closer Focus framing so booth, products & signage fill the viewport prominently
-  // while keeping full signage, all 6 product zones, and the 3D NPC cleanly inside frame with 0 clipping.
-  const widthMarginFactor = isPortrait ? 0.57 : 0.51;
+  // Reserve extra horizontal margin on portrait phones so BOTH flanking TikTok Live (left)
+  // and FB Live (right) standees sit 100% inside the frame alongside the booth & products.
+  const widthMarginFactor = isPortrait ? 0.90 : 0.51;
   const distForWidth = halfDepth + (effectiveWidth * widthMarginFactor) / Math.max(0.24, tanHalfFov * aspect);
 
   // Reserve clean headroom at top for the slim Focus HUD bar and floor apron below
@@ -110,18 +110,16 @@ export function computeV28BoothFocusCamera(
   const distForHeight = halfDepth + verticalHalfSpan / tanHalfFov;
 
   const minSafeDist = halfDepth + 4.15 * instanceScale;
-  const maxSafeDist = isPortrait ? 26.0 : 17.0;
+  const maxSafeDist = isPortrait ? 36.0 : 17.0;
   let localCamZ = THREE.MathUtils.clamp(
     Math.max(distForWidth, distForHeight, 8.0 * instanceScale),
     minSafeDist,
     maxSafeDist
   );
 
-  // Eye-level slightly elevated front view looking gently downward (V27.5 reference framing).
-  // In narrow Portrait viewports (e.g. 390x844), offset look/cam X slightly toward the right-front NPC
-  // so the full booth signage, 6 products, AND the 3D NPC stay cleanly inside frame (Desktop & Landscape unchanged).
-  const localCamX = isPortrait ? 0.48 * instanceScale : 0;
-  const localLookX = isPortrait ? 0.45 * instanceScale : 0;
+  // Keep camera centered on portrait so neither the left TikTok Live standee nor right FB Live standee is clipped.
+  const localCamX = 0;
+  const localLookX = 0;
   const localCamY = (isPortrait ? 2.65 : isMobileLandscape ? 2.28 : 2.38) * instanceScale;
   const localLookY = (isPortrait ? 2.04 : isMobileLandscape ? 1.85 : 1.92) * instanceScale;
   const localLookZ = -0.32 * instanceScale;

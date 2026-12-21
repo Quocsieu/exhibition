@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import type { V28CatalogDatabase } from '../database/v28Database.js';
 import type { V28AudioCacheService } from './v28/audioCacheService.js';
+import { resolveRegionalVoicePreset } from './v28/tts/regionalVoicePresets.js';
 
 type V28Product = ReturnType<V28CatalogDatabase['listProducts']>['items'][number];
 
@@ -383,6 +384,7 @@ export class V28AiLiveMcService {
     const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === language);
     const logicalVoiceId =
       language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+    const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
     try {
       const synth = await this.audioCacheService.synthesizeRealtimeCached({
         text: scriptText,
@@ -391,9 +393,9 @@ export class V28AiLiveMcService {
         slotKey: `ai_live_${language}`,
         language: langMeta?.speechLang || 'vi-VN',
         logicalVoiceId,
-        voiceId: langMeta?.edgeVoiceId,
-        style: langMeta?.ttsStyle,
-        preferredProvider: 'edge',
+        voiceId: regionalPreset?.providerVoiceId || 'Aoede',
+        style: regionalPreset?.style || langMeta?.ttsStyle,
+        preferredProvider: 'gemini',
         bypassPermissionCooldown: true,
       });
       const url = synth?.asset?.audioUrl || null;
@@ -477,6 +479,7 @@ export class V28AiLiveMcService {
             : detectedLanguage === 'vi-south'
               ? 'vi-south'
               : undefined;
+        const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
         const synth = await this.audioCacheService.synthesizeRealtimeCached({
           text: answerText,
           entityType: 'faq',
@@ -484,9 +487,9 @@ export class V28AiLiveMcService {
           slotKey: `ai_live_ask_${detectedLanguage}`,
           language: langMeta?.speechLang || 'vi-VN',
           logicalVoiceId,
-          voiceId: langMeta?.edgeVoiceId,
-          style: langMeta?.ttsStyle,
-          preferredProvider: 'edge',
+          voiceId: regionalPreset?.providerVoiceId || 'Aoede',
+          style: regionalPreset?.style || langMeta?.ttsStyle,
+          preferredProvider: 'gemini',
           bypassPermissionCooldown: true,
         });
         audioUrl = synth?.asset?.audioUrl || null;

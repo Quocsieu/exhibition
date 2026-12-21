@@ -340,19 +340,20 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             style={{
               pointerEvents: 'auto',
               display: 'flex',
+              flexWrap: 'wrap',
               alignItems: 'center',
-              justifyContent: 'space-between',
+              justifyContent: 'flex-start',
               gap: 6,
               width: '100%',
               maxWidth: '100%',
               boxSizing: 'border-box',
-              background: 'rgba(15, 23, 42, 0.84)',
+              background: 'rgba(15, 23, 42, 0.88)',
               backdropFilter: 'blur(10px)',
               WebkitBackdropFilter: 'blur(10px)',
               borderRadius: 12,
-              padding: '4px 6px',
-              border: '1px solid rgba(148, 163, 184, 0.25)',
-              boxShadow: '0 6px 20px rgba(15, 23, 42, 0.24)',
+              padding: '6px',
+              border: '1px solid rgba(148, 163, 184, 0.28)',
+              boxShadow: '0 6px 20px rgba(15, 23, 42, 0.28)',
             }}
           >
             <button
