@@ -91,7 +91,7 @@ export function computeV28BoothFocusCamera(
     1.5
   );
 
-  const effectiveFocusFov = isPortrait ? V28_PORTRAIT_FOCUS_FOV : V28_FOCUS_FOV;
+  let effectiveFocusFov = isPortrait ? V28_PORTRAIT_FOCUS_FOV : V28_FOCUS_FOV;
   const tanHalfFov = Math.tan(THREE.MathUtils.degToRad(effectiveFocusFov / 2));
   const effectiveWidth = Math.max(booth.footprintWidth || baseGlbWidth, baseGlbWidth * instanceScale);
   const halfDepth = (booth.footprintDepth || 5.0 * instanceScale) / 2;
@@ -100,9 +100,8 @@ export function computeV28BoothFocusCamera(
   const signCenterY = (booth.archetypeId === 'wave_pavilion' ? 3.85 : 3.45) * instanceScale;
   const signTopY = signCenterY + 0.55 * instanceScale;
 
-  // Reserve extra horizontal margin on portrait phones so BOTH flanking TikTok Live (left)
-  // and FB Live (right) standees sit 100% inside the frame alongside the booth & products.
-  const widthMarginFactor = isPortrait ? 0.90 : 0.51;
+  // Reserve comfortable horizontal margin on portrait phones without pushing camera past opposite booth rows
+  const widthMarginFactor = isPortrait ? 0.64 : 0.51;
   const distForWidth = halfDepth + (effectiveWidth * widthMarginFactor) / Math.max(0.24, tanHalfFov * aspect);
 
   // Reserve clean headroom at top for the slim Focus HUD bar and floor apron below
@@ -110,7 +109,7 @@ export function computeV28BoothFocusCamera(
   const distForHeight = halfDepth + verticalHalfSpan / tanHalfFov;
 
   const minSafeDist = halfDepth + 4.15 * instanceScale;
-  const maxSafeDist = isPortrait ? 36.0 : 17.0;
+  const maxSafeDist = isPortrait ? 28.0 : 17.0;
   let localCamZ = THREE.MathUtils.clamp(
     Math.max(distForWidth, distForHeight, 8.0 * instanceScale),
     minSafeDist,
@@ -120,15 +119,16 @@ export function computeV28BoothFocusCamera(
   // Keep camera centered on portrait so neither the left TikTok Live standee nor right FB Live standee is clipped.
   const localCamX = 0;
   const localLookX = 0;
-  const localCamY = (isPortrait ? 2.65 : isMobileLandscape ? 2.28 : 2.38) * instanceScale;
-  const localLookY = (isPortrait ? 2.04 : isMobileLandscape ? 1.85 : 1.92) * instanceScale;
+  const localCamY = (isPortrait ? 2.55 : isMobileLandscape ? 2.28 : 2.38) * instanceScale;
+  const localLookY = (isPortrait ? 2.0 : isMobileLandscape ? 1.85 : 1.92) * instanceScale;
   const localLookZ = -0.32 * instanceScale;
 
-  // Ensure camera position stays inside dynamic hallBounds and outside OTHER booths' colliders
+  // Ensure camera position AND the entire line-of-sight corridor between booth front and camera
+  // stay inside dynamic hallBounds and strictly in front of OTHER booths' colliders (never behind opposite booth backs!)
   const otherColliders = boothColliders.filter((c) => c.boothId !== booth.boothId);
   const margin = 1.2;
-  const isPoseClear = (distZ: number): boolean => {
-    const pt = boothLocalToWorld(booth, localCamX, localCamY, distZ);
+  const isPointClear = (lx: number, lz: number): boolean => {
+    const pt = boothLocalToWorld(booth, lx, localCamY, lz);
     if (hallBounds) {
       if (
         pt.x < hallBounds.minX + margin ||
@@ -147,17 +147,45 @@ export function computeV28BoothFocusCamera(
     return true;
   };
 
+  const isPoseClear = (distZ: number): boolean => {
+    // Ray-march from just outside this booth's front edge to distZ (+0.8m buffer behind camera)
+    const startZ = halfDepth + 0.8;
+    const endZ = distZ + 0.8;
+    const steps = Math.max(2, Math.ceil((endZ - startZ) / 0.65));
+    for (let s = 1; s <= steps; s++) {
+      const z = startZ + ((endZ - startZ) * s) / steps;
+      if (!isPointClear(localCamX, z)) return false;
+      if (!isPointClear(localCamX - 0.75, z)) return false;
+      if (!isPointClear(localCamX + 0.75, z)) return false;
+    }
+    return true;
+  };
+
   if (!isPoseClear(localCamZ)) {
-    // Pull smoothly closer along the booth's own forward vector until clear of walls/bounds
+    // Pull smoothly closer along the booth's own forward vector until the entire sightline is clear
     const minPullDist = halfDepth + 3.4 * instanceScale;
     let candidate = localCamZ;
+    let foundClear = false;
     while (candidate > minPullDist) {
-      candidate = Math.max(minPullDist, candidate - 0.5);
+      candidate = Math.max(minPullDist, candidate - 0.45);
       if (isPoseClear(candidate)) {
         localCamZ = candidate;
+        foundClear = true;
         break;
       }
     }
+    if (!foundClear) {
+      localCamZ = minPullDist;
+    }
+  }
+
+  // On narrow portrait phones, if corridor clearance pulled the camera closer than desired width distance,
+  // smoothly widen FOV (up to 68°) so the full booth front + signage remain nicely framed.
+  if (isPortrait) {
+    const availableDist = Math.max(2.5, localCamZ - halfDepth);
+    const neededTanHalfFov = (effectiveWidth * 0.56) / (availableDist * Math.max(0.32, aspect));
+    const neededFov = THREE.MathUtils.radToDeg(2 * Math.atan(neededTanHalfFov));
+    effectiveFocusFov = THREE.MathUtils.clamp(Math.max(V28_PORTRAIT_FOCUS_FOV, neededFov), V28_PORTRAIT_FOCUS_FOV, 68);
   }
 
   const cameraPosition = boothLocalToWorld(booth, localCamX, localCamY, localCamZ);
