@@ -340,9 +340,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             style={{
               pointerEvents: 'auto',
               display: 'flex',
-              flexWrap: 'wrap',
-              alignItems: 'center',
-              justifyContent: 'flex-start',
+              flexDirection: 'column',
               gap: 6,
               width: '100%',
               maxWidth: '100%',
@@ -356,229 +354,226 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               boxShadow: '0 6px 20px rgba(15, 23, 42, 0.28)',
             }}
           >
-            <button
-              type="button"
-              onClick={onCloseFocus}
-              aria-label="Quay lại khu triển lãm"
-              style={{
-                minWidth: 44,
-                minHeight: 40,
-                padding: '0 10px',
-                borderRadius: 9,
-                border: 'none',
-                background: '#f59e0b',
-                color: '#0f172a',
-                fontWeight: 800,
-                fontSize: 12.5,
-                cursor: 'pointer',
-                flexShrink: 0,
-                whiteSpace: 'nowrap',
-              }}
-            >
-              ← Quay lại
-            </button>
-
-            {/* Phase 6.2: Compact non-duplicate context pill (full business name is prominently shown on 3D booth signage) */}
-            <div style={{ minWidth: 0, flex: 1, overflow: 'hidden', padding: '0 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
-              <div
-                data-testid="v28-focus-compact-meta-mobile"
+            {/* Row 1: Back + Full Booth Meta + Favorite */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%', minWidth: 0 }}>
+              <button
+                type="button"
+                onClick={onCloseFocus}
+                aria-label="Quay lại khu triển lãm"
                 style={{
-                  fontSize: 12,
-                  fontWeight: 700,
-                  color: '#e2e8f0',
+                  minWidth: 44,
+                  minHeight: 36,
+                  padding: '0 10px',
+                  borderRadius: 9,
+                  border: 'none',
+                  background: '#f59e0b',
+                  color: '#0f172a',
+                  fontWeight: 800,
+                  fontSize: 12.5,
+                  cursor: 'pointer',
+                  flexShrink: 0,
                   whiteSpace: 'nowrap',
-                  overflow: 'hidden',
-                  textOverflow: 'ellipsis',
-                  minWidth: 0,
                 }}
               >
-                #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · Khu {focusedBooth.zoneCode} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} SP
-              </div>
-              {isFocusedVisited && (
-                <span
-                  data-testid="v28-focus-visited-badge-mobile"
-                  title="Bạn đã xem qua gian hàng này"
-                  aria-label="Đã xem qua gian hàng này"
+                ← Quay lại
+              </button>
+
+              {/* Phase 6.2: Compact non-duplicate context pill (full business name is prominently shown on 3D booth signage) */}
+              <div style={{ minWidth: 0, flex: 1, overflow: 'hidden', padding: '0 4px', display: 'flex', alignItems: 'center', gap: 6 }}>
+                <div
+                  data-testid="v28-focus-compact-meta-mobile"
                   style={{
+                    fontSize: 12,
+                    fontWeight: 700,
+                    color: '#e2e8f0',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    minWidth: 0,
+                  }}
+                >
+                  #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · Khu {focusedBooth.zoneCode} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} SP
+                </div>
+                {isFocusedVisited && (
+                  <span
+                    data-testid="v28-focus-visited-badge-mobile"
+                    title="Bạn đã xem qua gian hàng này"
+                    aria-label="Đã xem qua gian hàng này"
+                    style={{
+                      flexShrink: 0,
+                      width: 18,
+                      height: 18,
+                      borderRadius: '50%',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      background: '#10b981',
+                      border: '1.5px solid rgba(167, 243, 208, 0.85)',
+                      color: '#ffffff',
+                      boxShadow: '0 1px 4px rgba(16, 185, 129, 0.45)',
+                    }}
+                  >
+                    <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                      <path d="M2.5 6.2L5 8.7L9.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  </span>
+                )}
+              </div>
+
+              {onToggleFavoriteBooth && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-favorite-btn-mobile"
+                  aria-expanded={favoritesListOpen}
+                  onClick={() => setFavoritesListOpen((prev) => !prev)}
+                  aria-label={`Danh sách gian hàng yêu thích (${favoriteEntries.length})`}
+                  title={`Xem danh sách gian hàng yêu thích (${favoriteEntries.length})`}
+                  style={{
+                    minWidth: 38,
+                    minHeight: 36,
+                    padding: '0 9px',
+                    borderRadius: 9,
+                    border: favoritesListOpen || favoriteEntries.length > 0
+                      ? '1px solid rgba(251, 113, 133, 0.75)'
+                      : '1px solid rgba(148, 163, 184, 0.35)',
+                    background: favoritesListOpen
+                      ? 'rgba(225, 29, 72, 0.92)'
+                      : favoriteEntries.length > 0
+                        ? 'rgba(225, 29, 72, 0.32)'
+                        : 'rgba(255, 255, 255, 0.1)',
+                    color: '#fff',
+                    cursor: 'pointer',
                     flexShrink: 0,
-                    width: 18,
-                    height: 18,
-                    borderRadius: '50%',
                     display: 'inline-flex',
                     alignItems: 'center',
                     justifyContent: 'center',
-                    background: '#10b981',
-                    border: '1.5px solid rgba(167, 243, 208, 0.85)',
-                    color: '#ffffff',
-                    boxShadow: '0 1px 4px rgba(16, 185, 129, 0.45)',
+                    gap: 4,
+                    fontSize: 12,
+                    fontWeight: 700,
                   }}
                 >
-                  <svg width="10" height="10" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                    <path d="M2.5 6.2L5 8.7L9.5 3.5" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-                  </svg>
-                </span>
+                  <V28SvgIcon name={favoriteEntries.length > 0 ? 'heart-filled' : 'heart'} size={15} />
+                  {favoriteEntries.length > 0 && <span>{favoriteEntries.length}</span>}
+                </button>
               )}
             </div>
 
-            {onToggleFavoriteBooth && (
+            {/* Row 2: Evenly Distributed Booth Actions (Mute · Chat · Zalo Call · Web) */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 6, width: '100%' }}>
+              {onToggleNpcMute && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-mute-btn"
+                  onClick={onToggleNpcMute}
+                  aria-label={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
+                  title={npcIsMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
+                  style={{
+                    minWidth: 38,
+                    minHeight: 36,
+                    padding: '0 8px',
+                    borderRadius: 9,
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    background: npcIsMuted ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255, 255, 255, 0.1)',
+                    color: '#fff',
+                    fontSize: 15,
+                    cursor: 'pointer',
+                    flexShrink: 0,
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  <V28SvgIcon name={npcIsMuted ? 'audio-off' : 'audio-on'} size={16} />
+                </button>
+              )}
+
+              {onOpenNpcChat && (
+                <button
+                  type="button"
+                  data-testid="v28-focus-chat-btn"
+                  onClick={onOpenNpcChat}
+                  aria-label="Mở khung chat với nhân viên tư vấn"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 36,
+                    padding: '0 8px',
+                    borderRadius: 9,
+                    border: '1px solid rgba(56, 189, 248, 0.5)',
+                    background: 'rgba(14, 165, 233, 0.22)',
+                    color: '#e0f2fe',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 5,
+                  }}
+                >
+                  <V28SvgIcon name="chat" size={14} />
+                  Chat
+                </button>
+              )}
+
               <button
                 type="button"
-                data-testid="v28-focus-favorite-btn-mobile"
-                aria-expanded={favoritesListOpen}
-                onClick={() => setFavoritesListOpen((prev) => !prev)}
-                aria-label={`Danh sách gian hàng yêu thích (${favoriteEntries.length})`}
-                title={`Xem danh sách gian hàng yêu thích (${favoriteEntries.length})`}
+                data-testid="v28-focus-zalo-btn"
+                onClick={() => setZaloModalOpen(true)}
+                aria-label="Gọi Zalo cửa hàng"
                 style={{
-                  minWidth: 40,
-                  minHeight: 40,
-                  padding: '0 9px',
+                  flex: 1.25,
+                  minWidth: 0,
+                  minHeight: 36,
+                  padding: '0 8px',
                   borderRadius: 9,
-                  border: favoritesListOpen || favoriteEntries.length > 0
-                    ? '1px solid rgba(251, 113, 133, 0.75)'
-                    : '1px solid rgba(148, 163, 184, 0.35)',
-                  background: favoritesListOpen
-                    ? 'rgba(225, 29, 72, 0.92)'
-                    : favoriteEntries.length > 0
-                      ? 'rgba(225, 29, 72, 0.32)'
-                      : 'rgba(255, 255, 255, 0.1)',
+                  border: 'none',
+                  background: '#0068ff',
                   color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 12,
                   cursor: 'pointer',
-                  flexShrink: 0,
+                  whiteSpace: 'nowrap',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
                   gap: 4,
-                  fontSize: 12,
-                  fontWeight: 700,
                 }}
               >
-                <V28SvgIcon name={favoriteEntries.length > 0 ? 'heart-filled' : 'heart'} size={15} />
-                {favoriteEntries.length > 0 && <span>{favoriteEntries.length}</span>}
+                📞 Zalo Call
               </button>
-            )}
 
-            {onToggleNpcMute && (
-              <GlobalVoiceSelector
-                compact
-                darkSurface
-                npcSessionState={npcSessionState}
-                onRetryAudio={onOpenNpcPanel}
-              />
-            )}
-
-            {onToggleNpcMute && (
-              <button
-                type="button"
-                data-testid="v28-focus-mute-btn"
-                onClick={onToggleNpcMute}
-                aria-label={npcIsMuted ? 'Bật âm thanh tư vấn' : 'Tắt âm thanh tư vấn'}
-                title={npcIsMuted ? 'Bật âm thanh' : 'Tắt âm thanh'}
-                style={{
-                  minWidth: 40,
-                  minHeight: 40,
-                  padding: '0 8px',
-                  borderRadius: 9,
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  background: npcIsMuted ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255, 255, 255, 0.1)',
-                  color: '#fff',
-                  fontSize: 15,
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                }}
-              >
-                <V28SvgIcon name={npcIsMuted ? 'audio-off' : 'audio-on'} size={17} />
-              </button>
-            )}
-
-            {onOpenNpcChat && (
-              <button
-                type="button"
-                data-testid="v28-focus-chat-btn"
-                onClick={onOpenNpcChat}
-                aria-label="Mở khung chat với nhân viên tư vấn"
-                style={{
-                  minWidth: 44,
-                  minHeight: 40,
-                  padding: '0 10px',
-                  borderRadius: 9,
-                  border: '1px solid rgba(56, 189, 248, 0.5)',
-                  background: 'rgba(14, 165, 233, 0.22)',
-                  color: '#e0f2fe',
-                  fontWeight: 700,
-                  fontSize: 12.5,
-                  cursor: 'pointer',
-                  flexShrink: 0,
-                  whiteSpace: 'nowrap',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 5,
-                }}
-              >
-                <V28SvgIcon name="chat" size={14} />
-                Chat
-              </button>
-            )}
-
-            <button
-              type="button"
-              data-testid="v28-focus-zalo-btn"
-              onClick={() => setZaloModalOpen(true)}
-              aria-label="Gọi Zalo cửa hàng"
-              style={{
-                minWidth: 44,
-                minHeight: 40,
-                padding: '0 10px',
-                borderRadius: 9,
-                border: 'none',
-                background: '#0068ff',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: 12.5,
-                cursor: 'pointer',
-                flexShrink: 0,
-                whiteSpace: 'nowrap',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-              }}
-            >
-              📞 Zalo Call
-            </button>
-
-            {focusedWebsiteUrl && (
-              <a
-                href={focusedWebsiteUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                aria-label="Mở website doanh nghiệp"
-                style={{
-                  minWidth: 44,
-                  minHeight: 40,
-                  padding: '0 10px',
-                  borderRadius: 9,
-                  border: '1px solid rgba(148, 163, 184, 0.35)',
-                  background: 'rgba(255, 255, 255, 0.1)',
-                  color: '#fff',
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 5,
-                  fontSize: 12.5,
-                  fontWeight: 700,
-                  flexShrink: 0,
-                  whiteSpace: 'nowrap',
-                }}
-              >
-                <V28SvgIcon name="globe" size={14} />
-                Web ↗
-              </a>
-            )}
+              {focusedWebsiteUrl && (
+                <a
+                  href={focusedWebsiteUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  aria-label="Mở website doanh nghiệp"
+                  style={{
+                    flex: 1,
+                    minWidth: 0,
+                    minHeight: 36,
+                    padding: '0 8px',
+                    borderRadius: 9,
+                    border: '1px solid rgba(148, 163, 184, 0.35)',
+                    background: 'rgba(255, 255, 255, 0.1)',
+                    color: '#fff',
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    gap: 4,
+                    fontSize: 12,
+                    fontWeight: 700,
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <V28SvgIcon name="globe" size={13} />
+                  Web ↗
+                </a>
+              )}
+            </div>
           </div>
         ) : (
           /* Desktop Compact Single-Row Booth Focus Bar (duplicate NPC button removed — entry point is on 3D NPC) */
