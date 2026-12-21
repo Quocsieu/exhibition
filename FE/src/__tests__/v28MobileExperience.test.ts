@@ -238,12 +238,12 @@ describe('Grand Expo V28 Mobile Experience — Orientation-Aware Split Touch Con
     expect(desktopAuto.shadowMapSize).toBe(1024);
 
     const mobileAutoMid = resolveV28GraphicsProfile('auto', true, 8, 8);
-    expect(mobileAutoMid.dpr).toEqual([1, 1.25]);
+    expect(mobileAutoMid.dpr).toEqual([1, 1.75]);
     expect(mobileAutoMid.shadowMapSize).toBe(512);
 
     const mobileAutoLow = resolveV28GraphicsProfile('auto', true, 4, 4);
     expect(mobileAutoLow.shadows).toBe(false);
-    expect(mobileAutoLow.dpr).toEqual([1, 1.15]);
+    expect(mobileAutoLow.dpr).toEqual([1, 1.35]);
 
     const mobilePerf = resolveV28GraphicsProfile('performance', true, 8, 8);
     expect(mobilePerf.dpr).toEqual([1, 1]);
@@ -251,7 +251,7 @@ describe('Grand Expo V28 Mobile Experience — Orientation-Aware Split Touch Con
     expect(mobilePerf.antialias).toBe(false);
 
     const mobileQuality = resolveV28GraphicsProfile('quality', true, 8, 8);
-    expect(mobileQuality.dpr).toEqual([1, 1.5]);
+    expect(mobileQuality.dpr).toEqual([1, 2]);
     expect(mobileQuality.shadows).toBe(true);
     expect(mobileQuality.shadowMapSize).toBe(1024);
   });

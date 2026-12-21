@@ -248,7 +248,7 @@ export function resolveV28GraphicsProfile(
     return {
       mode,
       resolvedTier: 'quality',
-      dpr: isMobileViewport ? [1, 1.5] : [1, 2],
+      dpr: [1, 2],
       shadows: true,
       shadowMapSize: 1024,
       antialias: true,
@@ -262,7 +262,7 @@ export function resolveV28GraphicsProfile(
       return {
         mode,
         resolvedTier: 'performance',
-        dpr: [1, 1.15],
+        dpr: [1, 1.35],
         shadows: false,
         shadowMapSize: 512,
         antialias: true,
@@ -272,7 +272,7 @@ export function resolveV28GraphicsProfile(
     return {
       mode,
       resolvedTier: 'balanced',
-      dpr: [1, 1.25],
+      dpr: [1, 1.75],
       shadows: true,
       shadowMapSize: 512,
       antialias: true,
