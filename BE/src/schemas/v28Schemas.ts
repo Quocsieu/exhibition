@@ -23,6 +23,26 @@ const OptionalHttpUrlSchema = z
   )
   .default('');
 
+const SAFE_PRODUCT_IMAGE_PATH_RE = /^\/api\/v28\/product-images\/[a-zA-Z0-9._-]+$/;
+
+const OptionalProductImageUrlSchema = z
+  .string()
+  .trim()
+  .refine(
+    (val) => {
+      if (!val) return true;
+      if (SAFE_PRODUCT_IMAGE_PATH_RE.test(val)) return true;
+      try {
+        const u = new URL(val);
+        return u.protocol === 'http:' || u.protocol === 'https:';
+      } catch {
+        return false;
+      }
+    },
+    { message: 'URL hình ảnh phải bắt đầu bằng http://, https:// hoặc /api/v28/product-images/' }
+  )
+  .default('');
+
 export const CompanySchema = z.object({
   id: z.string().min(1).max(80),
   name: z.string().trim().min(2, 'Tên doanh nghiệp tối thiểu 2 ký tự').max(160),
@@ -132,7 +152,7 @@ export const CreateV28ProductInputSchema = z.object({
   price: z.number().finite().nonnegative('Giá sản phẩm không được âm'),
   currency: z.string().trim().min(1).max(10).optional().default('VND'),
   description: z.string().max(5000).optional().default(''),
-  images: z.array(OptionalHttpUrlSchema).max(10).optional().default([]),
+  images: z.array(OptionalProductImageUrlSchema).max(10).optional().default([]),
   videoUrl: OptionalHttpUrlSchema.optional().default(''),
   modelUrl: z.string().trim().max(500).optional().default(''),
   sourceUrl: OptionalHttpUrlSchema.optional().default(''),
@@ -150,7 +170,7 @@ export const UpdateV28ProductInputSchema = z.object({
   price: z.number().finite().nonnegative('Giá sản phẩm không được âm').optional(),
   currency: z.string().trim().min(1).max(10).optional(),
   description: z.string().max(5000).optional(),
-  images: z.array(OptionalHttpUrlSchema).max(10).optional(),
+  images: z.array(OptionalProductImageUrlSchema).max(10).optional(),
   videoUrl: OptionalHttpUrlSchema.optional(),
   modelUrl: z.string().trim().max(500).optional(),
   sourceUrl: OptionalHttpUrlSchema.optional(),

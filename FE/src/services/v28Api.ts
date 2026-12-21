@@ -1037,6 +1037,22 @@ export const v28Api = {
     );
   },
 
+  // Lip-Sync Video Generation (fal.ai MuseTalk / LatentSync)
+  getLipSyncStatus: () => v28Request<V28LipSyncStatusResponse>('/admin/lipsync/status'),
+  generateLipSyncVideos: (payload?: {
+    boothId?: string;
+    audioId?: string;
+    limit?: number;
+    forceRegenerate?: boolean;
+  }) =>
+    v28Request<{ job: V28LipSyncBatchJobState; status: V28LipSyncStatusResponse }>(
+      '/admin/lipsync/generate',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload || {}),
+      }
+    ),
+
   // Phase 6: AI Chat & Voice Consultant
   getAiStatus: () => v28Request<V28AiStatusResponse>('/ai/status'),
   chatWithBoothNpc: (payload: {
@@ -1263,6 +1279,15 @@ export const v28Api = {
       {
         method: 'POST',
         body: JSON.stringify(backdropConfig ? { backdropConfig } : {}),
+      }
+    ),
+
+  uploadProductImage: (dataUrl: string, sourceLabel?: string) =>
+    v28Request<{ imageUrl: string; filename?: string; bytes?: number; deduplicated?: boolean }>(
+      '/product-images/upload',
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl, sourceLabel }),
       }
     ),
 
@@ -1661,6 +1686,32 @@ export interface V28AudioClip {
   status: string;
   needsUpdate?: boolean;
   audioUrl: string;
+  lipSyncVideoUrl?: string;
+}
+
+export interface V28LipSyncBatchJobState {
+  jobId: string;
+  status: 'idle' | 'running' | 'completed' | 'failed';
+  startedAt: string;
+  finishedAt: string | null;
+  total: number;
+  completed: number;
+  skipped: number;
+  failed: number;
+  currentAudioId: string | null;
+  lastError: string | null;
+}
+
+export interface V28LipSyncStatusResponse {
+  configured: boolean;
+  provider: 'fal.ai';
+  model: string;
+  storageDir: string;
+  sourceVideoFound: boolean;
+  cachedCount: number;
+  totalReadyAudioCount: number;
+  recentCached?: Array<{ audioId: string; lipSyncVideoUrl: string; createdAt: string; sizeBytes: number }>;
+  activeJob: V28LipSyncBatchJobState | null;
 }
 
 export interface V28BoothVoiceReadiness {
@@ -2522,6 +2573,15 @@ export const v28RewardApi = {
       {
         method: 'POST',
         body: JSON.stringify(backdropConfig ? { backdropConfig } : {}),
+      }
+    ),
+
+  uploadProductImage: (dataUrl: string, sourceLabel?: string) =>
+    v28Request<{ imageUrl: string; filename?: string; bytes?: number; deduplicated?: boolean }>(
+      '/product-images/upload',
+      {
+        method: 'POST',
+        body: JSON.stringify({ dataUrl, sourceLabel }),
       }
     ),
 

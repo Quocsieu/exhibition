@@ -93,6 +93,8 @@ export interface DynamicWorldHudProps {
   onlineCount?: number;
   overflowVisitorCount?: number;
   onChangeCameraMode: (mode: V28CameraMode) => void;
+  firstPersonMode?: boolean;
+  onToggleFirstPerson?: () => void;
   onTeleportToBooth: (booth: V28BoothPlacementView) => void;
   onSelectProduct: (booth: V28BoothPlacementView, product: V28Product, slotId: string) => void;
   onCloseProduct: () => void;
@@ -168,6 +170,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   onlineCount = 1,
   overflowVisitorCount = 0,
   onChangeCameraMode,
+  firstPersonMode = false,
+  onToggleFirstPerson,
   onTeleportToBooth,
   onSelectProduct,
   onCloseProduct,
@@ -855,6 +859,39 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             >
               DRAFT PREVIEW
             </span>
+          )}
+
+          {/* First-Person / Third-Person View Toggle (phím V) */}
+          {onToggleFirstPerson && (
+            <button
+              type="button"
+              data-testid="v28-fpv-toggle-btn"
+              onClick={onToggleFirstPerson}
+              title={firstPersonMode ? 'Chuyển về góc nhìn thứ 3 (phím V)' : 'Chuyển sang góc nhìn thứ nhất (phím V)'}
+              style={{
+                pointerEvents: 'auto',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                height: isMobileUi ? 40 : 38,
+                padding: '0 12px',
+                borderRadius: 12,
+                border: firstPersonMode ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)',
+                background: firstPersonMode ? 'rgba(14,165,233,0.92)' : 'rgba(15,23,42,0.78)',
+                color: '#f8fafc',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 6px 18px rgba(15,23,42,0.22)',
+              }}
+            >
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
+                <circle cx="12" cy="12" r="3" />
+              </svg>
+              <span>{firstPersonMode ? 'Góc nhìn 1' : 'Góc nhìn 3'}</span>
+            </button>
           )}
 
           {/* Global Dual Voice Selector (always accessible in Overview & Explore modes) */}

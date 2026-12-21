@@ -131,8 +131,8 @@ function getNormalizedPlazaClone(url: string, proto: THREE.Group, targetHeight?:
     const center = new THREE.Vector3();
     box.getSize(size);
     box.getCenter(center);
-    const h = Math.max(0.05, size.y);
-    const scale = THREE.MathUtils.clamp(targetHeight / h, 0.0002, 500.0);
+    const h = Math.max(0.0001, size.y);
+    const scale = THREE.MathUtils.clamp(targetHeight / h, 0.0002, 5000.0);
     cloned.scale.setScalar(scale);
     cloned.position.set(-center.x * scale, -box.min.y * scale, -center.z * scale);
     wrapper.add(cloned);
@@ -142,13 +142,65 @@ function getNormalizedPlazaClone(url: string, proto: THREE.Group, targetHeight?:
   return normalizedProto.clone(true);
 }
 
+let cachedWoodPlankTex: THREE.CanvasTexture | null = null;
+function getSharedWoodPlankTexture(): THREE.CanvasTexture | null {
+  if (cachedWoodPlankTex) return cachedWoodPlankTex;
+  if (typeof document === 'undefined') return null;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Base warm natural wood tone
+  ctx.fillStyle = '#9c6b3b';
+  ctx.fillRect(0, 0, size, size);
+
+  // Horizontal wooden plank seams + alternating plank tones
+  const planks = 8;
+  const plankH = size / planks;
+  for (let p = 0; p < planks; p += 1) {
+    const y0 = p * plankH;
+    ctx.fillStyle = p % 2 === 0 ? 'rgba(255, 224, 180, 0.14)' : 'rgba(62, 32, 10, 0.14)';
+    ctx.fillRect(0, y0, size, plankH);
+
+    // Fine wood grain fibers along each plank
+    for (let g = 0; g < 18; g += 1) {
+      const gy = y0 + 2 + ((g * 7 + p * 11) % Math.max(4, Math.floor(plankH - 4)));
+      ctx.strokeStyle = g % 3 === 0 ? 'rgba(55, 28, 8, 0.28)' : 'rgba(240, 200, 145, 0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(0, gy);
+      ctx.bezierCurveTo(size * 0.33, gy + ((g % 3) - 1) * 2.2, size * 0.66, gy - ((g % 2) - 0.5) * 2.2, size, gy);
+      ctx.stroke();
+    }
+
+    // Dark plank seam line
+    ctx.fillStyle = 'rgba(42, 20, 6, 0.55)';
+    ctx.fillRect(0, y0, size, 1.8);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  cachedWoodPlankTex = tex;
+  return tex;
+}
+
 export const V27PlazaGlb: React.FC<{
   url: string;
   position?: [number, number, number];
   rotation?: [number, number, number];
   targetHeight?: number;
   disableShadows?: boolean;
-}> = React.memo(({ url, position = [0, 0, 0], rotation = [0, 0, 0], targetHeight, disableShadows = false }) => {
+  tintMode?: 'coconut_palm' | 'wood_brown' | 'hoian_house' | 'sailboat_coral' | 'sailboat_azure' | 'sailboat_sunny';
+  tintColor?: string;
+}> = React.memo(({ url, position = [0, 0, 0], rotation = [0, 0, 0], targetHeight, disableShadows = false, tintMode, tintColor }) => {
   const [group, setGroup] = useState<THREE.Group | null>(() => {
     const cached = plazaProtoResolved.get(url);
     return cached ? getNormalizedPlazaClone(url, cached, targetHeight) : null;
@@ -179,14 +231,155 @@ export const V27PlazaGlb: React.FC<{
     group.rotation.set(rotation[0], rotation[1], rotation[2]);
     group.updateMatrixWorld(true);
     group.traverse((obj) => {
-      if (disableShadows && (obj as THREE.Mesh).isMesh) {
-        (obj as THREE.Mesh).castShadow = false;
-        (obj as THREE.Mesh).receiveShadow = false;
+      if ((obj as THREE.Mesh).isMesh) {
+        const mesh = obj as THREE.Mesh;
+        if (disableShadows) {
+          mesh.castShadow = false;
+          mesh.receiveShadow = false;
+        }
+        if (tintMode === 'coconut_palm' && mesh.material) {
+          const applyPalmTint = (m: THREE.Material) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std || !std.color) return std;
+            if (std.userData?.__palmTinted) return std;
+            const cloned = std.clone();
+            const matName = (cloned.name || '').toLowerCase();
+            if (matName.includes('bark') || matName.includes('cap_')) {
+              cloned.color.set('#7a4b2a');
+              cloned.roughness = 0.88;
+            } else if (matName.includes('coconutskin')) {
+              cloned.color.set('#558b2f');
+              cloned.roughness = 0.58;
+            } else if (matName.includes('frondstem')) {
+              cloned.color.set('#3f6212');
+              cloned.roughness = 0.78;
+            } else if (matName.includes('leaflet_1')) {
+              cloned.color.set('#1e7e34');
+              cloned.roughness = 0.7;
+              cloned.side = THREE.DoubleSide;
+            } else if (matName.includes('leaflet_2')) {
+              cloned.color.set('#228b22');
+              cloned.roughness = 0.7;
+              cloned.side = THREE.DoubleSide;
+            } else if (matName.includes('leaflet_3')) {
+              cloned.color.set('#2e7d32');
+              cloned.roughness = 0.72;
+              cloned.side = THREE.DoubleSide;
+            } else if (matName.includes('leaflet') || matName.includes('clip')) {
+              cloned.color.set('#166534');
+              cloned.roughness = 0.72;
+              cloned.side = THREE.DoubleSide;
+            }
+            cloned.userData.__palmTinted = true;
+            cloned.needsUpdate = true;
+            return cloned;
+          };
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applyPalmTint)
+            : applyPalmTint(mesh.material);
+        } else if (tintMode === 'wood_brown' && mesh.material) {
+          const woodTex = getSharedWoodPlankTexture();
+          const applyWoodTint = (m: THREE.Material) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std || !std.color) return std;
+            if (std.userData?.__woodTinted) return std;
+            const cloned = std.clone();
+            cloned.color.set('#b88450');
+            if (woodTex) {
+              cloned.map = woodTex;
+            }
+            cloned.roughness = 0.86;
+            cloned.metalness = 0.03;
+            cloned.userData.__woodTinted = true;
+            cloned.needsUpdate = true;
+            return cloned;
+          };
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applyWoodTint)
+            : applyWoodTint(mesh.material);
+        } else if (tintMode === 'hoian_house' && mesh.material) {
+          const resolvedColor = tintColor || '#f2c14e';
+          const applyHoiAnTint = (m: THREE.Material) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std || !std.color) return std;
+            if (std.userData?.__hoiAnTinted === resolvedColor) return std;
+            const cloned = std.clone();
+            const matName = (cloned.name || '').toLowerCase();
+            // Clear flat yellow baked FBX map so each architectural part renders with crisp distinct colors
+            cloned.map = null;
+            if (matName.includes('rooftiles')) {
+              cloned.color.set('#8c3824'); // Ngói âm dương nâu đỏ cổ
+              cloned.roughness = 0.86;
+            } else if (matName.includes('roofbase')) {
+              cloned.color.set('#5c2a18'); // Diềm / khung mái gỗ nâu đậm
+              cloned.roughness = 0.85;
+            } else if (matName.includes('door')) {
+              cloned.color.set('#4e2712'); // Cửa gỗ & cửa chớp nâu gụ
+              cloned.roughness = 0.78;
+            } else if (matName.includes('railing') || matName.includes('clumn') || matName.includes('column')) {
+              cloned.color.set('#6b3b1e'); // Cột hiên & lan can gỗ ấm
+              cloned.roughness = 0.8;
+            } else if (matName.includes('base')) {
+              cloned.color.set('#948c7e'); // Nền bậc thềm đá xám cổ
+              cloned.roughness = 0.92;
+            } else {
+              // Tường nhà: mỗi căn một màu phố cổ riêng nổi bật
+              cloned.color.set(resolvedColor);
+              cloned.roughness = 0.88;
+            }
+            cloned.metalness = 0.03;
+            cloned.transparent = false;
+            cloned.opacity = 1.0;
+            cloned.userData.__hoiAnTinted = resolvedColor;
+            cloned.needsUpdate = true;
+            return cloned;
+          };
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applyHoiAnTint)
+            : applyHoiAnTint(mesh.material);
+        } else if (
+          (tintMode === 'sailboat_coral' || tintMode === 'sailboat_azure' || tintMode === 'sailboat_sunny') &&
+          mesh.material
+        ) {
+          const palette =
+            tintMode === 'sailboat_coral'
+              ? { mainSail: '#ffffff', accentSail: '#ef4444', hull: '#dc2626' }
+              : tintMode === 'sailboat_azure'
+                ? { mainSail: '#ffffff', accentSail: '#0284c7', hull: '#1d4ed8' }
+                : { mainSail: '#fffbeb', accentSail: '#f59e0b', hull: '#0d9488' };
+          const applySailboatTint = (m: THREE.Material) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std || !std.color) return std;
+            if (std.userData?.__sailboatTinted === tintMode) return std;
+            const matName = (std.name || '').toLowerCase();
+            const isMainSail = matName === 'dbl_group_001';
+            const isAccentSail = matName === 'dbl_group_002';
+            const isHullAccent = matName === 'dbl_cilnuevos_005' || matName === 'dbl_cilnuevos_006';
+            if (!isMainSail && !isAccentSail && !isHullAccent) return std;
+            const cloned = std.clone();
+            if (isMainSail) {
+              cloned.color.set(palette.mainSail);
+              cloned.roughness = 0.65;
+            } else if (isAccentSail) {
+              cloned.color.set(palette.accentSail);
+              cloned.roughness = 0.62;
+            } else {
+              cloned.color.set(palette.hull);
+              cloned.roughness = 0.45;
+            }
+            cloned.userData.__sailboatTinted = tintMode;
+            cloned.needsUpdate = true;
+            return cloned;
+          };
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applySailboatTint)
+            : applySailboatTint(mesh.material);
+        }
       }
       obj.matrixAutoUpdate = false;
       obj.updateMatrix();
     });
-  }, [group, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], disableShadows]);
+  }, [group, position[0], position[1], position[2], rotation[0], rotation[1], rotation[2], disableShadows, tintMode, tintColor]);
 
   if (!group) return null;
   return <primitive object={group} dispose={null} />;
@@ -257,12 +450,159 @@ const AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
   metalness: 0.08,
 });
 
+const BEACH_COURTYARD_PAD_MAT = new THREE.MeshStandardMaterial({
+  color: '#f1d6a7',
+  roughness: 0.92,
+  metalness: 0.0,
+});
+
+const BEACH_AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
+  color: '#eed09a',
+  roughness: 0.9,
+  metalness: 0.0,
+});
+
+const MEKONG_COURTYARD_PAD_MAT = new THREE.MeshStandardMaterial({
+  color: '#ecd88e',
+  roughness: 0.72,
+  metalness: 0.04,
+});
+
+const MEKONG_AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
+  color: '#e5cf82',
+  roughness: 0.72,
+  metalness: 0.04,
+});
+
 export interface V27VisualKitLayerProps {
   world: V28ExhibitionVersionDetail;
   playerX: number;
   playerZ: number;
   isOverview: boolean;
   onOpenDirectoryMap?: () => void;
+}
+
+function createDirectoryMonumentTexture(world: V28ExhibitionVersionDetail): THREE.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const w = 512;
+  const h = 640;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  // Deep navy digital kiosk background
+  const bg = ctx.createLinearGradient(0, 0, 0, h);
+  bg.addColorStop(0, '#0b192c');
+  bg.addColorStop(0.55, '#102542');
+  bg.addColorStop(1, '#091526');
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle glowing cyan frame border
+  ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(12, 12, w - 24, h - 24);
+
+  // Header pill badge
+  ctx.fillStyle = '#0ea5e9';
+  ctx.beginPath();
+  ctx.roundRect(110, 30, w - 220, 38, 19);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 18px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('🗺  BẢN ĐỒ TRIỂN LÃM', w / 2, 50);
+
+  // Main title
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '900 28px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText('CON ĐƯỜNG NÔNG SẢN', w / 2, 102);
+
+  // Subtitle stats
+  const zones = world.zones || [];
+  const boothCount = world.booths?.length ?? 0;
+  ctx.fillStyle = '#93c5fd';
+  ctx.font = '600 17px "Segoe UI", system-ui, sans-serif';
+  ctx.fillText(`${zones.length} Khu vực  •  ${boothCount} Gian hàng 3D`, w / 2, 134);
+
+  // Divider line
+  ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(34, 156);
+  ctx.lineTo(w - 34, 156);
+  ctx.stroke();
+
+  // Zone directory cards (2 columns, up to 8 zones)
+  const displayZones = zones.slice(0, 8);
+  const badgeColors = ['#0ea5e9', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#14b8a6', '#f97316', '#3b82f6'];
+  const cardW = 212;
+  const cardH = 74;
+  const startX = 34;
+  const startY = 178;
+  const gapX = 20;
+  const gapY = 16;
+
+  displayZones.forEach((z, idx) => {
+    const col = idx % 2;
+    const row = Math.floor(idx / 2);
+    const x = startX + col * (cardW + gapX);
+    const y = startY + row * (cardH + gapY);
+
+    ctx.fillStyle = 'rgba(30, 41, 59, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(x, y, cardW, cardH, 12);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+
+    // Zone code pill
+    ctx.fillStyle = badgeColors[idx % badgeColors.length];
+    ctx.beginPath();
+    ctx.roundRect(x + 12, y + 14, 44, 44, 10);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 22px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(z.code || String.fromCharCode(65 + idx), x + 34, y + 37);
+
+    // Zone name
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#f1f5f9';
+    ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    const rawName = (z.displayName || `Khu ${z.code}`).trim();
+    const label = rawName.length > 15 ? `${rawName.slice(0, 14)}…` : rawName;
+    ctx.fillText(label, x + 66, y + 30);
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 13px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`Khu ${z.code || ''}`, x + 66, y + 51);
+  });
+
+  // Bottom glowing CTA button
+  const btnY = h - 84;
+  const btnGrad = ctx.createLinearGradient(56, btnY, w - 56, btnY);
+  btnGrad.addColorStop(0, '#0284c7');
+  btnGrad.addColorStop(1, '#10b981');
+  ctx.fillStyle = btnGrad;
+  ctx.beginPath();
+  ctx.roundRect(56, btnY, w - 112, 50, 25);
+  ctx.fill();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = '800 19px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('👆 Bấm để mở Sơ đồ 2D', w / 2, btnY + 26);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 /**
@@ -275,6 +615,11 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
   ({ world, playerX, playerZ, isOverview, onOpenDirectoryMap }) => {
     const medallionTex = useMemo(() => createGrandExpoMedallionTexture(), []);
     useEffect(() => () => medallionTex.dispose(), [medallionTex]);
+    const directoryTex = useMemo(
+      () => createDirectoryMonumentTexture(world),
+      [world.zones, world.booths.length]
+    );
+    useEffect(() => () => { directoryTex?.dispose(); }, [directoryTex]);
 
     const welcomeZ = (world.welcomeAreaBounds.minZ + world.welcomeAreaBounds.maxZ) / 2;
     const clusters: V28ClusterSpec[] = world.clusters || [];
@@ -283,6 +628,24 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
     const entryCenterZ = (world.centralAvenueBounds.minZ + world.centralAvenueBounds.maxZ) / 2;
     const wingPropX = Math.min(18.5, Math.max(12.5, world.hallWidth / 2 - 5.2));
     const isSixBoothParity = clusters.length === 1 && world.booths.length === 6;
+    const isBeachTheme = world.environmentTheme === 'nha_trang_beach';
+    const isMekongTheme = world.environmentTheme === 'mekong_floating_market';
+    const useSeamlessGroundPaving =
+      world.environmentTheme === 'nguyen_hue_street' ||
+      world.environmentTheme === 'countryside_village' ||
+      world.environmentTheme === 'hoi_an_old_town' ||
+      world.environmentTheme === 'da_lat_highland' ||
+      world.environmentTheme === 'mekong_floating_market';
+    const avenueMat = isBeachTheme
+      ? BEACH_AVENUE_STRIP_MAT
+      : isMekongTheme
+        ? MEKONG_AVENUE_STRIP_MAT
+        : AVENUE_STRIP_MAT;
+    const courtyardMat = isBeachTheme
+      ? BEACH_COURTYARD_PAD_MAT
+      : isMekongTheme
+        ? MEKONG_COURTYARD_PAD_MAT
+        : COURTYARD_PAD_MAT;
 
     const envPlacements = useMemo(() => computeDynamicEnvPlacements(world), [world]);
 
@@ -294,18 +657,26 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
     const mountNorthStage = isOverview || Math.hypot(qX, northStageZ - qZ) <= 78;
 
     const visibleEnvPlacements = useMemo(() => {
+      if (isBeachTheme) return [];
       const maxDist = isOverview ? 64 : 46;
       return envPlacements.filter(
         (item) => Math.hypot(item.position[0] - qX, item.position[2] - qZ) <= maxDist
       );
-    }, [envPlacements, qX, qZ, isOverview]);
+    }, [envPlacements, qX, qZ, isOverview, isBeachTheme]);
 
     return (
       <group name="V27VisualKitHeritageLayer">
         {/* North-South Central Main Avenue Spine matching world.centralAvenueBounds */}
-        <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, entryCenterZ]} receiveShadow material={AVENUE_STRIP_MAT}>
-          <planeGeometry args={[avenueW - 0.6, entryLen]} />
-        </mesh>
+        {!useSeamlessGroundPaving && (
+          <mesh
+            rotation={[-Math.PI / 2, 0, 0]}
+            position={[0, 0.015, entryCenterZ]}
+            receiveShadow
+            material={avenueMat}
+          >
+            <planeGeometry args={[avenueW - 0.6, entryLen]} />
+          </mesh>
+        )}
         <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-avenueW / 2 + 0.35, 0.021, entryCenterZ]} material={CHAMPAGNE_MAT}>
           <planeGeometry args={[0.26, entryLen]} />
         </mesh>
@@ -333,10 +704,22 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
             }}
           >
             <V27PlazaGlb url="/models/plaza/v27_4/directory_monument_v27_4.glb" />
+            {directoryTex && (
+              <>
+                <mesh position={[0, 1.38, 0.205]}>
+                  <planeGeometry args={[1.62, 2.02]} />
+                  <meshBasicMaterial map={directoryTex} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 1.38, -0.205]} rotation={[0, Math.PI, 0]}>
+                  <planeGeometry args={[1.62, 2.02]} />
+                  <meshBasicMaterial map={directoryTex} toneMapped={false} />
+                </mesh>
+              </>
+            )}
           </group>
           <V27PlazaGlb url="/models/plaza/v27_4/mini_cafe_corner_v27_4.glb" position={[-wingPropX, 0, -0.4]} />
           <V27PlazaGlb url="/models/plaza/v27_4/rest_lounge_v27_4.glb" position={[wingPropX, 0, -0.4]} />
-          {!isSixBoothParity && (
+          {!isSixBoothParity && !isBeachTheme && (
             <>
               {/* Phase 5: Realistic tree & lush planter replacing geometric sphere placeholder */}
               <V27PlazaGlb
@@ -381,45 +764,29 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
           return (
             <group key={c.clusterId} position={[c.centerX, 0, c.centerZ]}>
               {/* Architectural Courtyard Pad + Champagne Perimeter Inlay */}
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]} receiveShadow material={COURTYARD_PAD_MAT}>
-                <planeGeometry args={[c.width - 1.5, c.depth - 1.5]} />
-              </mesh>
+              {!useSeamlessGroundPaving && (
+                <mesh
+                  rotation={[-Math.PI / 2, 0, 0]}
+                  position={[0, 0.012, 0]}
+                  receiveShadow
+                  material={courtyardMat}
+                >
+                  <planeGeometry args={[c.width - 1.5, c.depth - 1.5]} />
+                </mesh>
+              )}
               <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0]}>
                 <circleGeometry args={[5.4, 32]} />
                 <meshBasicMaterial map={medallionTex} transparent opacity={0.85} />
               </mesh>
 
-              {/* Deterministic V27.5 Heritage Centerpiece Variation (clear of all 6 booth approach & focus paths!) */}
-              {mountCenterpieceGlb && c.centerpieceKind === 'medallion_oasis' && (
-                <>
-                  <V27PlazaGlb url="/models/env/tree-gian.glb" position={[-6.8, 0, 1.2]} targetHeight={3.25} />
-                  <V27PlazaGlb
-                    url="/models/env/tree-gian.glb"
-                    position={[6.8, 0, 1.2]}
-                    rotation={[0, Math.PI, 0]}
-                    targetHeight={3.25}
-                  />
-                </>
-              )}
-              {mountCenterpieceGlb && c.centerpieceKind === 'landscape_lounge' && (
+              {/* Barista Mini Café Corner copied inside every zone's center circle */}
+              {mountCenterpieceGlb && (
                 <V27PlazaGlb
-                  url="/models/plaza/v27_5/landscape_lounge_v27_5.glb"
-                  position={[0, 0, 1.4]}
-                  rotation={[0, (c.variationSeed % 4) * (Math.PI / 2), 0]}
+                  url="/models/plaza/v27_4/mini_cafe_corner_v27_4.glb"
+                  position={[0, 0, 0]}
+                  rotation={[0, c.centerX < 0 ? Math.PI / 2 : -Math.PI / 2, 0]}
+                  disableShadows
                 />
-              )}
-              {mountCenterpieceGlb && c.centerpieceKind === 'interactive_corner' && (
-                <V27PlazaGlb
-                  url="/models/plaza/v27_5/interactive_expo_corner_v27_5.glb"
-                  position={[0, 0, 1.4]}
-                  rotation={[0, ((c.variationSeed % 2) === 0 ? 0 : Math.PI), 0]}
-                />
-              )}
-              {mountCenterpieceGlb && c.centerpieceKind === 'cafe_rest' && (
-                <>
-                  <V27PlazaGlb url="/models/plaza/v27_4/digital_totem_v27_4.glb" position={[-5.8, 0, 1.2]} rotation={[0, 0.35, 0]} />
-                  <V27PlazaGlb url="/models/plaza/v27_4/digital_totem_v27_4.glb" position={[5.8, 0, 1.2]} rotation={[0, -0.35, 0]} />
-                </>
               )}
             </group>
           );

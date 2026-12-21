@@ -429,4 +429,72 @@ export class V28ProductImageService {
 
     return { ok: false, sourceUrl: trimmed, errorCode: 'REDIRECT_ERROR', errorMessage: 'Lỗi chuyển hướng tải ảnh.' };
   }
+
+  /**
+   * Persist a base64 data URL (e.g. client-side background-removed PNG cutout) into durable product image storage.
+   */
+  public async saveDataUrlImage(
+    dataUrl: string,
+    sourceLabel = 'cutout-upload'
+  ): Promise<IngestedImageResult> {
+    const trimmed = String(dataUrl || '').trim();
+    const match = trimmed.match(/^data:(image\/(png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/);
+    if (!match) {
+      return {
+        ok: false,
+        sourceUrl: sourceLabel,
+        errorCode: 'INVALID_DATA_URL',
+        errorMessage: 'Định dạng ảnh upload không hợp lệ (chỉ hỗ trợ PNG, JPEG, WebP).',
+      };
+    }
+    const mimeType = match[1];
+    const ext = mimeType === 'image/png' ? 'png' : mimeType === 'image/webp' ? 'webp' : 'jpg';
+    const buffer = Buffer.from(match[3].replace(/\s+/g, ''), 'base64');
+    if (buffer.length === 0) {
+      return {
+        ok: false,
+        sourceUrl: sourceLabel,
+        errorCode: 'EMPTY_IMAGE',
+        errorMessage: 'Dữ liệu ảnh trống.',
+      };
+    }
+    if (buffer.length > MAX_PRODUCT_IMAGE_BYTES) {
+      return {
+        ok: false,
+        sourceUrl: sourceLabel,
+        errorCode: 'IMAGE_TOO_LARGE',
+        errorMessage: 'Ảnh vượt quá giới hạn dung lượng cho phép.',
+      };
+    }
+
+    const sha256 = crypto.createHash('sha256').update(buffer).digest('hex');
+    const filename = `${sha256.slice(0, 16)}.${ext}`;
+    try {
+      const putRes = await this.store.put({
+        filename,
+        mimeType,
+        data: buffer,
+        bytes: buffer.length,
+        sha256,
+        sourceUrl: sourceLabel,
+      });
+      return {
+        ok: true,
+        storedUrl: `/api/v28/product-images/${filename}`,
+        filename,
+        mimeType,
+        bytes: buffer.length,
+        deduplicated: putRes.deduplicated,
+        sourceUrl: sourceLabel,
+      };
+    } catch (err) {
+      const msg = (err as Error).message || '';
+      return {
+        ok: false,
+        sourceUrl: sourceLabel,
+        errorCode: msg === 'STORAGE_QUOTA_EXCEEDED' ? 'STORAGE_QUOTA_EXCEEDED' : 'STORAGE_ERROR',
+        errorMessage: `Lỗi lưu ảnh sản phẩm: ${msg}`,
+      };
+    }
+  }
 }

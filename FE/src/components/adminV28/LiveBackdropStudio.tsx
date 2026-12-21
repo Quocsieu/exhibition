@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { v28Api } from '../../services/v28Api';
 import { API_BASE_URL } from '../../config/apiConfig';
-import { LiveVideoLoopManager } from './LiveVideoLoopManager';
 import { McAvatarSetupCard } from './McAvatarSetupCard';
 
 export const LiveBackdropStudio: React.FC<{
   boothId: string;
-}> = ({ boothId }) => {
+  showMcCard?: boolean;
+}> = ({ boothId, showMcCard = true }) => {
   const [livePlatform, setLivePlatform] = useState<'off' | 'facebook' | 'tiktok' | 'hls' | 'ai_247'>('off');
   const [liveStatus, setLiveStatus] = useState<'off' | 'scheduled' | 'live'>('off');
   const [liveTitle, setLiveTitle] = useState('');
@@ -15,6 +15,7 @@ export const LiveBackdropStudio: React.FC<{
   const [facebookUrl, setFacebookUrl] = useState('');
   const [zaloPhone, setZaloPhone] = useState('');
   const [templateStyle, setTemplateStyle] = useState<'agri_green' | 'ocop_gold' | 'tech_blue'>('agri_green');
+  const [useAutoBackdrop, setUseAutoBackdrop] = useState(true);
   const [campaignTitle, setCampaignTitle] = useState('MEGA LIVE · TRIỂN LÃM SỐ');
   const [shopName, setShopName] = useState('');
   const [scheduleText, setScheduleText] = useState('');
@@ -304,116 +305,64 @@ export const LiveBackdropStudio: React.FC<{
         </label>
       </div>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Mẫu giao diện Backdrop
-          <select
-            value={templateStyle}
-            onChange={(e) => setTemplateStyle(e.target.value as typeof templateStyle)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          >
-            <option value="agri_green">Nông sản Xanh (Megalive)</option>
-            <option value="ocop_gold">Hội chợ OCOP Vàng-Xanh</option>
-            <option value="tech_blue">Công nghệ / Doanh nghiệp</option>
-          </select>
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Tên chương trình (Dòng trên)
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: '#334155', cursor: 'pointer' }}>
           <input
-            value={campaignTitle}
-            onChange={(e) => setCampaignTitle(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            type="checkbox"
+            checked={useAutoBackdrop}
+            onChange={(e) => setUseAutoBackdrop(e.target.checked)}
           />
+          Tự tạo phông nền từ thông tin gian hàng (dùng khi chưa tải ảnh nền riêng — mã QR luôn tự bật)
         </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Tên Shop trên Backdrop
-          <input
-            value={shopName}
-            onChange={(e) => setShopName(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Thời gian / Lịch phát
-          <input
-            value={scheduleText}
-            onChange={(e) => setScheduleText(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Hotline / Zalo
-          <input
-            value={hotline}
-            onChange={(e) => setHotline(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Website hiển thị
-          <input
-            value={websiteText}
-            onChange={(e) => setWebsiteText(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
+        {!useAutoBackdrop && (
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Tên chương trình (Dòng trên)
+              <input
+                value={campaignTitle}
+                onChange={(e) => setCampaignTitle(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Tên Shop trên Backdrop
+              <input
+                value={shopName}
+                onChange={(e) => setShopName(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Thời gian / Lịch phát
+              <input
+                value={scheduleText}
+                onChange={(e) => setScheduleText(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Hotline / Zalo
+              <input
+                value={hotline}
+                onChange={(e) => setHotline(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+              Website hiển thị
+              <input
+                value={websiteText}
+                onChange={(e) => setWebsiteText(e.target.value)}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+              />
+            </label>
+          </div>
+        )}
       </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-          <span style={{ fontSize: 12, fontWeight: 600 }}>Dải bảng giá khuyến mãi (tối đa 4 tag trên cùng)</span>
-          {promoTags.length < 4 && (
-            <button
-              type="button"
-              className="v28-btn v28-btn--secondary"
-              onClick={() => setPromoTags([...promoTags, { label: 'Sản phẩm mới', price: '199k' }])}
-            >
-              + Thêm tag giá
-            </button>
-          )}
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 8 }}>
-          {promoTags.map((t, idx) => (
-            <div key={idx} style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                value={t.label}
-                placeholder="Tên SP"
-                onChange={(e) => {
-                  const next = [...promoTags];
-                  next[idx] = { ...next[idx], label: e.target.value };
-                  setPromoTags(next);
-                }}
-                style={{ flex: 1, padding: '6px 8px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12 }}
-              />
-              <input
-                value={t.price}
-                placeholder="Giá"
-                onChange={(e) => {
-                  const next = [...promoTags];
-                  next[idx] = { ...next[idx], price: e.target.value };
-                  setPromoTags(next);
-                }}
-                style={{ width: 78, padding: '6px 8px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12 }}
-              />
-              <button
-                type="button"
-                onClick={() => setPromoTags(promoTags.filter((_, i) => i !== idx))}
-                style={{ border: 'none', background: 'transparent', color: '#dc2626', cursor: 'pointer', fontWeight: 700 }}
-              >
-                ×
-              </button>
-            </div>
-          ))}
-        </div>
-      </div>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
-        <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12 }}>
-          <input type="checkbox" checked={showQr} onChange={(e) => setShowQr(e.target.checked)} />
-          Hiển thị mã QR dẫn về gian hàng 3D
-        </label>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center' }}>
         <button type="submit" disabled={saving} className="v28-btn v28-btn--primary">
-          {saving ? 'Đang lưu & Render...' : 'Lưu & Tạo ảnh Backdrop'}
+          {saving ? 'Đang lưu...' : 'Lưu cài đặt Livestream & Phông nền'}
         </button>
       </div>
 
@@ -428,8 +377,7 @@ export const LiveBackdropStudio: React.FC<{
         </div>
       )}
 
-      <LiveVideoLoopManager boothId={boothId} />
-      <McAvatarSetupCard boothId={boothId} />
+      {showMcCard && <McAvatarSetupCard boothId={boothId} />}
     </form>
   );
 };

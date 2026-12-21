@@ -95,7 +95,24 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>('');
   const [cameraMode, setCameraMode] = useState<V28CameraMode>('explore');
+  const [firstPersonMode, setFirstPersonMode] = useState<boolean>(false);
   const previousExteriorModeRef = useRef<'overview' | 'explore'>('explore');
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+      if (e.key === 'v' || e.key === 'V') {
+        setFirstPersonMode((prev) => {
+          const next = !prev;
+          if (next) setCameraMode('explore');
+          return next;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
   const [focusedBooth, setFocusedBooth] = useState<V28BoothPlacementView | null>(null);
   const [boothPageIndex, setBoothPageIndex] = useState<number>(0);
   const [guidedTargetBooth, setGuidedTargetBooth] = useState<V28BoothPlacementView | null>(null);
@@ -1307,6 +1324,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setSelectedProduct(null);
     setNpcChatOpen(false);
     setCameraMode('focus');
+    // Auto-start 24/7 AI MC live broadcast when visitor enters/focuses a booth
+    if (
+      npcSession.activeBoothId !== booth.boothId ||
+      npcSession.sessionState === 'IDLE' ||
+      npcSession.sessionState === 'COMPLETED'
+    ) {
+      npcSession.handleNpcClick(booth);
+    }
   }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages]);
 
   const handleSelectProduct = useCallback(
@@ -1496,6 +1521,17 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     [cameraMode, moveAvatarToBoothIfFar, npcSession]
   );
 
+  // Continuous 24/7 loop while visitor remains focused on a booth
+  useEffect(() => {
+    if (cameraMode !== 'focus' || !focusedBooth || npcChatOpen) return;
+    if (npcSession.activeBoothId !== focusedBooth.boothId) return;
+    if (npcSession.sessionState !== 'COMPLETED') return;
+    const timer = window.setTimeout(() => {
+      npcSession.handleNpcClick(focusedBooth);
+    }, 600);
+    return () => window.clearTimeout(timer);
+  }, [cameraMode, focusedBooth, npcChatOpen, npcSession]);
+
   const handleOpenDirectoryMap = useCallback(() => {
     setDirectoryOpenNonce((n) => n + 1);
   }, []);
@@ -1512,12 +1548,13 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   );
 
   const roofBoundsRef = world?.roofBounds;
+  const envThemeRef = world?.environmentTheme || 'indoor_hall';
   const renderExpoRoof = useCallback(
     ({ cameraMode: cm, isMobilePortrait: mp }: { cameraMode: V28CameraMode; isMobilePortrait: boolean }) =>
-      roofBoundsRef && (world?.environmentTheme || 'indoor_hall') === 'indoor_hall'
+      roofBoundsRef && envThemeRef === 'indoor_hall'
         ? <ParametricExpoRoof roofBounds={roofBoundsRef} cameraMode={cm} isMobilePortrait={mp} />
         : null,
-    [roofBoundsRef]
+    [roofBoundsRef, envThemeRef]
   );
 
   if (loading) {
@@ -1588,6 +1625,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       <DynamicExhibitionScene
         world={world}
         cameraMode={cameraMode}
+        firstPersonMode={firstPersonMode}
         focusedBooth={focusedBooth}
         paginatedBooth={boothPaginationState?.pageBooth ?? null}
         playerTarget={playerTarget}
@@ -1608,6 +1646,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         isNpcSpeaking={npcSession.sessionState === 'SPEAKING' || npcSession.sessionState === 'LOADING'}
         npcSessionState={npcSession.sessionState}
         activeNpcBoothId={npcSession.activeBoothId}
+        activeLipSyncVideoUrl={npcSession.activeLipSyncVideoUrl}
         highlightedProduct={npcSession.highlightedProduct}
         guidedRoute={guidedRoute}
         activeNavWaypoints={activeNavWaypoints}
@@ -1694,6 +1733,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         onUpdateVisitorProfile={handleUpdateVisitorProfile}
         onlineCount={onlineCount}
         overflowVisitorCount={overflowCount}
+        firstPersonMode={firstPersonMode}
+        onToggleFirstPerson={() => {
+          setFirstPersonMode((prev) => {
+            const next = !prev;
+            if (next) setCameraMode('explore');
+            return next;
+          });
+        }}
         onChangeCameraMode={(mode) => {
           if (mode === 'overview' || mode === 'explore') {
             previousExteriorModeRef.current = mode;

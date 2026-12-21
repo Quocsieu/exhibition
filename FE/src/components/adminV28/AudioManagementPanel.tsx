@@ -8,6 +8,7 @@ import {
   type V28NeutralVoiceProfileId,
   type V28VoiceApprovalRecord,
 } from '../../services/v28Api';
+import { LipSyncGeneratorCard } from './LipSyncGeneratorCard';
 
 const FALLBACK_VOICE_PROFILES: V28NeutralVoiceProfile[] = [
   {
@@ -571,6 +572,9 @@ export const AudioManagementPanel: React.FC<AudioManagementPanelProps> = () => {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+      {/* Lip-Sync 1:1 (Cách 1 — fal.ai MuseTalk / LatentSync) */}
+      <LipSyncGeneratorCard />
+
       {/* Clean Header Summary */}
       <div
         style={{

@@ -13,6 +13,7 @@ export interface AvatarProps {
   state?: 'idle' | 'walk';
   liveTransform?: () => {
     x: number;
+    y?: number;
     z: number;
     rotationY: number;
     state: 'idle' | 'walk';
@@ -37,18 +38,19 @@ const ANKLE_CUFF_GEOM = new THREE.TorusGeometry(0.074, 0.016, 8, 16);
 const SHOE_COLLAR_GEOM = new THREE.CylinderGeometry(0.068, 0.076, 0.05, 14);
 const SHOE_UPPER_GEOM = new THREE.CapsuleGeometry(0.078, 0.12, 8, 14);
 const SHOE_STRIPE_GEOM = new THREE.BoxGeometry(0.164, 0.032, 0.11);
-const SHOE_SOLE_GEOM = new THREE.BoxGeometry(0.168, 0.044, 0.265);
+const SHOE_SOLE_GEOM = new THREE.CapsuleGeometry(0.086, 0.13, 8, 14);
 
-// Pelvis, Belt & Tailored Smart-Casual Jacket Torso
+// Pelvis, Belt & Youthful Rounded Hoodie Torso (zero z-fighting / zero clipping)
 const PELVIS_GEOM = new THREE.CylinderGeometry(0.205, 0.19, 0.14, 20);
 const BELT_GEOM = new THREE.CylinderGeometry(0.21, 0.21, 0.042, 20);
 const BUCKLE_GEOM = new THREE.BoxGeometry(0.065, 0.048, 0.024);
-const INNER_TEE_GEOM = new THREE.CylinderGeometry(0.195, 0.185, 0.48, 20);
-const TORSO_BODY_GEOM = new THREE.CylinderGeometry(0.232, 0.205, 0.48, 24);
-const SHOULDER_YOKE_GEOM = new THREE.CapsuleGeometry(0.122, 0.3, 10, 18);
-const LAPEL_PANEL_GEOM = new THREE.CapsuleGeometry(0.036, 0.42, 6, 12);
-const COLLAR_GEOM = new THREE.TorusGeometry(0.125, 0.036, 10, 22, Math.PI * 1.4);
-const HEM_GEOM = new THREE.TorusGeometry(0.202, 0.024, 8, 22);
+const TORSO_BODY_GEOM = new THREE.CapsuleGeometry(0.215, 0.23, 12, 24);
+const SHOULDER_JOINT_GEOM = new THREE.SphereGeometry(0.074, 14, 14);
+const HOODIE_POCKET_GEOM = new THREE.CapsuleGeometry(0.058, 0.145, 8, 14);
+const COLLAR_GEOM = new THREE.TorusGeometry(0.105, 0.028, 10, 24);
+const HEM_GEOM = new THREE.TorusGeometry(0.192, 0.026, 10, 24);
+const HOODIE_STRING_GEOM = new THREE.CapsuleGeometry(0.008, 0.085, 4, 8);
+const CHEST_BADGE_GEOM = new THREE.BoxGeometry(0.052, 0.03, 0.012);
 
 // Expo VIP Lanyard, ID Badge & Compact Designer Daypack
 const LANYARD_STRAP_GEOM = new THREE.BoxGeometry(0.018, 0.23, 0.012);
@@ -236,6 +238,8 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
     const rightLegPivotRef = useRef<THREE.Group>(null);
     const leftArmPivotRef = useRef<THREE.Group>(null);
     const rightArmPivotRef = useRef<THREE.Group>(null);
+    const leftEyeRef = useRef<THREE.Mesh>(null);
+    const rightEyeRef = useRef<THREE.Mesh>(null);
     const contactShadowRef = useRef<THREE.Mesh>(null);
     const nametagGroupRef = useRef<THREE.Group>(null);
     const nametagMatRef = useRef<THREE.MeshBasicMaterial>(null);
@@ -283,6 +287,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
 
       const live = liveTransform?.();
       const nextX = live ? live.x : position[0];
+      const nextY = live?.y ?? 0;
       const nextZ = live ? live.z : position[2];
       const nextRotY = live ? live.rotationY : rotationY;
       const nextState = live ? live.state : state;
@@ -307,7 +312,21 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
       groupRef.current.rotation.y += diff * Math.min(1, delta * 16);
 
       const t = clock.getElapsedTime();
-      if (nextState === 'walk') {
+      const isAirborne = nextY > 0.02;
+      if (isAirborne) {
+        if (bodyRef.current) {
+          bodyRef.current.position.y = nextY;
+          bodyRef.current.rotation.x = THREE.MathUtils.lerp(bodyRef.current.rotation.x, -0.06, 0.25);
+        }
+        if (leftLegPivotRef.current) leftLegPivotRef.current.rotation.x = THREE.MathUtils.lerp(leftLegPivotRef.current.rotation.x, 0.35, 0.25);
+        if (rightLegPivotRef.current) rightLegPivotRef.current.rotation.x = THREE.MathUtils.lerp(rightLegPivotRef.current.rotation.x, -0.25, 0.25);
+        if (leftArmPivotRef.current) leftArmPivotRef.current.rotation.x = THREE.MathUtils.lerp(leftArmPivotRef.current.rotation.x, -0.55, 0.25);
+        if (rightArmPivotRef.current) rightArmPivotRef.current.rotation.x = THREE.MathUtils.lerp(rightArmPivotRef.current.rotation.x, -0.55, 0.25);
+        if (contactShadowRef.current) {
+          const shadowScale = Math.max(0.45, 1 - nextY * 0.48);
+          contactShadowRef.current.scale.set(shadowScale, shadowScale, 1);
+        }
+      } else if (nextState === 'walk') {
         const cycle = t * 11.2;
         const swing = Math.sin(cycle) * 0.58;
         const bounce = Math.abs(Math.sin(cycle)) * 0.068;
@@ -395,6 +414,12 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
         nametagGroupRef.current.scale.setScalar(visual.scale);
         nametagMatRef.current.opacity = visual.opacity;
       }
+
+      // Friendly natural eye blink every ~3.8s
+      const blinkPhase = t % 3.8;
+      const eyeScaleY = blinkPhase > 3.64 && blinkPhase < 3.76 ? 0.14 : 1.15;
+      if (leftEyeRef.current) leftEyeRef.current.scale.y = eyeScaleY;
+      if (rightEyeRef.current) rightEyeRef.current.scale.y = eyeScaleY;
     });
 
     return (
@@ -449,7 +474,13 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
               material={SHOE_MAT}
             />
             <mesh position={[0, -0.52, 0.03]} geometry={SHOE_STRIPE_GEOM} material={outfitMat} />
-            <mesh position={[0, -0.575, 0.035]} geometry={SHOE_SOLE_GEOM} material={SOLE_MAT} />
+            <mesh
+              position={[0, -0.568, 0.035]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[1.02, 1.0, 0.44]}
+              geometry={SHOE_SOLE_GEOM}
+              material={SOLE_MAT}
+            />
           </group>
 
           {/* Right Leg Pivot */}
@@ -470,7 +501,13 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
               material={SHOE_MAT}
             />
             <mesh position={[0, -0.52, 0.03]} geometry={SHOE_STRIPE_GEOM} material={outfitMat} />
-            <mesh position={[0, -0.575, 0.035]} geometry={SHOE_SOLE_GEOM} material={SOLE_MAT} />
+            <mesh
+              position={[0, -0.568, 0.035]}
+              rotation={[Math.PI / 2, 0, 0]}
+              scale={[1.02, 1.0, 0.44]}
+              geometry={SHOE_SOLE_GEOM}
+              material={SOLE_MAT}
+            />
           </group>
 
           {/* Pelvis & Tailored Leather Belt */}
@@ -488,116 +525,103 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
           />
           <mesh position={[0, 0.685, 0.162]} geometry={BUCKLE_GEOM} material={BUCKLE_METAL_MAT} />
 
-          {/* Smart-Casual Exhibition Jacket & Inner Knit Tee (Primary Shadow Caster 1/2) */}
+          {/* Youthful Dynamic-Color Chibi Hoodie (zero clipping / zero z-fighting) */}
           <mesh
-            position={[0, 0.935, 0.026]}
-            scale={[0.62, 1.005, 0.82]}
-            geometry={INNER_TEE_GEOM}
-            material={WHITE_SHIRT_MAT}
-          />
-          <mesh
-            position={[0, 0.93, -0.008]}
-            scale={[1.08, 1, 0.78]}
+            position={[0, 0.94, 0]}
+            scale={[1.08, 1, 0.84]}
             castShadow
             geometry={TORSO_BODY_GEOM}
             material={outfitMat}
           />
+          {/* Crisp White Ribbed Collar & Hem */}
           <mesh
-            position={[0, 1.11, -0.005]}
-            rotation={[0, 0, Math.PI / 2]}
-            scale={[1, 1, 0.88]}
-            castShadow
-            geometry={SHOULDER_YOKE_GEOM}
-            material={outfitMat}
-          />
-          <mesh
-            position={[-0.105, 0.93, 0.148]}
-            geometry={LAPEL_PANEL_GEOM}
-            material={outfitMat}
-          />
-          <mesh
-            position={[0.105, 0.93, 0.148]}
-            geometry={LAPEL_PANEL_GEOM}
-            material={outfitMat}
-          />
-          <mesh
-            position={[0, 1.185, -0.005]}
-            rotation={[Math.PI / 2 + 0.18, 0, Math.PI * 0.8]}
+            position={[0, 1.20, 0]}
+            rotation={[Math.PI / 2 + 0.08, 0, 0]}
+            scale={[1.05, 0.96, 1]}
             geometry={COLLAR_GEOM}
-            material={outfitMat}
+            material={WHITE_SHIRT_MAT}
           />
           <mesh
-            position={[0, 0.7, -0.008]}
+            position={[0, 0.72, 0]}
             rotation={[Math.PI / 2, 0, 0]}
-            scale={[1.08, 0.78, 1]}
+            scale={[1.08, 0.86, 1]}
             geometry={HEM_GEOM}
+            material={WHITE_SHIRT_MAT}
+          />
+          {/* Hoodie Drawstrings attached neatly to collar */}
+          <mesh
+            position={[-0.042, 1.125, 0.184]}
+            rotation={[0.08, 0, 0.05]}
+            geometry={HOODIE_STRING_GEOM}
+            material={WHITE_SHIRT_MAT}
+          />
+          <mesh
+            position={[0.042, 1.125, 0.184]}
+            rotation={[0.08, 0, -0.05]}
+            geometry={HOODIE_STRING_GEOM}
+            material={WHITE_SHIRT_MAT}
+          />
+          {/* Cute Rounded Front Kangaroo Pocket */}
+          <mesh
+            position={[0, 0.81, 0.165]}
+            rotation={[0, 0, Math.PI / 2]}
+            scale={[0.82, 1, 0.42]}
+            geometry={HOODIE_POCKET_GEOM}
             material={outfitMat}
           />
-
-          {/* Expo VIP Lanyard & Badge on Front Chest */}
+          {/* Subtle White Chest Emblem Patch */}
           <mesh
-            position={[-0.034, 1.06, 0.156]}
-            rotation={[0, 0, -0.24]}
-            geometry={LANYARD_STRAP_GEOM}
-            material={TROUSER_MAT}
+            position={[0.09, 1.05, 0.178]}
+            geometry={CHEST_BADGE_GEOM}
+            material={WHITE_SHIRT_MAT}
           />
-          <mesh
-            position={[0.034, 1.06, 0.156]}
-            rotation={[0, 0, 0.24]}
-            geometry={LANYARD_STRAP_GEOM}
-            material={TROUSER_MAT}
-          />
-          <mesh
-            position={[0, 0.91, 0.165]}
-            geometry={BADGE_HOLDER_GEOM}
-            material={BUCKLE_METAL_MAT}
-          />
-          <mesh position={[0, 0.905, 0.174]} geometry={BADGE_PASS_GEOM} material={CYAN_BASIC_MAT} />
 
           {/* Compact Rounded Designer Daypack */}
           <mesh
-            position={[0, 0.93, -0.195]}
+            position={[0, 0.93, -0.205]}
             scale={[1.05, 1, 0.62]}
             geometry={DAYPACK_BODY_GEOM}
             material={DAYPACK_MAT}
           />
           <mesh
-            position={[0, 0.85, -0.245]}
+            position={[0, 0.85, -0.255]}
             geometry={DAYPACK_POCKET_GEOM}
             material={BELT_LEATHER_MAT}
           />
-          <mesh position={[0, 0.98, -0.258]} geometry={DAYPACK_TAB_GEOM} material={CYAN_BASIC_MAT} />
+          <mesh position={[0, 0.98, -0.268]} geometry={DAYPACK_TAB_GEOM} material={outfitMat} />
 
-          {/* Left Arm Pivot */}
-          <group ref={leftArmPivotRef} position={[-0.295, 1.11, 0]} rotation={[0, 0, 0.06]}>
-            <mesh position={[0, -0.11, 0]} geometry={UPPER_ARM_GEOM} material={outfitMat} />
+          {/* Left Arm Pivot (swung cleanly OUTWARD -Z, tucked smooth shoulder) */}
+          <group ref={leftArmPivotRef} position={[-0.228, 1.08, 0]} rotation={[0, 0, -0.14]}>
+            <mesh position={[0.015, 0.0, 0]} geometry={SHOULDER_JOINT_GEOM} material={outfitMat} />
+            <mesh position={[0, -0.105, 0]} geometry={UPPER_ARM_GEOM} material={outfitMat} />
             <mesh
-              position={[0, -0.21, 0]}
+              position={[0, -0.205, 0]}
               rotation={[Math.PI / 2, 0, 0]}
               geometry={SLEEVE_CUFF_GEOM}
               material={WHITE_SHIRT_MAT}
             />
-            <mesh position={[0, -0.29, 0.01]} geometry={FOREARM_GEOM} material={SKIN_MAT} />
+            <mesh position={[0, -0.285, 0.01]} geometry={FOREARM_GEOM} material={SKIN_MAT} />
             <mesh
-              position={[0, -0.39, 0.015]}
+              position={[0, -0.385, 0.015]}
               scale={[0.85, 1.08, 0.95]}
               geometry={HAND_GEOM}
               material={SKIN_MAT}
             />
           </group>
 
-          {/* Right Arm Pivot */}
-          <group ref={rightArmPivotRef} position={[0.295, 1.11, 0]} rotation={[0, 0, -0.06]}>
-            <mesh position={[0, -0.11, 0]} geometry={UPPER_ARM_GEOM} material={outfitMat} />
+          {/* Right Arm Pivot (swung cleanly OUTWARD +Z, tucked smooth shoulder) */}
+          <group ref={rightArmPivotRef} position={[0.228, 1.08, 0]} rotation={[0, 0, 0.14]}>
+            <mesh position={[-0.015, 0.0, 0]} geometry={SHOULDER_JOINT_GEOM} material={outfitMat} />
+            <mesh position={[0, -0.105, 0]} geometry={UPPER_ARM_GEOM} material={outfitMat} />
             <mesh
-              position={[0, -0.21, 0]}
+              position={[0, -0.205, 0]}
               rotation={[Math.PI / 2, 0, 0]}
               geometry={SLEEVE_CUFF_GEOM}
               material={WHITE_SHIRT_MAT}
             />
-            <mesh position={[0, -0.29, 0.01]} geometry={FOREARM_GEOM} material={SKIN_MAT} />
+            <mesh position={[0, -0.285, 0.01]} geometry={FOREARM_GEOM} material={SKIN_MAT} />
             <mesh
-              position={[0, -0.39, 0.015]}
+              position={[0, -0.385, 0.015]}
               scale={[0.85, 1.08, 0.95]}
               geometry={HAND_GEOM}
               material={SKIN_MAT}
@@ -629,16 +653,18 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
               material={SKIN_MAT}
             />
 
-            {/* Expressive Friendly Eyes & Catchlights */}
+            {/* Expressive Friendly Eyes & Catchlights (auto-blinking) */}
             <mesh
+              ref={leftEyeRef}
               position={[-0.078, 0.018, 0.218]}
-              scale={[0.9, 1.15, 0.6]}
+              scale={[0.92, 1.15, 0.6]}
               geometry={EYE_GEOM}
               material={EYE_DARK_MAT}
             />
             <mesh
+              ref={rightEyeRef}
               position={[0.078, 0.018, 0.218]}
-              scale={[0.9, 1.15, 0.6]}
+              scale={[0.92, 1.15, 0.6]}
               geometry={EYE_GEOM}
               material={EYE_DARK_MAT}
             />
@@ -653,16 +679,16 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
               material={WHITE_BASIC_MAT}
             />
 
-            {/* Soft Eyebrows */}
+            {/* Friendly Soft Eyebrows (gentle welcoming arch) */}
             <mesh
-              position={[-0.078, 0.068, 0.216]}
-              rotation={[0, -0.15, Math.PI / 2 - 0.08]}
+              position={[-0.078, 0.076, 0.216]}
+              rotation={[0, -0.15, Math.PI / 2 + 0.06]}
               geometry={BROW_GEOM}
               material={HAIR_MAT}
             />
             <mesh
-              position={[0.078, 0.068, 0.216]}
-              rotation={[0, 0.15, Math.PI / 2 + 0.08]}
+              position={[0.078, 0.076, 0.216]}
+              rotation={[0, 0.15, Math.PI / 2 - 0.06]}
               geometry={BROW_GEOM}
               material={HAIR_MAT}
             />

@@ -33,7 +33,7 @@ interface BoothLiveRoomPageProps {
 function resolveAssetUrl(raw: string): string {
   if (!raw) return '';
   if (raw.includes('portrait-3d0baa65-4.jpg')) return '/mc/mc-female-portrait.jpg';
-  if (raw.includes('vid-15f57211-a.mp4')) return '/mc/mc-female-talking.mp4';
+  if (raw.includes('vid-15f57211-a.mp4') || raw.includes('vid-4f73d6c3-1.mp4')) return '/mc/mc-female-talking.mp4';
   if (raw.startsWith('/mc/')) return raw;
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
     return raw;
@@ -122,6 +122,66 @@ function HlsVideoPlayer({
   );
 }
 
+const LIVE_MC_VOICE_OPEN_THRESHOLD = 0.055;
+const LIVE_MC_VOICE_CLOSE_THRESHOLD = 0.032;
+const LIVE_MC_SILENCE_HOLD_SEC = 0.12;
+const LIVE_MC_NO_ANALYSER_FALLBACK_SEC = 0.65;
+const LIVE_MC_TALK_RATE_MIN = 0.56;
+const LIVE_MC_TALK_RATE_MAX = 0.78;
+const LIVE_MC_TALK_RATE_FALLBACK = 0.64;
+
+let liveAnalyserCtx: AudioContext | null = null;
+let liveAnalyserNode: AnalyserNode | null = null;
+let liveAnalyserBuf: Uint8Array<ArrayBuffer> | null = null;
+let liveAnalyserAudioEl: HTMLAudioElement | null = null;
+
+function attachLiveAudioAnalyser(audio: HTMLAudioElement): void {
+  if (typeof window === 'undefined') return;
+  const w = window as unknown as { AudioContext?: typeof AudioContext; webkitAudioContext?: typeof AudioContext };
+  const Ctor = w.AudioContext || w.webkitAudioContext;
+  if (!Ctor) return;
+  try {
+    if (!liveAnalyserCtx || liveAnalyserCtx.state === 'closed') {
+      liveAnalyserCtx = new Ctor();
+    }
+    if (liveAnalyserCtx.state === 'suspended') {
+      void liveAnalyserCtx.resume().catch(() => {});
+    }
+    if (!liveAnalyserNode) {
+      liveAnalyserNode = liveAnalyserCtx.createAnalyser();
+      liveAnalyserNode.fftSize = 256;
+      liveAnalyserNode.smoothingTimeConstant = 0.65;
+      liveAnalyserNode.connect(liveAnalyserCtx.destination);
+      liveAnalyserBuf = new Uint8Array(new ArrayBuffer(liveAnalyserNode.frequencyBinCount));
+    }
+    const source = liveAnalyserCtx.createMediaElementSource(audio);
+    source.connect(liveAnalyserNode);
+    liveAnalyserAudioEl = audio;
+  } catch {
+    liveAnalyserAudioEl = null;
+  }
+}
+
+function readLiveAudioAmplitude(): { active: boolean; amplitude: number } {
+  const audio = liveAnalyserAudioEl;
+  if (!audio || audio.paused || audio.ended || audio.muted || !liveAnalyserNode || !liveAnalyserBuf) {
+    return { active: false, amplitude: 0 };
+  }
+  try {
+    liveAnalyserNode.getByteTimeDomainData(liveAnalyserBuf);
+    let sumSq = 0;
+    const len = liveAnalyserBuf.length;
+    for (let i = 0; i < len; i += 1) {
+      const norm = (liveAnalyserBuf[i] - 128) / 128;
+      sumSq += norm * norm;
+    }
+    const rms = Math.sqrt(sumSq / len);
+    return { active: true, amplitude: Math.min(1, rms * 3.8) };
+  } catch {
+    return { active: false, amplitude: 0 };
+  }
+}
+
 function HumanAvatarStage({
   idleUrl,
   talkingUrl,
@@ -138,6 +198,7 @@ function HumanAvatarStage({
   fitContain?: boolean;
 }) {
   const talkingVideoRef = useRef<HTMLVideoElement | null>(null);
+  const [mouthActive, setMouthActive] = useState(false);
   const hasDistinctIdle = Boolean(idleUrl && idleUrl !== talkingUrl);
   const resolvedIdle = hasDistinctIdle ? resolveAssetUrl(idleUrl) : '';
   const resolvedTalking = resolveAssetUrl(talkingUrl || idleUrl);
@@ -147,17 +208,94 @@ function HumanAvatarStage({
   useEffect(() => {
     const vid = talkingVideoRef.current;
     if (!vid) return;
-    if (isTalking) {
-      vid.playbackRate = 1.04;
-      vid.play().catch(() => {});
-    } else {
+    if (!isTalking) {
+      setMouthActive(false);
       vid.pause();
       try {
         vid.currentTime = 0;
       } catch {
         // ignore seek error before metadata loads
       }
+      return;
     }
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let smoothedAmp = 0;
+    let voiceActive = false;
+    let silenceTimer = 0;
+    let noAnalyserTimer = 0;
+    let lastRenderedActive = false;
+
+    const tick = (now: number) => {
+      const delta = Math.min(Math.max((now - lastTs) / 1000, 0.001), 0.1);
+      lastTs = now;
+      const sample = readLiveAudioAmplitude();
+
+      if (sample.active) {
+        noAnalyserTimer = 0;
+        const smoothRate = sample.amplitude > smoothedAmp ? 24 : 12;
+        const alpha = Math.min(1, delta * smoothRate);
+        smoothedAmp = smoothedAmp + (sample.amplitude - smoothedAmp) * alpha;
+
+        if (smoothedAmp >= LIVE_MC_VOICE_OPEN_THRESHOLD) {
+          silenceTimer = 0;
+          voiceActive = true;
+        } else if (smoothedAmp <= LIVE_MC_VOICE_CLOSE_THRESHOLD) {
+          silenceTimer += delta;
+          if (silenceTimer >= LIVE_MC_SILENCE_HOLD_SEC) {
+            voiceActive = false;
+          }
+        }
+
+        if (voiceActive) {
+          const targetRate = Math.max(
+            LIVE_MC_TALK_RATE_MIN,
+            Math.min(
+              LIVE_MC_TALK_RATE_MAX,
+              LIVE_MC_TALK_RATE_MIN + Math.min(1, smoothedAmp * 1.25) * (LIVE_MC_TALK_RATE_MAX - LIVE_MC_TALK_RATE_MIN)
+            )
+          );
+          if (Math.abs(vid.playbackRate - targetRate) > 0.03) {
+            vid.playbackRate = targetRate;
+          }
+          if (vid.paused) {
+            vid.play().catch(() => {});
+          }
+        } else if (!vid.paused) {
+          vid.pause();
+        }
+      } else {
+        noAnalyserTimer += delta;
+        if (noAnalyserTimer >= LIVE_MC_NO_ANALYSER_FALLBACK_SEC) {
+          voiceActive = true;
+          if (Math.abs(vid.playbackRate - LIVE_MC_TALK_RATE_FALLBACK) > 0.03) {
+            vid.playbackRate = LIVE_MC_TALK_RATE_FALLBACK;
+          }
+          if (vid.paused) {
+            vid.play().catch(() => {});
+          }
+        } else {
+          voiceActive = false;
+          if (!vid.paused) {
+            vid.pause();
+          }
+        }
+      }
+
+      if (voiceActive !== lastRenderedActive) {
+        lastRenderedActive = voiceActive;
+        setMouthActive(voiceActive);
+      }
+
+      rafId = window.requestAnimationFrame(tick);
+    };
+
+    rafId = window.requestAnimationFrame(tick);
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      vid.pause();
+    };
   }, [isTalking, resolvedTalking]);
 
   if (!hasVisualMedia) {
@@ -201,6 +339,8 @@ function HumanAvatarStage({
     );
   }
 
+  const showTalkingLayer = isTalking && mouthActive;
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '100%', background: '#020617' }}>
       {/* Idle layer: distinct idle clip if set, otherwise crisp portrait image (never lip-syncs while silent) */}
@@ -219,8 +359,8 @@ function HumanAvatarStage({
             height: '100%',
             objectFit: fitContain ? 'contain' : 'cover',
             objectPosition: 'center 15%',
-            opacity: isTalking ? 0 : 1,
-            transition: 'opacity 140ms ease',
+            opacity: showTalkingLayer ? 0 : 1,
+            transition: 'opacity 110ms ease',
           }}
         />
       ) : resolvedPoster ? (
@@ -234,13 +374,13 @@ function HumanAvatarStage({
             height: '100%',
             objectFit: fitContain ? 'contain' : 'cover',
             objectPosition: 'center 15%',
-            opacity: isTalking ? 0 : 1,
-            transition: 'opacity 140ms ease',
+            opacity: showTalkingLayer ? 0 : 1,
+            transition: 'opacity 110ms ease',
           }}
         />
       ) : null}
 
-      {/* Talking layer: plays ONLY while product audio is speaking, pauses immediately on silence */}
+      {/* Talking layer: plays ONLY while voice amplitude is active, pauses immediately on silence */}
       {resolvedTalking && (
         <video
           ref={talkingVideoRef}
@@ -256,8 +396,8 @@ function HumanAvatarStage({
             height: '100%',
             objectFit: fitContain ? 'contain' : 'cover',
             objectPosition: 'center 15%',
-            opacity: isTalking || (!resolvedIdle && !resolvedPoster) ? 1 : 0,
-            transition: 'opacity 140ms ease',
+            opacity: showTalkingLayer || (!resolvedIdle && !resolvedPoster) ? 1 : 0,
+            transition: 'opacity 110ms ease',
           }}
         />
       )}
@@ -420,7 +560,10 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         return () => globalThis.clearTimeout(timer);
       }
       if (audioUrl) {
-        const audio = new Audio(resolveAssetUrl(audioUrl));
+        const audio = new Audio();
+        audio.crossOrigin = 'anonymous';
+        audio.src = resolveAssetUrl(audioUrl);
+        attachLiveAudioAnalyser(audio);
         audioRef.current = audio;
         setAiSpeakingNow(true);
         audio.onended = () => {
@@ -494,7 +637,12 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       aiLoopLangRef.current = aiLang;
       setAiLoopItems(cached);
       setLoopVersion((v) => v + 1);
-      setAiLoopIdx((prev) => prev % cached.length);
+      if (syncedInitialSlotRef.current !== boothId && cached.length > 0) {
+        syncedInitialSlotRef.current = boothId;
+        setAiLoopIdx(computeLiveBroadcastSlot(boothId, cached.length, 18));
+      } else {
+        setAiLoopIdx((prev) => prev % cached.length);
+      }
       setAiLangLoading(false);
       return () => {
         cancelled = true;

@@ -451,42 +451,6 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
                     <V28SvgIcon name="sparkles" size={16} />
                     <span>Doanh nghiệp & Duyệt gian</span>
                   </button>
-                  <button
-                    type="button"
-                    className={`v28-nav-item ${activeSection === 'wizard' ? 'v28-nav-item--active' : ''}`}
-                    onClick={() => {
-                      setActiveSection('wizard');
-                      setNavRequest((r) => ({ mode: 'wizard', nonce: r.nonce + 1 }));
-                      setMobileNavOpen(false);
-                    }}
-                  >
-                    <V28SvgIcon name="sparkles" size={16} />
-                    <span>Tạo triển lãm</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`v28-nav-item ${activeSection === 'rewards' ? 'v28-nav-item--active' : ''}`}
-                    data-testid="v28-admin-nav-rewards"
-                    onClick={() => {
-                      setActiveSection('rewards');
-                      setMobileNavOpen(false);
-                    }}
-                  >
-                    <V28SvgIcon name="gift" size={16} />
-                    <span>Đổi quà</span>
-                  </button>
-                  <button
-                    type="button"
-                    className={`v28-nav-item ${activeSection === 'audio' ? 'v28-nav-item--active' : ''}`}
-                    data-testid="v28-admin-nav-audio"
-                    onClick={() => {
-                      setActiveSection('audio');
-                      setMobileNavOpen(false);
-                    }}
-                  >
-                    <V28SvgIcon name="sparkles" size={16} />
-                    <span>Âm thanh & Giọng đọc</span>
-                  </button>
                 </>
               )}
               <button
@@ -551,16 +515,18 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
                 ● Đang hoạt động
               </span>
             )}
-            <button
-              type="button"
-              className="v28-btn v28-btn--primary"
-              onClick={() => {
-                setActiveSection('wizard');
-                setNavRequest((r) => ({ mode: 'wizard', step: 1, nonce: r.nonce + 1 }));
-              }}
-            >
-              + Tạo triển lãm
-            </button>
+            {userRole === 'admin' && (
+              <button
+                type="button"
+                className="v28-btn v28-btn--primary"
+                onClick={() => {
+                  setActiveSection('wizard');
+                  setNavRequest((r) => ({ mode: 'wizard', step: 1, nonce: r.nonce + 1 }));
+                }}
+              >
+                + Tạo triển lãm
+              </button>
+            )}
           </div>
         </header>
 
@@ -585,18 +551,31 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
               onManageCompanies={() => setActiveSection('company')}
             />
 
-            {/* Phase 8 Revision: Permanent Empty Booth Management synchronized strictly with currently viewed version */}
+            {/* Phase 8 Revision: Permanent Empty Booth Management collapsed cleanly until needed */}
             {activeSection === 'overview' && (
-              <div style={{ marginTop: 16 }}>
-                <EmptyBoothManager
-                  exhibitionId={viewedVersionMeta?.exhibitionId || activeWorld?.exhibitionId}
-                  versionId={viewedVersionMeta?.versionId || activeWorld?.versionId}
-                  onWorldUpdated={() => {
-                    setRefreshNonce((n) => n + 1);
-                    void refreshActiveSummary();
-                  }}
-                />
-              </div>
+              <details
+                style={{
+                  marginTop: 16,
+                  background: '#fff',
+                  borderRadius: 14,
+                  padding: '12px 16px',
+                  border: '1px solid #e2e8f0',
+                }}
+              >
+                <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13.5, color: '#334155' }}>
+                  Quản lý gian hàng trống
+                </summary>
+                <div style={{ marginTop: 12 }}>
+                  <EmptyBoothManager
+                    exhibitionId={viewedVersionMeta?.exhibitionId || activeWorld?.exhibitionId}
+                    versionId={viewedVersionMeta?.versionId || activeWorld?.versionId}
+                    onWorldUpdated={() => {
+                      setRefreshNonce((n) => n + 1);
+                      void refreshActiveSummary();
+                    }}
+                  />
+                </div>
+              </details>
             )}
           </div>
 
@@ -631,23 +610,25 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
           {/* Dedicated In-Page Product Catalog Workspace (Replaces Giant Popup) */}
           {activeSection === 'products' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                <div style={{ fontSize: 13, color: '#526071' }}>
-                  Mẹo: Bạn cũng có thể sửa, thay hoặc gắn sản phẩm trực tiếp trong từng gian tại mục <strong>Tổng quan</strong>.
+              {userRole === 'admin' && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ fontSize: 12.5, color: '#526071' }}>
+                    Gắn sản phẩm nhanh tại mục <strong>Tổng quan</strong>.
+                  </div>
+                  <button
+                    type="button"
+                    className="v28-btn v28-btn--secondary"
+                    onClick={() => {
+                      setActiveSection('overview');
+                      setNavRequest((r) => ({ mode: 'dashboard', nonce: r.nonce + 1 }));
+                      setRefreshNonce((n) => n + 1);
+                      void refreshActiveSummary();
+                    }}
+                  >
+                    ← Về Tổng quan
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  className="v28-btn v28-btn--secondary"
-                  onClick={() => {
-                    setActiveSection('overview');
-                    setNavRequest((r) => ({ mode: 'dashboard', nonce: r.nonce + 1 }));
-                    setRefreshNonce((n) => n + 1);
-                    void refreshActiveSummary();
-                  }}
-                >
-                  ← Về Tổng quan
-                </button>
-              </div>
+              )}
               <ProductCatalog
           initialCompanyId={selectedCompanyId || activeWorld?.ownerCompanyId || ''}
           lockedCompanyId={userRole === 'exhibitor' ? exhibitorCompanyId : undefined}

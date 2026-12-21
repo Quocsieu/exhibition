@@ -96,8 +96,8 @@ const RED_CLOTH_MAT = new THREE.MeshStandardMaterial({ color: '#991b1b', roughne
 const RED_CLOTH_TOP_MAT = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.72, metalness: 0.05 });
 const GOLD_TRIM_MAT = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, metalness: 0.45 });
 
-const BACKDROP_FRAME_GEOM = new THREE.BoxGeometry(4.88, 2.55, 0.05);
-const BACKDROP_WALL_GEOM = new THREE.PlaneGeometry(4.80, 2.46);
+const BACKDROP_FRAME_GEOM = new THREE.BoxGeometry(6.0, 3.30, 0.05);
+const BACKDROP_WALL_GEOM = new THREE.PlaneGeometry(5.96, 3.26);
 const LIVE_TAG_GEOM = new THREE.PlaneGeometry(1.16, 0.34);
 
 const TABLE_PRODUCT_OFFSETS: ReadonlyArray<readonly [number, number, number, number]> = [
@@ -384,7 +384,7 @@ const LiveStandeeScreen: React.FC<{
             hlsInst.loadSource(hlsSrc);
             hlsInst.attachMedia(videoEl);
             hlsInst.on(Hls.Events.MANIFEST_PARSED, () => {
-              videoEl?.play().catch(() => {});
+              videoEl?.play().catch(() => { });
             });
             hlsInst.on(Hls.Events.ERROR, (_ev, errData) => {
               if (errData?.fatal && !cancelled) {
@@ -395,7 +395,7 @@ const LiveStandeeScreen: React.FC<{
             });
           } else if (videoEl.canPlayType('application/vnd.apple.mpegurl')) {
             videoEl.src = hlsSrc;
-            videoEl.play().catch(() => {});
+            videoEl.play().catch(() => { });
           }
         } catch {
           // keep fallback canvas texture
@@ -428,7 +428,7 @@ const LiveStandeeScreen: React.FC<{
               setLiveTex(tex);
             },
             undefined,
-            () => {}
+            () => { }
           );
         } catch {
           // keep fallback canvas texture
@@ -483,22 +483,22 @@ function createDefaultBackdropTexture(
     ctx.fillRect(0, 0, w, 10);
     ctx.fillRect(0, h - 10, w, 10);
 
-    // Top badge
+    // Top badge (positioned between the 3 live tag pills and the MC head)
     ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(w / 2 - 190, 44, 380, 40, 20);
+    ctx.roundRect(w / 2 - 190, 114, 380, 38, 19);
     ctx.fill();
     ctx.fillStyle = '#0f172a';
     ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 64);
+    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 133);
 
-    // Shop / Booth title (auto-fit width so full names like "TRIỂN LÃM SỐ CON ĐƯỜNG NÔNG SẢN" never clip)
+    // Shop / Booth title (auto-fit width so full names never clip)
     ctx.fillStyle = '#ffffff';
     const rawTitle = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().trim();
     const maxTitleW = w - 96;
-    let titleFontSize = 46;
+    let titleFontSize = 44;
     ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
     while (titleFontSize > 28 && ctx.measureText(rawTitle).width > maxTitleW) {
       titleFontSize -= 2;
@@ -511,12 +511,12 @@ function createDefaultBackdropTexture(
       }
       fittedTitle = `${fittedTitle}…`;
     }
-    ctx.fillText(fittedTitle, w / 2, 165);
+    ctx.fillText(fittedTitle, w / 2, 196);
 
-    // Subtitle
+    // Subtle subtitle kept comfortably above the MC silhouette
     ctx.fillStyle = '#a7f3d0';
-    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Trưng bày & Livestream 3D`, w / 2, 222);
+    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Livestream 3D`, w / 2, 232);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -604,7 +604,7 @@ const BackdropWallWithTags: React.FC<{
   }, [aiTagTex, fbTagTex, ttTagTex]);
 
   return (
-    <group position={[0, 1.56, -1.68]}>
+    <group position={[0, 1.66, -1.68]}>
       <mesh geometry={BACKDROP_FRAME_GEOM} material={STAND_BASE_MAT} />
       <mesh position={[0, 0, 0.028]} geometry={BACKDROP_WALL_GEOM}>
         <meshBasicMaterial
@@ -613,8 +613,8 @@ const BackdropWallWithTags: React.FC<{
           toneMapped={false}
         />
       </mesh>
-      {/* 3 Interactive Live Tags above Backdrop */}
-      <group position={[0, 1.42, 0.04]}>
+      {/* 3 Interactive Live Tags lowered cleanly below booth arch */}
+      <group position={[0, 1.14, 0.04]}>
         <mesh
           position={[-1.32, 0, 0]}
           geometry={LIVE_TAG_GEOM}
@@ -1260,6 +1260,59 @@ const HighlightPulseDriver: React.FC<{ targetRef: React.RefObject<THREE.Group | 
 };
 
 const TABLETOP_IMG_GEOM = new THREE.PlaneGeometry(1.16, 1.16);
+
+let cachedTabletopProductAlphaTex: THREE.CanvasTexture | null = null;
+function getTabletopProductAlphaTexture(): THREE.CanvasTexture {
+  if (cachedTabletopProductAlphaTex) return cachedTabletopProductAlphaTex;
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, size, size);
+    // Crisp sharp rounded-square mask (no blurry edges or cut-off boxes)
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(6, 6, size - 12, size - 12, 42);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  cachedTabletopProductAlphaTex = tex;
+  return tex;
+}
+
+/** Checks if a loaded product image already has transparent cutout corners (e.g. background-removed PNG). */
+function hasTransparentCutoutAlpha(tex: THREE.Texture): boolean {
+  const img = tex.image as HTMLImageElement | HTMLCanvasElement | ImageBitmap | undefined;
+  if (!img) return false;
+  try {
+    const sample = 24;
+    const c = document.createElement('canvas');
+    c.width = sample;
+    c.height = sample;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return false;
+    ctx.drawImage(img as CanvasImageSource, 0, 0, sample, sample);
+    const coords = [
+      [1, 1],
+      [sample - 2, 1],
+      [1, sample - 2],
+      [sample - 2, sample - 2],
+    ];
+    let transparentCount = 0;
+    for (const [x, y] of coords) {
+      const data = ctx.getImageData(x, y, 1, 1).data;
+      if (data[3] < 200) transparentCount++;
+    }
+    return transparentCount >= 2;
+  } catch {
+    // Tainted cross-origin image -> keep rounded mask safely
+    return false;
+  }
+}
 const TABLETOP_PRICE_GEOM = new THREE.PlaneGeometry(1.06, 0.25);
 
 function createTabletopPriceTexture(priceText: string, accentColor: string): THREE.CanvasTexture {
@@ -1293,11 +1346,14 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
     const [hovered, setHovered] = useState(false);
     const pulseGroupRef = useRef<THREE.Group>(null);
     const [rawProductImgTex, setRawProductImgTex] = useState<THREE.Texture | null>(null);
+    const [rawImgIsCutout, setRawImgIsCutout] = useState(false);
+    const tabletopAlphaTex = useMemo(() => getTabletopProductAlphaTexture(), []);
 
     const rawImgUrl = product?.images?.[0] ? resolveSceneAssetUrl(product.images[0]) : '';
     useEffect(() => {
       if (!tabletopOnly || !rawImgUrl) {
         setRawProductImgTex(null);
+        setRawImgIsCutout(false);
         return;
       }
       let cancelled = false;
@@ -1311,11 +1367,15 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
             return;
           }
           tex.colorSpace = THREE.SRGBColorSpace;
+          setRawImgIsCutout(hasTransparentCutoutAlpha(tex));
           setRawProductImgTex(tex);
         },
         undefined,
         () => {
-          if (!cancelled) setRawProductImgTex(null);
+          if (!cancelled) {
+            setRawProductImgTex(null);
+            setRawImgIsCutout(false);
+          }
         }
       );
       return () => {
@@ -1408,15 +1468,31 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
             {isHighlighted && <HighlightPulseDriver targetRef={pulseGroupRef} />}
             {tabletopOnly ? (
               <>
-                <mesh position={[0, 0.015, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
                 {rawProductImgTex ? (
-                  <mesh position={[0, 0.68, 0.02]} geometry={TABLETOP_IMG_GEOM}>
-                    <meshBasicMaterial map={rawProductImgTex} transparent alphaTest={0.03} toneMapped={false} />
+                  <mesh
+                    key={`raw-${rawImgUrl}-${rawImgIsCutout ? 'cutout' : 'rounded'}`}
+                    position={[0, rawImgIsCutout ? 0.78 : 0.66, 0.02]}
+                    scale={rawImgIsCutout ? [1.28, 1.28, 1] : [1, 1, 1]}
+                    geometry={TABLETOP_IMG_GEOM}
+                  >
+                    <meshBasicMaterial
+                      map={rawProductImgTex}
+                      alphaMap={rawImgIsCutout ? undefined : tabletopAlphaTex}
+                      transparent
+                      alphaTest={rawImgIsCutout ? 0.04 : 0.5}
+                      toneMapped={false}
+                    />
                   </mesh>
                 ) : (
                   cardTexture && (
-                    <mesh position={[0, 0.68, 0.02]} geometry={TABLETOP_IMG_GEOM}>
-                      <meshBasicMaterial map={cardTexture} transparent alphaTest={0.03} toneMapped={false} />
+                    <mesh key={`card-${cardCacheKey}`} position={[0, 0.66, 0.02]} geometry={TABLETOP_IMG_GEOM}>
+                      <meshBasicMaterial
+                        map={cardTexture}
+                        alphaMap={tabletopAlphaTex}
+                        transparent
+                        alphaTest={0.5}
+                        toneMapped={false}
+                      />
                     </mesh>
                   )
                 )}
@@ -1428,40 +1504,40 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
               </>
             ) : (
               <>
-            {/* Weighted Architectural Display Base resting flush on counter / podium / shelf */}
-            <mesh position={[0, 0.018, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
-            <mesh
-              position={[0, 0.04, 0]}
-              geometry={SLOT_STAND_LED_TRIM_GEOM}
-              material={isEmphasized ? HOVER_TRIM_MAT : accentMat}
-            />
-            {/* Rear Angled Structural Easel Strut */}
-            <mesh
-              position={[0, 0.24, -0.10]}
-              rotation={[0.26, 0, 0]}
-              geometry={SLOT_STAND_STRUT_GEOM}
-              material={STAND_STRUT_MAT}
-            />
-            {/* Beveled 3D Architectural Display Frame facing visitor (+Z) */}
-            <group position={[0, 0.78, 0.02]} rotation={[-0.08, 0, 0]}>
-              {isHighlighted && (
-                <mesh position={[0, 0, -0.014]} geometry={HIGHLIGHT_OUTLINE_GEOM} material={HIGHLIGHT_OUTLINE_MAT} />
-              )}
-              <mesh
-                position={[0, 0, -0.006]}
-                geometry={SLOT_CARD_BEZEL_GEOM}
-                material={isEmphasized ? HOVER_TRIM_MAT : accentMat}
-              />
-              <mesh
-                geometry={SLOT_CARD_FRAME_GEOM}
-                material={isEmphasized ? HOVER_GOLD_MAT : STAND_BASE_MAT}
-              />
-              {cardTexture && (
-                <mesh position={[0, 0, 0.026]} geometry={SLOT_CARD_PLANE_GEOM}>
-                  <meshBasicMaterial map={cardTexture} toneMapped={false} />
-                </mesh>
-              )}
-            </group>
+                {/* Weighted Architectural Display Base resting flush on counter / podium / shelf */}
+                <mesh position={[0, 0.018, 0]} geometry={SLOT_STAND_BASE_GEOM} material={STAND_BASE_MAT} />
+                <mesh
+                  position={[0, 0.04, 0]}
+                  geometry={SLOT_STAND_LED_TRIM_GEOM}
+                  material={isEmphasized ? HOVER_TRIM_MAT : accentMat}
+                />
+                {/* Rear Angled Structural Easel Strut */}
+                <mesh
+                  position={[0, 0.24, -0.10]}
+                  rotation={[0.26, 0, 0]}
+                  geometry={SLOT_STAND_STRUT_GEOM}
+                  material={STAND_STRUT_MAT}
+                />
+                {/* Beveled 3D Architectural Display Frame facing visitor (+Z) */}
+                <group position={[0, 0.78, 0.02]} rotation={[-0.08, 0, 0]}>
+                  {isHighlighted && (
+                    <mesh position={[0, 0, -0.014]} geometry={HIGHLIGHT_OUTLINE_GEOM} material={HIGHLIGHT_OUTLINE_MAT} />
+                  )}
+                  <mesh
+                    position={[0, 0, -0.006]}
+                    geometry={SLOT_CARD_BEZEL_GEOM}
+                    material={isEmphasized ? HOVER_TRIM_MAT : accentMat}
+                  />
+                  <mesh
+                    geometry={SLOT_CARD_FRAME_GEOM}
+                    material={isEmphasized ? HOVER_GOLD_MAT : STAND_BASE_MAT}
+                  />
+                  {cardTexture && (
+                    <mesh position={[0, 0, 0.026]} geometry={SLOT_CARD_PLANE_GEOM}>
+                      <meshBasicMaterial map={cardTexture} toneMapped={false} />
+                    </mesh>
+                  )}
+                </group>
               </>
             )}
             {/* Synchronized NPC narration compact label (no dynamic pointLight -> avoids WebGL shader recompile stutter) */}

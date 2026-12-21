@@ -59,6 +59,7 @@ import {
 import { V28ExhibitionService, type ExhibitionVersionDetail } from '../services/v28/exhibitionService.js';
 import { V28CategoryService } from '../services/v28/categoryService.js';
 import { V28AudioCacheService, MAX_ADMIN_AUDIO_UPLOAD_BYTES, type AudioMode } from '../services/v28/audioCacheService.js';
+import { V28LipSyncVideoService } from '../services/v28/lipSyncVideoService.js';
 import { V28VoiceApprovalService } from '../services/v28/tts/voiceApprovalService.js';
 import { V28AudioBatchManager } from '../services/v28/tts/audioBatchManager.js';
 import {
@@ -186,6 +187,7 @@ export function createV28ApiRoutes(
   const aiLiveMcService = new V28AiLiveMcService(v28Db, audioCacheService);
   const domainOnboardingService = new V28DomainOnboardingService(v28Db, assetLifecycleService, assetCoordinator);
   const liveVideoService = new V28LiveVideoService();
+  const lipSyncVideoService = new V28LipSyncVideoService(v28Db, audioCacheService);
   const router = Router();
   // Phase 5 Hardening: Strict 512kb default for V28 routes; 8mb on /imports/excel/preview, 15mb on /admin/audio/upload, 70mb on /live-videos/upload
   const excelUploadJsonParser = express.json({ limit: '8mb' });
@@ -631,7 +633,7 @@ export function createV28ApiRoutes(
     res.setHeader('Content-Length', String(NEUTRAL_LOGO_FALLBACK_SVG.length));
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
-    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Logo-Fallback', 'neutral-svg');
     res.send(NEUTRAL_LOGO_FALLBACK_SVG);
   };
@@ -2651,7 +2653,102 @@ export function createV28ApiRoutes(
         allowLiveSynthesis: isAdmin,
         logicalVoiceId: parsedVoice.provided ? parsedVoice.logicalVoiceId : undefined,
       });
-      res.json(pack);
+      const enrichedClips = Array.isArray(pack.clips)
+        ? pack.clips.map((clip) => {
+            const lipSyncVideoUrl = lipSyncVideoService.getLipSyncUrlForAudio(clip.audioId);
+            return lipSyncVideoUrl ? { ...clip, lipSyncVideoUrl } : clip;
+          })
+        : pack.clips;
+      res.json({ ...pack, clips: enrichedClips });
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/lipsync/:audioId/stream', (req: Request, res: Response) => {
+    try {
+      const audioId = getParam(req.params.audioId);
+      const source = lipSyncVideoService.getLipSyncStreamFile(audioId);
+      if (!source) {
+        res.status(404).json({ error: 'Chưa có video lip-sync cho clip âm thanh này.' });
+        return;
+      }
+      const total = source.size;
+      const etag = `"lipsync-${source.contentHash}"`;
+      if (req.headers['if-none-match'] === etag) {
+        res.status(304).end();
+        return;
+      }
+      res.setHeader('Content-Type', source.mimeType);
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+      res.setHeader('ETag', etag);
+      res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+
+      const sendRange = (start: number, end: number, isPartial: boolean) => {
+        const len = end - start + 1;
+        if (isPartial) {
+          res.status(206);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+        }
+        res.setHeader('Content-Length', String(len));
+        const stream = fs.createReadStream(source.filePath, { start, end });
+        res.on('close', () => {
+          if (!stream.destroyed) stream.destroy();
+        });
+        stream.on('error', () => {
+          if (!res.headersSent) res.status(500).end();
+          else res.end();
+        });
+        stream.pipe(res);
+      };
+
+      const rangeHeader = req.headers.range;
+      if (rangeHeader && /^bytes=\d*-\d*$/i.test(rangeHeader.trim())) {
+        const [rawStart, rawEnd] = rangeHeader.replace(/bytes=/i, '').split('-');
+        let start = rawStart ? Number(rawStart) : 0;
+        let end = rawEnd ? Math.min(total - 1, Number(rawEnd)) : total - 1;
+        if (!rawStart && rawEnd) {
+          const suffixLen = Number(rawEnd);
+          start = Math.max(0, total - suffixLen);
+          end = total - 1;
+        }
+        if (!Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start > end || start >= total) {
+          res.status(416).setHeader('Content-Range', `bytes */${total}`).end();
+          return;
+        }
+        sendRange(start, end, true);
+        return;
+      }
+      sendRange(0, total - 1, false);
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.get('/admin/lipsync/status', requireAuthenticatedUser, (_req: Request, res: Response) => {
+    try {
+      res.json(lipSyncVideoService.getStatus());
+    } catch (err) {
+      res.status(getHttpStatus(err, 500)).json({ error: (err as Error).message });
+    }
+  });
+
+  router.post('/admin/lipsync/generate', requireAuthenticatedUser, (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        boothId?: string;
+        audioId?: string;
+        limit?: number;
+        forceRegenerate?: boolean;
+      };
+      const job = lipSyncVideoService.startBatchJob({
+        boothId: typeof body.boothId === 'string' && body.boothId.trim() ? body.boothId.trim() : undefined,
+        audioId: typeof body.audioId === 'string' && body.audioId.trim() ? body.audioId.trim() : undefined,
+        limit: typeof body.limit === 'number' && Number.isFinite(body.limit) ? Math.floor(body.limit) : undefined,
+        forceRegenerate: Boolean(body.forceRegenerate),
+      });
+      res.status(202).json({ job, status: lipSyncVideoService.getStatus() });
     } catch (err) {
       res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
     }
@@ -4350,6 +4447,32 @@ export function createV28ApiRoutes(
     }
     res.json({ liveConfig });
   });
+
+  // Upload background-removed / custom product image (PNG/WebP/JPEG) into persistent product-images store
+  router.post(
+    '/product-images/upload',
+    express.json({ limit: '6mb' }),
+    requireAuthenticatedUser,
+    async (req: Request, res: Response) => {
+      const dataUrl = typeof req.body?.dataUrl === 'string' ? req.body.dataUrl : '';
+      const sourceLabel = typeof req.body?.sourceLabel === 'string' ? req.body.sourceLabel.slice(0, 120) : 'cutout-upload';
+      if (!dataUrl) {
+        res.status(400).json({ error: 'Thiếu dữ liệu ảnh (dataUrl).' });
+        return;
+      }
+      const saved = await productImageService.saveDataUrlImage(dataUrl, sourceLabel);
+      if (!saved.ok || !saved.storedUrl) {
+        res.status(400).json({ error: saved.errorMessage || 'Không thể lưu ảnh sản phẩm.' });
+        return;
+      }
+      res.json({
+        imageUrl: saved.storedUrl,
+        filename: saved.filename,
+        bytes: saved.bytes,
+        deduplicated: saved.deduplicated,
+      });
+    }
+  );
 
   // Upload custom background image directly from Exhibitor/Admin
   router.post(

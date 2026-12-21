@@ -2449,189 +2449,77 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
         </div>
       )}
 
-      {/* Interactive Zone Cards Overview (Dashboard) — Compact, Pencil Rename, Zero Repeated Status Pills */}
+      {/* Compact Single-Row Zone Filter Bar (Replaces bulky 2-row zone grid & empty prompt) */}
       {viewMode === 'dashboard' && versionDetail && (
-        <div className="v28-card" style={{ padding: 14 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
-            <div>
-              <strong style={{ fontSize: 14.5, color: '#111827' }}>
-                Phân khu triển lãm ({versionDetail.zones.length})
-              </strong>
-              <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                Chọn một phân khu bên dưới để xem và quản lý các gian hàng trong khu đó.
-              </div>
-            </div>
-            {filterZoneCode && versionDetail.zones.length > 1 && (
-              <button
-                type="button"
-                onClick={() => {
-                  setFilterZoneCode('');
-                  setSelectedBooth(null);
-                  setPage(1);
-                }}
-                style={{ padding: '4px 10px', borderRadius: 7, border: '1px solid #cbd5e1', background: '#f8fafc', fontSize: 12, cursor: 'pointer', fontWeight: 600 }}
-              >
-                Bỏ chọn khu {filterZoneCode}
-              </button>
-            )}
-          </div>
-          <div className="v28-zone-grid">
-            {versionDetail.zones.map((z) => {
-              const zoneBooths = versionDetail.booths.filter((b) => b.zoneCode === z.code);
-              const withProducts = zoneBooths.filter((b) => b.assignedSlotCount > 0).length;
-              const emptyCount = zoneBooths.length - withProducts;
-              const isSelected = filterZoneCode === z.code;
-              const isEditingThis = renamingZoneCode === z.code;
-              return (
-                <div
-                  key={z.id}
-                  data-testid={`v28-overview-zone-card-${z.code}`}
-                  onClick={() => {
-                    if (isEditingThis) return;
-                    setFilterZoneCode(isSelected ? '' : z.code);
-                    setPage(1);
-                  }}
-                  className={`v28-zone-card ${isSelected ? 'v28-zone-card--active' : ''} ${withProducts === 0 ? 'v28-zone-card--empty' : ''}`}
-                  style={{ cursor: isEditingThis ? 'default' : 'pointer' }}
-                >
-                  {isEditingThis ? (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      style={{ display: 'flex', flexDirection: 'column', gap: 6 }}
-                    >
-                      <div style={{ display: 'flex', gap: 5, alignItems: 'center' }}>
-                        <span style={{ fontSize: 11.5, fontWeight: 800, color: '#0284c7', flexShrink: 0 }}>{z.code}</span>
-                        <input
-                          type="text"
-                          autoFocus
-                          data-testid={`v28-zone-rename-input-${z.code}`}
-                          value={renameZoneInput}
-                          disabled={renamingZoneBusy}
-                          onChange={(e) => {
-                            setRenameZoneInput(e.target.value);
-                            if (renameZoneError) setRenameZoneError('');
-                          }}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') {
-                              e.preventDefault();
-                              void handleCommitZoneRename(z);
-                            } else if (e.key === 'Escape') {
-                              e.preventDefault();
-                              handleCancelZoneRename();
-                            }
-                          }}
-                          className="v28-input"
-                          style={{ padding: '4px 7px', fontSize: 12.5, minWidth: 0, flex: 1 }}
-                        />
-                      </div>
-                      {renameZoneError && (
-                        <div data-testid="v28-zone-rename-error" style={{ fontSize: 11.5, color: '#dc2626', fontWeight: 600 }}>
-                          {renameZoneError}
-                        </div>
-                      )}
-                      <div style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                        <button
-                          type="button"
-                          data-testid={`v28-zone-cancel-btn-${z.code}`}
-                          disabled={renamingZoneBusy}
-                          onClick={handleCancelZoneRename}
-                          style={{ padding: '3px 9px', borderRadius: 6, border: '1px solid #cbd5e1', background: '#fff', fontSize: 11.5, fontWeight: 600, cursor: 'pointer' }}
-                        >
-                          Hủy
-                        </button>
-                        <button
-                          type="button"
-                          data-testid={`v28-zone-save-btn-${z.code}`}
-                          disabled={renamingZoneBusy}
-                          onClick={() => void handleCommitZoneRename(z)}
-                          style={{ padding: '3px 10px', borderRadius: 6, border: 'none', background: '#0284c7', color: '#fff', fontSize: 11.5, fontWeight: 700, cursor: 'pointer' }}
-                        >
-                          {renamingZoneBusy ? '...' : 'Lưu'}
-                        </button>
-                      </div>
-                    </div>
-                  ) : (
-                    <>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 6 }}>
-                        <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, minWidth: 0, flex: 1 }}>
-                          <span
-                            style={{
-                              minWidth: 22,
-                              padding: '1px 5px',
-                              borderRadius: 5,
-                              background: isSelected ? '#0284c7' : '#e2e8f0',
-                              color: isSelected ? '#fff' : '#0f172a',
-                              fontWeight: 800,
-                              fontSize: 11,
-                              textAlign: 'center',
-                              flexShrink: 0,
-                              marginTop: 1,
-                            }}
-                          >
-                            {z.code}
-                          </span>
-                          <span className="v28-zone-title-clamp" title={z.displayName}>
-                            {z.displayName}
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          className="v28-icon-btn"
-                          data-testid={`v28-zone-edit-btn-${z.code}`}
-                          title={`Đổi tên phân khu ${z.displayName}`}
-                          aria-label={`Đổi tên phân khu ${z.displayName}`}
-                          disabled={switchingDraftBusy}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleStartZoneRename(z);
-                          }}
-                        >
-                          <V28SvgIcon name="edit" size={14} />
-                        </button>
-                      </div>
-                      <div style={{ display: 'flex', gap: 8, fontSize: 11.5, color: '#526071', flexWrap: 'wrap' }}>
-                        <span><strong>{zoneBooths.length}</strong> gian</span>
-                        <span style={{ color: withProducts > 0 ? '#059669' : '#94a3b8' }}>
-                          <strong>{withProducts}</strong> có SP
-                        </span>
-                        {emptyCount > 0 && (
-                          <span style={{ color: '#dc2626', fontWeight: 600 }}>{emptyCount} trống</span>
-                        )}
-                      </div>
-                    </>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* Phase 4: Zone-first Hierarchy — Prompt when no zone is selected, show Booths + Inspector ONLY for selected Zone */}
-      {viewMode === 'dashboard' && versionDetail && !filterZoneCode && (
         <div
           className="v28-card"
-          data-testid="v28-select-zone-prompt"
           style={{
-            padding: '22px 16px',
-            textAlign: 'center',
-            color: '#475569',
-            fontSize: 13.5,
-            background: '#f8fafc',
-            border: '1px dashed #cbd5e1',
+            padding: '10px 14px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            overflowX: 'auto',
           }}
         >
-          <strong style={{ display: 'block', color: '#0f172a', marginBottom: 4 }}>
-            Chọn một phân khu phía trên để xem danh sách gian hàng
-          </strong>
-          <span>
-            Mỗi khu hiển thị gọn các gian hàng thuộc khu đó; nhấn vào gian hàng để quản lý 6 vị trí sản phẩm và tự động đồng bộ World 3D.
+          <span style={{ fontSize: 12.5, fontWeight: 700, color: '#475569', whiteSpace: 'nowrap', flexShrink: 0 }}>
+            Lọc khu:
           </span>
+          <button
+            type="button"
+            onClick={() => {
+              setFilterZoneCode('');
+              setPage(1);
+            }}
+            style={{
+              padding: '6px 12px',
+              borderRadius: 999,
+              border: !filterZoneCode ? '1px solid #0284c7' : '1px solid #cbd5e1',
+              background: !filterZoneCode ? '#0284c7' : '#f8fafc',
+              color: !filterZoneCode ? '#ffffff' : '#334155',
+              fontSize: 12,
+              fontWeight: 700,
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              flexShrink: 0,
+            }}
+          >
+            Tất cả ({versionDetail.booths.length})
+          </button>
+          {versionDetail.zones.map((z) => {
+            const count = versionDetail.booths.filter((b) => b.zoneCode === z.code).length;
+            const isSelected = filterZoneCode === z.code;
+            return (
+              <button
+                key={z.id}
+                type="button"
+                data-testid={`v28-overview-zone-card-${z.code}`}
+                title={`${z.code} — ${z.displayName}`}
+                onClick={() => {
+                  setFilterZoneCode(isSelected ? '' : z.code);
+                  setPage(1);
+                }}
+                style={{
+                  padding: '6px 12px',
+                  borderRadius: 999,
+                  border: isSelected ? '1px solid #0284c7' : '1px solid #cbd5e1',
+                  background: isSelected ? '#0284c7' : '#ffffff',
+                  color: isSelected ? '#ffffff' : '#334155',
+                  fontSize: 12,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
+                }}
+              >
+                {z.code} · {z.displayName} ({count})
+              </button>
+            );
+          })}
         </div>
       )}
 
-      {/* Inline Overview Workspace: Zone-Scoped Booth Cards + Right-Side 6-Slot Booth Inspector */}
-      {viewMode === 'dashboard' && versionDetail && Boolean(filterZoneCode) && (
+      {/* Inline Overview Workspace: Always-Visible Booth List + Right-Side 6-Slot Booth Inspector */}
+      {viewMode === 'dashboard' && versionDetail && (
         <div
           className={`v28-overview-workspace ${selectedBooth ? 'v28-overview-workspace--with-inspector' : ''}`}
           data-testid="v28-zone-booths-workspace"
@@ -2640,8 +2528,10 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', marginBottom: 10 }}>
               <div>
                 <strong style={{ fontSize: 14.5, color: '#111827' }}>
-                  Gian hàng Khu {filterZoneCode}
-                  {activeSelectedZone ? ` — ${activeSelectedZone.displayName}` : ''} ({filteredBooths.length})
+                  {filterZoneCode
+                    ? `Gian hàng Khu ${filterZoneCode}${activeSelectedZone ? ` — ${activeSelectedZone.displayName}` : ''}`
+                    : 'Tất cả gian hàng'}{' '}
+                  ({filteredBooths.length})
                 </strong>
               </div>
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>

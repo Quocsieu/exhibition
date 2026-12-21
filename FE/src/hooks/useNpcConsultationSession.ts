@@ -78,6 +78,7 @@ export interface UseNpcConsultationSessionResult {
   animState: V28NpcAnimState;
   highlightedProduct: HighlightedBoothProduct | null;
   currentSubtitle: string | null;
+  activeLipSyncVideoUrl: string | null;
   isMuted: boolean;
   errorMessage: string | null;
   handleNpcClick: (booth: V28BoothPlacementView) => void;
@@ -108,6 +109,16 @@ export interface UseNpcConsultationSessionResult {
  * - Exact pause/resume cursor (`stepIndex`, `chunkIndex`, `offsetSec`)
  * - Synchronized 3D product highlight (`boothId`, `slotId`, `productId`) & subtitle
  */
+function computeWallClockStartStep(boothId: string, stepCount: number, slotSeconds = 18, nowMs = Date.now()): number {
+  if (stepCount <= 1) return 0;
+  let hash = 0;
+  for (let i = 0; i < boothId.length; i += 1) {
+    hash = (hash * 31 + boothId.charCodeAt(i)) >>> 0;
+  }
+  const totalSeconds = Math.floor(nowMs / 1000) + (hash % 3600);
+  return Math.floor(totalSeconds / Math.max(1, slotSeconds)) % stepCount;
+}
+
 export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
   const [sessionState, setSessionState] = useState<NpcSessionState>('IDLE');
   const [consultationMode, setConsultationMode] = useState<NpcConsultationMode>('idle');
@@ -116,6 +127,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
   const [animState, setAnimState] = useState<V28NpcAnimState>('idle');
   const [highlightedProduct, setHighlightedProduct] = useState<HighlightedBoothProduct | null>(null);
   const [currentSubtitle, setCurrentSubtitle] = useState<string | null>(null);
+  const [activeLipSyncVideoUrl, setActiveLipSyncVideoUrl] = useState<string | null>(null);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
@@ -242,6 +254,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       setAnimState('idle');
       setHighlightedProduct(null);
       setCurrentSubtitle(null);
+      setActiveLipSyncVideoUrl(null);
       setErrorMessage(null);
     }
   }, [cleanupActiveAudio]);
@@ -263,6 +276,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       setAnimState('idle');
       setHighlightedProduct(null);
       setCurrentSubtitle(null);
+      setActiveLipSyncVideoUrl(null);
       setErrorMessage(null);
     }
     piperBrowserTts.scheduleIdleRelease(90_000);
@@ -586,6 +600,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
                       if (audioCtx && !audioCtx.markAudioStarted(audioVoiceIdentity)) return;
                       coordinatorRef.current.lockManager.lockBoothToAudioTts(booth.boothId, audioVoiceIdentity);
                       globalVoiceManager.markPlaying(globalVoiceManager.getSnapshot().generationToken);
+                      setActiveLipSyncVideoUrl(clip.lipSyncVideoUrl || null);
                       setSessionState('SPEAKING');
                       prefetchNextStep(stepIdx + 1);
                     }
@@ -593,6 +608,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
                 });
                 if (handled) continue;
               }
+              setActiveLipSyncVideoUrl(clip.lipSyncVideoUrl || null);
               await playHtmlAudio(resolvedBlob.blob, resumeOffset, () => prefetchNextStep(stepIdx + 1));
               continue;
             }
@@ -953,7 +969,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       stepsRef.current = steps;
       audioPackRef.current = null;
       pausedCursorRef.current = null;
-      currentCursorRef.current = { stepIndex: 0, chunkIndex: 0, offsetSec: 0 };
+      const startStepIndex = computeWallClockStartStep(booth.boothId, steps.length);
+      currentCursorRef.current = { stepIndex: startStepIndex, chunkIndex: 0, offsetSec: 0 };
 
       setActiveBoothId(booth.boothId);
       setActiveProductId(null);
@@ -1007,7 +1024,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
               if (!audioCtx.isAudioAuthorized()) {
                 return;
               }
-              await playFromCursor(booth, playableSteps, filteredPack, { stepIndex: 0, chunkIndex: 0, offsetSec: 0 }, runNonce, {
+              const wallStartIdx = computeWallClockStartStep(booth.boothId, playableSteps.length);
+              await playFromCursor(booth, playableSteps, filteredPack, { stepIndex: wallStartIdx, chunkIndex: 0, offsetSec: 0 }, runNonce, {
                 skipBackendSynth: strictDualVoice,
                 allowLegacyFallback: !strictDualVoice,
                 hybridAudioCtx: audioCtx,
@@ -1028,7 +1046,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           if (!audioCtx.isAudioAuthorized()) {
             return;
           }
-          await playFromCursor(booth, steps, pack, { stepIndex: 0, chunkIndex: 0, offsetSec: 0 }, runNonce, {
+          const wallStartIdx = computeWallClockStartStep(booth.boothId, steps.length);
+          await playFromCursor(booth, steps, pack, { stepIndex: wallStartIdx, chunkIndex: 0, offsetSec: 0 }, runNonce, {
             skipBackendSynth: strictDualVoice,
             allowLegacyFallback: !strictDualVoice,
             hybridAudioCtx: audioCtx,
@@ -1039,7 +1058,8 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           if (!isMountedRef.current || sessionNonceRef.current !== runNonce || directCtx.sessionSignal.aborted) {
             return;
           }
-          await playFromCursor(booth, steps, null, { stepIndex: 0, chunkIndex: 0, offsetSec: 0 }, runNonce, {
+          const wallStartIdx = computeWallClockStartStep(booth.boothId, steps.length);
+          await playFromCursor(booth, steps, null, { stepIndex: wallStartIdx, chunkIndex: 0, offsetSec: 0 }, runNonce, {
             directTtsOnly: true,
             directTtsCtx: directCtx,
           });
@@ -1388,6 +1408,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
     animState,
     highlightedProduct,
     currentSubtitle: null,
+    activeLipSyncVideoUrl,
     isMuted,
     errorMessage,
     handleNpcClick,

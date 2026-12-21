@@ -7,6 +7,7 @@ import {
 } from '../../services/v28Api';
 import { EnvironmentThemeSelector } from './EnvironmentThemeSelector';
 import { LiveBackdropStudio } from './LiveBackdropStudio';
+import { McAvatarSetupCard } from './McAvatarSetupCard';
 import { DomainOnboardingPanel } from './DomainOnboardingPanel';
 
 export const AdminMultiShopView: React.FC<{
@@ -309,7 +310,21 @@ export const AdminMultiShopView: React.FC<{
         )}
       </div>
 
-      <DomainOnboardingPanel mode="admin" booths={booths} onApproved={onWorldUpdated} />
+      <details
+        style={{
+          background: '#fff',
+          borderRadius: 14,
+          padding: '12px 16px',
+          border: '1px solid #e2e8f0',
+        }}
+      >
+        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13.5, color: '#334155' }}>
+          Duyệt yêu cầu quét website (Onboarding)
+        </summary>
+        <div style={{ marginTop: 12 }}>
+          <DomainOnboardingPanel mode="admin" booths={booths} onApproved={onWorldUpdated} />
+        </div>
+      </details>
     </div>
   );
 };
@@ -325,6 +340,7 @@ export const ExhibitorPortalView: React.FC<{
   const [logoUrl, setLogoUrl] = useState('');
   const [boothId, setBoothId] = useState('');
   const [quota, setQuota] = useState({ max: 50, activeCount: 0, remaining: 50 });
+  const [activeTab, setActiveTab] = useState<'info' | 'live' | 'mc'>('info');
   const [products, setProducts] = useState<V28Product[]>([]);
   const [slots, setSlots] = useState<Array<string | null>>([null, null, null, null, null, null]);
   const [submissions, setSubmissions] = useState<
@@ -434,8 +450,56 @@ export const ExhibitorPortalView: React.FC<{
           </div>
         </div>
         <button type="button" className="v28-btn v28-btn--primary" onClick={onOpenCatalog}>
-          Quản lý Kho sản phẩm & Import URL
+          Quản lý Kho sản phẩm &amp; Import URL
         </button>
+      </div>
+
+      {/* Zero-scroll 3-Tab Switcher for Exhibitor Portal */}
+      <div
+        role="tablist"
+        aria-label="Mục quản lý gian hàng"
+        style={{
+          display: 'inline-flex',
+          gap: 6,
+          padding: 4,
+          borderRadius: 12,
+          background: '#e2e8f0',
+          alignSelf: 'flex-start',
+          flexWrap: 'wrap',
+        }}
+      >
+        {(
+          [
+            { id: 'info', label: 'Thông tin & Không gian' },
+            { id: 'live', label: 'Livestream & Phông nền' },
+            { id: 'mc', label: 'Nhân viên tư vấn ảo (MC)' },
+          ] as const
+        ).map((tab) => {
+          const active = activeTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setActiveTab(tab.id)}
+              style={{
+                padding: '8px 16px',
+                borderRadius: 9,
+                border: 'none',
+                background: active ? '#ffffff' : 'transparent',
+                color: active ? '#0f172a' : '#475569',
+                fontWeight: active ? 700 : 600,
+                fontSize: 13,
+                cursor: 'pointer',
+                boxShadow: active ? '0 1px 4px rgba(15,23,42,0.12)' : 'none',
+                transition: 'all 140ms ease',
+              }}
+            >
+              {tab.label}
+            </button>
+          );
+        })}
       </div>
 
       {msg && (
@@ -449,7 +513,7 @@ export const ExhibitorPortalView: React.FC<{
         </div>
       )}
 
-      {activeExhId && (
+      {activeTab === 'info' && activeExhId && (
         <div
           style={{
             background: '#fff',
@@ -499,11 +563,12 @@ export const ExhibitorPortalView: React.FC<{
         </div>
       )}
 
-      {!boothId ? (
+      {activeTab === 'info' && !boothId && (
         <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0', fontSize: 13 }}>
           Tài khoản chưa được Admin gán gian hàng 3D. Bạn vẫn có thể chuẩn bị sản phẩm trong Kho sản phẩm trước.
         </div>
-      ) : (
+      )}
+      {activeTab === 'info' && boothId && (
         <form
           onSubmit={handleSubmitBooth}
           style={{
@@ -516,7 +581,7 @@ export const ExhibitorPortalView: React.FC<{
             gap: 12,
           }}
         >
-          <div style={{ fontWeight: 700, fontSize: 15 }}>Thông tin Gian hàng & 6 Vị trí trưng bày 3D</div>
+          <div style={{ fontWeight: 700, fontSize: 15 }}>Thông tin Gian hàng</div>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
               Tên gian hàng
@@ -562,29 +627,6 @@ export const ExhibitorPortalView: React.FC<{
               style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
             />
           </label>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: 10 }}>
-            {slots.map((pid, idx) => (
-              <label key={idx} style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-                Slot #{idx + 1}
-                <select
-                  value={pid || ''}
-                  onChange={(e) => {
-                    const next = [...slots];
-                    next[idx] = e.target.value || null;
-                    setSlots(next);
-                  }}
-                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-                >
-                  <option value="">-- Trống --</option>
-                  {products.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            ))}
-          </div>
           <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
             <button type="submit" disabled={submitting} className="v28-btn v28-btn--primary">
               {submitting ? 'Đang cập nhật...' : 'Lưu & Cập nhật gian hàng ngay'}
@@ -593,20 +635,23 @@ export const ExhibitorPortalView: React.FC<{
         </form>
       )}
 
-      {boothId && <LiveBackdropStudio boothId={boothId} />}
+      {activeTab === 'live' && boothId && (
+        <LiveBackdropStudio boothId={boothId} showMcCard={false} />
+      )}
+      {activeTab === 'live' && !boothId && (
+        <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0', fontSize: 13 }}>
+          Tài khoản chưa được Admin gán gian hàng 3D nên chưa thể cấu hình Livestream.
+        </div>
+      )}
 
-      <DomainOnboardingPanel mode="exhibitor" companyId={companyId} boothId={boothId || undefined} />
-
-      {submissions.length > 0 && (
-        <div style={{ background: '#fff', borderRadius: 14, padding: 16, border: '1px solid #e2e8f0', fontSize: 13 }}>
-          <strong>Lịch sử gửi duyệt:</strong>
-          <ul style={{ margin: '8px 0 0 18px', padding: 0 }}>
-            {submissions.slice(0, 5).map((s) => (
-              <li key={s.id}>
-                {s.id} — <strong>{s.status}</strong> ({s.createdAt})
-              </li>
-            ))}
-          </ul>
+      {activeTab === 'mc' && boothId && (
+        <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0' }}>
+          <McAvatarSetupCard boothId={boothId} />
+        </div>
+      )}
+      {activeTab === 'mc' && !boothId && (
+        <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0', fontSize: 13 }}>
+          Tài khoản chưa được Admin gán gian hàng 3D nên chưa thể cấu hình Nhân viên MC.
         </div>
       )}
     </div>

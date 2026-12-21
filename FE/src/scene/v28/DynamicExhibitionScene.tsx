@@ -23,10 +23,15 @@ import {
 import { getTextureCacheStats } from './v28BoothAssets';
 import { V27VisualKitLayer, useV27TerrazzoFloorTexture } from './V27VisualKit';
 import {
+  getMcPersonSegmenter,
+  renderSegmentedPersonFrame,
+} from '../../utils/mcPersonCutout';
+import {
   ExhibitionEnvironmentLayer,
   getEnvironmentLightingSpec,
 } from './ExhibitionEnvironmentLayer';
 import { YouthEntranceArch3D } from './YouthEntranceArch3D';
+import { AmbientVisitorsLayer } from './AmbientVisitorsLayer';
 import type { V28OnboardingGuideSignal } from '../../services/v28OnboardingStateMachine';
 import {
   clampCameraPosition,
@@ -36,6 +41,7 @@ import {
   isPointWalkable,
   stepSeamlessFreeMove,
 } from './v28NavigationBounds';
+import { computeStaticPropColliders } from './v28EnvPlacement';
 import {
   computeV28BoothFocusCamera,
   computeV28CameraRelativeMove,
@@ -122,6 +128,7 @@ export interface V28RemoteAvatarView {
 export interface DynamicExhibitionSceneProps {
   world: V28ExhibitionVersionDetail;
   cameraMode: V28CameraMode;
+  firstPersonMode?: boolean;
   focusedBooth: V28BoothPlacementView | null;
   playerTarget: { x: number; z: number } | null;
   autoWalkRequest?: { nonce: number; waypoints: RoutePoint[] } | null;
@@ -141,6 +148,7 @@ export interface DynamicExhibitionSceneProps {
   isNpcSpeaking?: boolean;
   npcSessionState?: NpcSessionState;
   activeNpcBoothId?: string | null;
+  activeLipSyncVideoUrl?: string | null;
   highlightedProduct?: HighlightedBoothProduct | null;
   guidedRoute?: GuidedRouteResult | null;
   activeNavWaypoints?: RoutePoint[] | null;
@@ -171,7 +179,7 @@ export interface DynamicExhibitionSceneProps {
 function resolveMcSceneUrl(raw: string): string {
   if (!raw) return '';
   if (raw.includes('portrait-3d0baa65-4.jpg')) return '/mc/mc-female-portrait.jpg';
-  if (raw.includes('vid-15f57211-a.mp4')) return '/mc/mc-female-talking.mp4';
+  if (raw.includes('vid-15f57211-a.mp4') || raw.includes('vid-4f73d6c3-1.mp4')) return '/mc/mc-female-talking.mp4';
   if (raw.startsWith('/mc/')) return raw;
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) return raw;
   const base = API_BASE_URL.replace(/\/api$/, '');
@@ -219,9 +227,101 @@ function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId)
   return tex;
 }
 
-const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(0.96, 1.32);
-const HUMAN_MC_FRAME_GEOM = new THREE.BoxGeometry(1.02, 1.38, 0.04);
+const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.16, 1.48);
 const HUMAN_MC_PILL_GEOM = new THREE.PlaneGeometry(1.22, 0.31);
+
+type McBgMode = 'arch' | 'transparent' | 'chroma' | 'segmented';
+
+function detectMcBackgroundMode(source: CanvasImageSource | null | undefined): McBgMode {
+  if (!source) return 'arch';
+  try {
+    const sample = 24;
+    const c = document.createElement('canvas');
+    c.width = sample;
+    c.height = sample;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return 'arch';
+    ctx.drawImage(source, 0, 0, sample, sample);
+    const coords = [
+      [1, 1],
+      [sample - 2, 1],
+      [1, Math.floor(sample / 3)],
+      [sample - 2, Math.floor(sample / 3)],
+    ];
+    let transparentCount = 0;
+    let greenCount = 0;
+    for (const [x, y] of coords) {
+      const [r, g, b, a] = ctx.getImageData(x, y, 1, 1).data;
+      if (a < 200) transparentCount++;
+      else if (g > 80 && g > r * 1.18 && g > b * 1.18) greenCount++;
+    }
+    if (transparentCount >= 2) return 'transparent';
+    if (greenCount >= 3) return 'chroma';
+    return 'arch';
+  } catch {
+    return 'arch';
+  }
+}
+
+function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: true,
+    toneMapped: false,
+    uniforms: {
+      uMap: { value: initialMap },
+    },
+    vertexShader: `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: `
+      uniform sampler2D uMap;
+      varying vec2 vUv;
+      void main() {
+        vec4 tex = texture2D(uMap, vUv);
+        float rbMax = max(tex.r, tex.b);
+        float greenExcess = tex.g - rbMax;
+        // Soft chroma-key cutout for green-screen MC portraits & videos
+        float alpha = 1.0 - smoothstep(0.08, 0.24, greenExcess);
+        if (alpha < 0.04) discard;
+        // Suppress green spill around hair and shoulders
+        vec3 color = tex.rgb;
+        if (greenExcess > 0.0) {
+          color.g = min(color.g, rbMax + 0.04);
+        }
+        gl_FragColor = vec4(color, alpha * tex.a);
+      }
+    `,
+  });
+}
+
+let cachedMcFeatherAlphaTex: THREE.CanvasTexture | null = null;
+function getMcFeatherAlphaTexture(): THREE.CanvasTexture {
+  if (cachedMcFeatherAlphaTex) return cachedMcFeatherAlphaTex;
+  const w = 256;
+  const h = 320;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, w, h);
+    // Crisp frameless arch/pill cutout (no blurry white halo)
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.roundRect(10, 10, w - 20, h - 18, [w / 2, w / 2, 18, 18]);
+    ctx.fill();
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  cachedMcFeatherAlphaTex = tex;
+  return tex;
+}
 
 function createFallbackMcTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -254,19 +354,96 @@ function createFallbackMcTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+const MC_VOICE_OPEN_THRESHOLD = 0.055;
+const MC_VOICE_CLOSE_THRESHOLD = 0.032;
+const MC_SILENCE_HOLD_SEC = 0.12;
+const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.65;
+const MC_TALK_RATE_MIN = 0.56;
+const MC_TALK_RATE_MAX = 0.78;
+const MC_TALK_RATE_FALLBACK = 0.64;
+
+let cachedMcBackdropShadowTex: THREE.CanvasTexture | null = null;
+function getMcBackdropShadowTexture(): THREE.CanvasTexture {
+  if (cachedMcBackdropShadowTex) return cachedMcBackdropShadowTex;
+  const w = 256;
+  const h = 320;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const grad = ctx.createRadialGradient(w * 0.5, h * 0.52, w * 0.08, w * 0.5, h * 0.52, w * 0.48);
+    grad.addColorStop(0, 'rgba(0, 0, 0, 0.46)');
+    grad.addColorStop(0.55, 'rgba(0, 0, 0, 0.18)');
+    grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, w, h);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  cachedMcBackdropShadowTex = tex;
+  return tex;
+}
+
+function resolveMcEnvTint(theme?: string): string {
+  switch (theme) {
+    case 'nha_trang_beach':
+      return '#fff9ef';
+    case 'hoi_an_old_town':
+      return '#fff2dc';
+    case 'da_lat_highland':
+      return '#f3f9ff';
+    case 'countryside_village':
+    case 'mekong_floating_market':
+      return '#fffaf0';
+    default:
+      return '#ffffff';
+  }
+}
+
 const HumanAiMc3D: React.FC<{
   portraitUrl: string;
   talkingVideoUrl: string;
+  lipSyncVideoUrl?: string | null;
   isSpeaking: boolean;
+  lookTargetLocalX?: number | null;
+  tintColor?: string;
   onActivate: () => void;
-}> = React.memo(({ portraitUrl, talkingVideoUrl, isSpeaking, onActivate }) => {
+}> = React.memo(({ portraitUrl, talkingVideoUrl, lipSyncVideoUrl, isSpeaking, lookTargetLocalX = null, tintColor = '#ffffff', onActivate }) => {
   const voiceSnapshot = useGlobalVoiceSnapshot();
   const [portraitTex, setPortraitTex] = useState<THREE.Texture | null>(null);
-  const [videoTex, setVideoTex] = useState<THREE.Texture | null>(null);
+  const [mcBgMode, setMcBgMode] = useState<McBgMode>('arch');
+  const portraitTexRef = useRef<THREE.Texture | null>(null);
+  const matRef = useRef<THREE.MeshBasicMaterial | null>(null);
+  const chromaMatRef = useRef<THREE.ShaderMaterial | null>(null);
+  const mcMotionGroupRef = useRef<THREE.Group | null>(null);
+  const lastTalkingActiveRef = useRef<boolean>(false);
+  const transitionPulseRef = useRef<number>(1.0);
+  const videoElRef = useRef<HTMLVideoElement | null>(null);
+  const videoTexRef = useRef<THREE.VideoTexture | null>(null);
+  const videoReadyRef = useRef<boolean>(false);
+  const isExactLipSyncRef = useRef<boolean>(false);
+
+  // Automatic MediaPipe person-cutout refs (mutated in useFrame for zero React re-renders)
+  const segmenterRef = useRef<Awaited<ReturnType<typeof getMcPersonSegmenter>>>(null);
+  const segMaskCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const portraitCutoutCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const portraitCutoutTexRef = useRef<THREE.CanvasTexture | null>(null);
+  const videoCutoutCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const videoCutoutTexRef = useRef<THREE.CanvasTexture | null>(null);
+  const lastVideoSegTimeRef = useRef<number>(-1);
+  const lastSegClockRef = useRef<number>(0);
+
+  // Amplitude-driven lip-sync state (mutated in useFrame to avoid React re-renders)
+  const smoothedAmpRef = useRef<number>(0);
+  const voiceActiveRef = useRef<boolean>(false);
+  const silenceTimerRef = useRef<number>(0);
+  const noWebAudioTimerRef = useRef<number>(0);
 
   useEffect(() => {
     const src = resolveMcSceneUrl(portraitUrl);
     if (!src) {
+      portraitTexRef.current = null;
       setPortraitTex(null);
       return;
     }
@@ -281,11 +458,42 @@ const HumanAiMc3D: React.FC<{
           return;
         }
         tex.colorSpace = THREE.SRGBColorSpace;
+        portraitTexRef.current = tex;
+        const detectedMode = detectMcBackgroundMode(tex.image as CanvasImageSource | undefined);
+        setMcBgMode(detectedMode);
         setPortraitTex(tex);
+
+        // Auto-segment regular MC portraits using MediaPipe Selfie Segmenter so users don't need CapCut
+        if (detectedMode === 'arch') {
+          void getMcPersonSegmenter().then((seg) => {
+            if (cancelled || !seg) return;
+            segmenterRef.current = seg;
+            if (!segMaskCanvasRef.current) segMaskCanvasRef.current = document.createElement('canvas');
+            if (!portraitCutoutCanvasRef.current) portraitCutoutCanvasRef.current = document.createElement('canvas');
+            const img = tex.image as HTMLImageElement | HTMLCanvasElement;
+            const ok = renderSegmentedPersonFrame(
+              seg,
+              img,
+              portraitCutoutCanvasRef.current,
+              segMaskCanvasRef.current
+            );
+            if (!cancelled && ok) {
+              portraitCutoutTexRef.current?.dispose();
+              const cutTex = new THREE.CanvasTexture(portraitCutoutCanvasRef.current);
+              cutTex.colorSpace = THREE.SRGBColorSpace;
+              cutTex.needsUpdate = true;
+              portraitCutoutTexRef.current = cutTex;
+              setMcBgMode('segmented');
+            }
+          });
+        }
       },
       undefined,
       () => {
-        if (!cancelled) setPortraitTex(null);
+        if (!cancelled) {
+          portraitTexRef.current = null;
+          setPortraitTex(null);
+        }
       }
     );
     return () => {
@@ -294,18 +502,28 @@ const HumanAiMc3D: React.FC<{
   }, [portraitUrl]);
 
   useEffect(() => {
-    const vSrc = resolveMcSceneUrl(talkingVideoUrl);
+    const exactLipSyncSrc = lipSyncVideoUrl ? resolveMcSceneUrl(lipSyncVideoUrl) : '';
+    const vSrc = exactLipSyncSrc || resolveMcSceneUrl(talkingVideoUrl);
+    const exactMode = Boolean(exactLipSyncSrc);
+    isExactLipSyncRef.current = exactMode;
+
     if (!isSpeaking || !vSrc) {
-      setVideoTex(null);
+      videoElRef.current = null;
+      videoTexRef.current = null;
+      videoReadyRef.current = false;
+      smoothedAmpRef.current = 0;
+      voiceActiveRef.current = false;
+      silenceTimerRef.current = 0;
+      noWebAudioTimerRef.current = 0;
       return;
     }
     let cancelled = false;
     const vid = document.createElement('video');
     vid.src = vSrc;
     vid.muted = true;
-    vid.loop = true;
+    vid.loop = !exactMode;
     vid.playsInline = true;
-    vid.autoplay = true;
+    vid.preload = 'auto';
     vid.crossOrigin = 'anonymous';
     vid.style.position = 'fixed';
     vid.style.left = '0px';
@@ -323,37 +541,287 @@ const HumanAiMc3D: React.FC<{
     tex.magFilter = THREE.LinearFilter;
     tex.generateMipmaps = false;
 
-    const reveal = () => {
-      if (!cancelled) setVideoTex(tex);
+    videoElRef.current = vid;
+    videoTexRef.current = tex;
+    videoReadyRef.current = false;
+    smoothedAmpRef.current = 0;
+    voiceActiveRef.current = false;
+    silenceTimerRef.current = 0;
+    noWebAudioTimerRef.current = 0;
+
+    const markReady = () => {
+      if (!cancelled) {
+        videoReadyRef.current = true;
+      }
     };
-    vid.addEventListener('loadeddata', reveal, { once: true });
-    vid.addEventListener('playing', reveal, { once: true });
-    vid.play().catch(() => {});
+    vid.addEventListener('loadeddata', markReady, { once: true });
+    vid.addEventListener('canplay', markReady, { once: true });
+    vid.load();
 
     return () => {
       cancelled = true;
+      videoElRef.current = null;
+      videoTexRef.current = null;
+      videoReadyRef.current = false;
       vid.pause();
       vid.src = '';
       vid.remove();
       tex.dispose();
     };
-  }, [isSpeaking, talkingVideoUrl]);
+  }, [isSpeaking, talkingVideoUrl, lipSyncVideoUrl]);
 
   const pillTex = useMemo(
     () => createLowerVoicePillTexture(isSpeaking, voiceSnapshot.selectedVoice),
     [isSpeaking, voiceSnapshot.selectedVoice]
   );
   const fallbackTex = useMemo(() => createFallbackMcTexture(), []);
+  const featherAlphaTex = useMemo(() => getMcFeatherAlphaTexture(), []);
 
   useEffect(() => () => pillTex.dispose(), [pillTex]);
   useEffect(() => () => fallbackTex.dispose(), [fallbackTex]);
 
-  const activeTex = (isSpeaking && videoTex) || portraitTex || fallbackTex;
+  useEffect(() => {
+    return () => {
+      portraitCutoutTexRef.current?.dispose();
+      portraitCutoutTexRef.current = null;
+      videoCutoutTexRef.current?.dispose();
+      videoCutoutTexRef.current = null;
+    };
+  }, []);
+
+  const mcShadowTex = useMemo(() => getMcBackdropShadowTexture(), []);
+
+  /**
+   * Returns a live person-cutout CanvasTexture for the talking video when MediaPipe segmentation is active,
+   * throttled to ~18 FPS so weak PCs stay smooth while hair/shoulders remain cleanly separated.
+   */
+  const resolveTalkingTexture = (
+    vid: HTMLVideoElement,
+    fallbackVTex: THREE.VideoTexture,
+    elapsedSec: number
+  ): THREE.Texture => {
+    const seg = segmenterRef.current;
+    if (mcBgMode !== 'segmented' || !seg) return fallbackVTex;
+    if (!segMaskCanvasRef.current) segMaskCanvasRef.current = document.createElement('canvas');
+    if (!videoCutoutCanvasRef.current) videoCutoutCanvasRef.current = document.createElement('canvas');
+    if (
+      elapsedSec - lastSegClockRef.current >= 0.055 ||
+      Math.abs(vid.currentTime - lastVideoSegTimeRef.current) > 0.04
+    ) {
+      lastSegClockRef.current = elapsedSec;
+      lastVideoSegTimeRef.current = vid.currentTime;
+      const ok = renderSegmentedPersonFrame(
+        seg,
+        vid,
+        videoCutoutCanvasRef.current,
+        segMaskCanvasRef.current
+      );
+      if (ok) {
+        if (!videoCutoutTexRef.current) {
+          const cutTex = new THREE.CanvasTexture(videoCutoutCanvasRef.current);
+          cutTex.colorSpace = THREE.SRGBColorSpace;
+          videoCutoutTexRef.current = cutTex;
+        }
+        videoCutoutTexRef.current.needsUpdate = true;
+      }
+    }
+    return videoCutoutTexRef.current || portraitCutoutTexRef.current || fallbackVTex;
+  };
+
+  // Synchronize talking video & portrait texture:
+  // - Cách 1 (exact lipSyncVideoUrl): timecode-locked 1:1 to npcWebAudioPlayer.getCurrentOffsetSec()
+  // - Cách 2 (fallback): amplitude-gated talking video at calm cadence
+  const applyMcTexture = (tex: THREE.Texture) => {
+    const mat = matRef.current;
+    if (mat && mat.map !== tex) {
+      mat.map = tex;
+      mat.needsUpdate = true;
+    }
+    const cMat = chromaMatRef.current;
+    if (cMat && cMat.uniforms.uMap.value !== tex) {
+      cMat.uniforms.uMap.value = tex;
+    }
+  };
+
+  useFrame(({ clock }, rawDelta) => {
+    const elapsed = clock.getElapsedTime();
+    const safeDelta = Math.min(Math.max(rawDelta, 0.001), 0.1);
+
+    // Group 1 Naturalism: Idle breathing, subtle sway, smooth product look-at & soft switch settle
+    const mg = mcMotionGroupRef.current;
+    if (mg) {
+      const speakingMotion = isSpeaking && voiceActiveRef.current;
+      const breath = Math.sin(elapsed * 1.9);
+      const sway = Math.sin(elapsed * 1.15);
+      const targetRotY =
+        speakingMotion && lookTargetLocalX !== null
+          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.075, -0.14, 0.14)
+          : 0;
+      const targetPosX =
+        speakingMotion && lookTargetLocalX !== null
+          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.04, -0.09, 0.09)
+          : 0;
+      const lookAlpha = 1 - Math.exp(-3.8 * safeDelta);
+      mg.rotation.y = THREE.MathUtils.lerp(mg.rotation.y, targetRotY, lookAlpha);
+      mg.position.x = THREE.MathUtils.lerp(mg.position.x, targetPosX, lookAlpha);
+      mg.rotation.z = sway * (speakingMotion ? 0.015 : 0.0085);
+      mg.position.y = 1.44 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.008 : breath * 0.003);
+
+      // Soft cross-fade/settle pulse on idle <-> talking transitions (~150ms)
+      if (speakingMotion !== lastTalkingActiveRef.current) {
+        lastTalkingActiveRef.current = speakingMotion;
+        transitionPulseRef.current = 0.86;
+      }
+      transitionPulseRef.current = THREE.MathUtils.lerp(
+        transitionPulseRef.current,
+        1.0,
+        1 - Math.exp(-16 * safeDelta)
+      );
+      if (matRef.current) {
+        matRef.current.opacity = transitionPulseRef.current;
+      }
+
+      const breathScaleY = 1 + breath * (speakingMotion ? 0.011 : 0.0075);
+      mg.scale.set(1, breathScaleY, 1);
+    }
+
+    if (!matRef.current && !chromaMatRef.current) return;
+
+    const idleTex =
+      (mcBgMode === 'segmented' && portraitCutoutTexRef.current) ||
+      portraitTexRef.current ||
+      fallbackTex;
+    const vid = videoElRef.current;
+    const vTex = videoTexRef.current;
+
+    if (!isSpeaking || !vid || !vTex || !videoReadyRef.current) {
+      if (vid && !vid.paused) {
+        vid.pause();
+      }
+      applyMcTexture(idleTex);
+      return;
+    }
+
+    const audioState = npcWebAudioPlayer.getDebugState();
+
+    // Cách 1: Exact fal.ai lip-sync MP4 locked 1:1 to Web Audio playback timecode
+    if (isExactLipSyncRef.current) {
+      if (Math.abs(vid.playbackRate - 1.0) > 0.02) {
+        vid.playbackRate = 1.0;
+      }
+      if (audioState.hasActiveSource) {
+        const audioOffset = npcWebAudioPlayer.getCurrentOffsetSec();
+        const hasDur = Number.isFinite(vid.duration) && vid.duration > 0.1;
+        if (!hasDur || audioOffset < vid.duration - 0.05) {
+          if (Math.abs(vid.currentTime - audioOffset) > 0.14) {
+            try {
+              vid.currentTime = audioOffset;
+            } catch {
+              // ignore seek while buffering
+            }
+          }
+          if (vid.paused) {
+            vid.play().catch(() => {});
+          }
+          applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+          return;
+        }
+      }
+      if (!vid.paused) {
+        vid.pause();
+      }
+      applyMcTexture(idleTex);
+      return;
+    }
+
+    const delta = Math.min(Math.max(rawDelta, 0.001), 0.1);
+
+    if (audioState.hasActiveSource && !audioState.muted) {
+      noWebAudioTimerRef.current = 0;
+      const rawAmp = npcWebAudioPlayer.getAudioAmplitude();
+      const smoothRate = rawAmp > smoothedAmpRef.current ? 24 : 12;
+      const alpha = Math.min(1, delta * smoothRate);
+      const amp = smoothedAmpRef.current + (rawAmp - smoothedAmpRef.current) * alpha;
+      smoothedAmpRef.current = amp;
+
+      if (amp >= MC_VOICE_OPEN_THRESHOLD) {
+        silenceTimerRef.current = 0;
+        voiceActiveRef.current = true;
+      } else if (amp <= MC_VOICE_CLOSE_THRESHOLD) {
+        silenceTimerRef.current += delta;
+        if (silenceTimerRef.current >= MC_SILENCE_HOLD_SEC) {
+          voiceActiveRef.current = false;
+        }
+      }
+
+      if (voiceActiveRef.current) {
+        const targetRate = Math.max(
+          MC_TALK_RATE_MIN,
+          Math.min(MC_TALK_RATE_MAX, MC_TALK_RATE_MIN + Math.min(1, amp * 1.25) * (MC_TALK_RATE_MAX - MC_TALK_RATE_MIN))
+        );
+        if (Math.abs(vid.playbackRate - targetRate) > 0.03) {
+          vid.playbackRate = targetRate;
+        }
+        if (vid.paused) {
+          vid.play().catch(() => {});
+        }
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+      } else {
+        if (!vid.paused) {
+          vid.pause();
+        }
+        applyMcTexture(idleTex);
+      }
+    } else {
+      // During brief gaps between clips, keep mouth closed (portrait).
+      // Only fall back to continuous talking video if Web Audio stays inactive
+      // (e.g. muted audio, HTMLAudioElement fallback, or browser WebSpeech).
+      noWebAudioTimerRef.current += delta;
+      if (noWebAudioTimerRef.current >= MC_NO_WEBAUDIO_FALLBACK_SEC) {
+        if (Math.abs(vid.playbackRate - MC_TALK_RATE_FALLBACK) > 0.03) {
+          vid.playbackRate = MC_TALK_RATE_FALLBACK;
+        }
+        if (vid.paused) {
+          vid.play().catch(() => {});
+        }
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+      } else {
+        if (!vid.paused) {
+          vid.pause();
+        }
+        applyMcTexture(idleTex);
+      }
+    }
+  });
+
+  const initialTex =
+    (mcBgMode === 'segmented' && portraitCutoutTexRef.current) ||
+    portraitTex ||
+    fallbackTex;
+  const chromaShaderMat = useMemo(() => {
+    if (mcBgMode !== 'chroma') return null;
+    return createMcChromaKeyMaterial(initialTex);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mcBgMode]);
+
+  useEffect(() => {
+    chromaMatRef.current = chromaShaderMat;
+    if (chromaShaderMat) {
+      chromaShaderMat.uniforms.uMap.value = portraitTexRef.current || fallbackTex;
+    }
+    return () => {
+      chromaShaderMat?.dispose();
+      if (chromaMatRef.current === chromaShaderMat) {
+        chromaMatRef.current = null;
+      }
+    };
+  }, [chromaShaderMat, fallbackTex]);
 
   return (
     <group>
-      {/* Human AI MC Presenter behind the red-cloth table */}
+      {/* Human AI MC Presenter behind the red-cloth table (auto cutout + breathing + look-at + backdrop shadow) */}
       <group
+        ref={mcMotionGroupRef}
         position={[0, 1.44, -0.84]}
         onClick={(e) => {
           e.stopPropagation();
@@ -368,16 +836,34 @@ const HumanAiMc3D: React.FC<{
           document.body.style.cursor = 'auto';
         }}
       >
-        <mesh geometry={HUMAN_MC_FRAME_GEOM}>
-          <meshStandardMaterial color={isSpeaking ? '#10b981' : '#064e3b'} roughness={0.35} metalness={0.4} />
+        {/* Soft studio drop shadow cast on booth backdrop behind MC */}
+        <mesh
+          position={[0.04, -0.02, -0.10]}
+          scale={[1.18, 1.04, 1]}
+          geometry={HUMAN_MC_PLANE_GEOM}
+        >
+          <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
         </mesh>
         <mesh position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
-          <meshBasicMaterial map={activeTex} toneMapped={false} />
+          {mcBgMode === 'chroma' && chromaShaderMat ? (
+            <primitive object={chromaShaderMat} attach="material" />
+          ) : (
+            <meshBasicMaterial
+              key={`mc-mat-${mcBgMode}`}
+              ref={matRef}
+              map={initialTex}
+              color={tintColor}
+              alphaMap={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? undefined : featherAlphaTex}
+              transparent
+              alphaTest={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? 0.05 : 0.5}
+              toneMapped={false}
+            />
+          )}
         </mesh>
       </group>
 
-      {/* Voice selector pill positioned on front-left of the red tablecloth: unobstructed by player, never covers MC or backdrop */}
-      <Billboard position={[-1.02, 0.48, 0.66]} follow>
+      {/* Voice selector pill mounted flat on front-left OUTSIDE scaled red tablecloth so it's always visible on every booth */}
+      <group position={[-1.25, 0.44, 0.78]}>
         <mesh
           geometry={HUMAN_MC_PILL_GEOM}
           onClick={(e) => {
@@ -402,7 +888,7 @@ const HumanAiMc3D: React.FC<{
         >
           <meshBasicMaterial map={pillTex} transparent side={THREE.DoubleSide} toneMapped={false} />
         </mesh>
-      </Billboard>
+      </group>
     </group>
   );
 });
@@ -468,6 +954,7 @@ interface InnerSceneProps extends DynamicExhibitionSceneProps { }
 const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   world,
   cameraMode,
+  firstPersonMode = false,
   focusedBooth,
   paginatedBooth = null,
   playerTarget,
@@ -488,6 +975,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   isNpcSpeaking = false,
   npcSessionState = 'IDLE',
   activeNpcBoothId = null,
+  activeLipSyncVideoUrl = null,
   highlightedProduct = null,
   guidedRoute = null,
   activeNavWaypoints = null,
@@ -570,6 +1058,8 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     state: 'idle',
   });
   const keysRef = useRef<Record<string, boolean>>({});
+  const jumpYRef = useRef<number>(0);
+  const jumpVyRef = useRef<number>(0);
   const moveTargetRef = useRef<{ x: number; z: number } | null>(null);
   const autoWalkQueueRef = useRef<RoutePoint[]>([]);
   const onAutoWalkCompleteRef = useRef(onAutoWalkComplete);
@@ -662,7 +1152,16 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     [shouldSuppressInteractionClick]
   );
 
-  const getLivePlayerTransform = useCallback(() => playerPosRef.current, []);
+  const getLivePlayerTransform = useCallback(
+    () => ({
+      x: playerPosRef.current.x,
+      y: jumpYRef.current,
+      z: playerPosRef.current.z,
+      rotationY: playerPosRef.current.rotationY,
+      state: playerPosRef.current.state,
+    }),
+    []
+  );
 
   // Reset active touch gestures whenever entering Focus mode so joystick never stays stuck
   useEffect(() => {
@@ -696,22 +1195,27 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     }
   }, [world.versionId, world.spawnPoint.x, world.spawnPoint.z, world.spawnPoint.rotationY]);
 
-  // Precomputed ROTATED booth AABBs & adaptive multi-region walkable areas
+  // Precomputed ROTATED booth AABBs + all static world prop colliders & adaptive multi-region walkable areas
   const boothColliders = useMemo(
     () => world.booths.map((b) => computeRotatedBoothCollider(b, 0.35)),
     [world.booths]
   );
+  const propColliders = useMemo(() => computeStaticPropColliders(world), [world]);
+  const allColliders = useMemo(
+    () => [...boothColliders, ...propColliders],
+    [boothColliders, propColliders]
+  );
   const walkableRegions = useMemo(() => deriveWalkableRegions(world), [world]);
 
   const isWalkable = (x: number, z: number) =>
-    isPointWalkable(x, z, walkableRegions, boothColliders);
+    isPointWalkable(x, z, walkableRegions, allColliders);
 
   // Phase 8 Revision: If realtime zone compaction moves geometry over the avatar's current spot
   // or shrinks hallBounds around it, safely nudge avatar to nearest valid walkable point (never moves valid users).
   useEffect(() => {
     const p = playerPosRef.current;
-    if (!isPointWalkable(p.x, p.z, walkableRegions, boothColliders)) {
-      const safe = clampPointToWalkable(p.x, p.z, walkableRegions, boothColliders, world.spawnPoint);
+    if (!isPointWalkable(p.x, p.z, walkableRegions, allColliders)) {
+      const safe = clampPointToWalkable(p.x, p.z, walkableRegions, allColliders, world.spawnPoint);
       playerPosRef.current = { ...p, x: safe.x, z: safe.z, state: 'idle' };
       moveTargetRef.current = null;
       if (avatarRef.current) {
@@ -720,7 +1224,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       onPlayerMove?.({ ...playerPosRef.current });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [walkableRegions, boothColliders]);
+  }, [walkableRegions, allColliders]);
 
   // Apply click/tap target clamped to valid walkable space (cancels any active Auto-Walk)
   useEffect(() => {
@@ -730,12 +1234,12 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         playerTarget.x,
         playerTarget.z,
         walkableRegions,
-        boothColliders,
+        allColliders,
         playerPosRef.current
       );
       moveTargetRef.current = { x: safe.x, z: safe.z };
     }
-  }, [playerTarget, walkableRegions, boothColliders]);
+  }, [playerTarget, walkableRegions, allColliders]);
 
   // H3: Apply multi-waypoint Auto-Walk request (strictly walk-to-target along walkwayGraph, never teleport)
   useEffect(() => {
@@ -758,7 +1262,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         teleportPos.x,
         teleportPos.z,
         walkableRegions,
-        boothColliders,
+        allColliders,
         world.spawnPoint
       );
       playerPosRef.current = { x: safe.x, z: safe.z, rotationY: teleportPos.rotationY, state: 'idle' };
@@ -781,6 +1285,10 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
     const onDown = (e: KeyboardEvent) => {
       if (document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName)) return;
       keysRef.current[e.code] = true;
+      if (e.code === 'Space' && cameraModeRef.current !== 'focus' && jumpYRef.current <= 0.01) {
+        e.preventDefault();
+        jumpVyRef.current = 5.6;
+      }
     };
     const onUp = (e: KeyboardEvent) => {
       keysRef.current[e.code] = false;
@@ -1041,9 +1549,19 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       }
     }
 
+    // Spacebar jump gravity physics
+    if (jumpYRef.current > 0 || jumpVyRef.current > 0) {
+      jumpVyRef.current -= 16.5 * dt;
+      jumpYRef.current += jumpVyRef.current * dt;
+      if (jumpYRef.current <= 0) {
+        jumpYRef.current = 0;
+        jumpVyRef.current = 0;
+      }
+    }
+
     p.state = moved ? 'walk' : 'idle';
     if (avatarRef.current) {
-      avatarRef.current.position.set(p.x, 0, p.z);
+      avatarRef.current.position.set(p.x, jumpYRef.current, p.z);
       avatarRef.current.rotation.y = p.rotationY;
     }
 
@@ -1079,8 +1597,8 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       lastFocusedBoothIdRef.current = null;
 
       if (cameraMode === 'explore') {
-        targetFov = V28_EXPLORE_FOV;
-        camLerpSpeed = 12.0;
+        targetFov = firstPersonMode ? 62 : V28_EXPLORE_FOV;
+        camLerpSpeed = firstPersonMode ? 18.0 : 12.0;
 
         if (!wasExploreModeRef.current) {
           wasExploreModeRef.current = true;
@@ -1088,17 +1606,26 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
           smoothedExplorePitchRef.current = 0;
           camOrbitRef.current.exploreYaw = p.rotationY;
           camOrbitRef.current.explorePitch = 0;
-          const initTp = computeV28ExploreCamera(
-            p.x,
-            p.z,
-            smoothedExploreYawRef.current,
-            smoothedExplorePitchRef.current,
-            zoomScale,
-            world.hallBounds,
-            boothColliders
-          );
-          smoothedCamPosRef.current.copy(initTp.cameraPosition);
-          smoothedLookAtRef.current.copy(initTp.lookAtTarget);
+          if (firstPersonMode) {
+            smoothedCamPosRef.current.set(p.x, 1.62, p.z);
+            smoothedLookAtRef.current.set(
+              p.x + Math.sin(p.rotationY) * 10,
+              1.62,
+              p.z + Math.cos(p.rotationY) * 10
+            );
+          } else {
+            const initTp = computeV28ExploreCamera(
+              p.x,
+              p.z,
+              smoothedExploreYawRef.current,
+              smoothedExplorePitchRef.current,
+              zoomScale,
+              world.hallBounds,
+              boothColliders
+            );
+            smoothedCamPosRef.current.copy(initTp.cameraPosition);
+            smoothedLookAtRef.current.copy(initTp.lookAtTarget);
+          }
           hasInitializedCamRef.current = true;
         } else {
           // Smoothly align yaw behind avatar during click-to-move / H3 Auto-Walk when not manually orbiting
@@ -1121,17 +1648,30 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
           );
         }
 
-        const tp = computeV28ExploreCamera(
-          p.x,
-          p.z,
-          smoothedExploreYawRef.current,
-          smoothedExplorePitchRef.current,
-          zoomScale,
-          world.hallBounds,
-          boothColliders
-        );
-        desiredCamPos.copy(tp.cameraPosition);
-        lookTargetVec.copy(tp.lookAtTarget);
+        if (firstPersonMode) {
+          const yaw = smoothedExploreYawRef.current;
+          const pitch = THREE.MathUtils.clamp(smoothedExplorePitchRef.current, -0.55, 0.55);
+          const cosPitch = Math.cos(pitch);
+          const eyeY = 1.62 + jumpYRef.current;
+          desiredCamPos.set(p.x, eyeY, p.z);
+          lookTargetVec.set(
+            p.x + Math.sin(yaw) * cosPitch * 10,
+            eyeY + Math.sin(pitch) * 10,
+            p.z + Math.cos(yaw) * cosPitch * 10
+          );
+        } else {
+          const tp = computeV28ExploreCamera(
+            p.x,
+            p.z,
+            smoothedExploreYawRef.current,
+            smoothedExplorePitchRef.current,
+            zoomScale,
+            world.hallBounds,
+            boothColliders
+          );
+          desiredCamPos.copy(tp.cameraPosition);
+          lookTargetVec.copy(tp.lookAtTarget);
+        }
       } else {
         // MODE A — OVERVIEW
         wasExploreModeRef.current = false;
@@ -1298,19 +1838,23 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             e.point.x,
             e.point.z,
             walkableRegions,
-            boothColliders,
+            allColliders,
             playerPosRef.current
           );
           onFloorClick(safe.x, safe.z);
         }}
       >
         <planeGeometry args={[world.hallWidth, world.hallDepth]} />
-        <meshStandardMaterial
-          map={terrazzoTex}
-          color={envLighting.floorTint}
-          roughness={0.62}
-          metalness={0.08}
-        />
+        {world.environmentTheme === 'nha_trang_beach' ? (
+          <meshStandardMaterial color={envLighting.floorTint} roughness={0.94} metalness={0.0} />
+        ) : (
+          <meshStandardMaterial
+            map={terrazzoTex}
+            color={envLighting.floorTint}
+            roughness={0.62}
+            metalness={0.08}
+          />
+        )}
       </mesh>
 
       {/* Architectural Perimeter Floor Apron */}
@@ -1408,7 +1952,10 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
                 <HumanAiMc3D
                   portraitUrl={effectivePortraitUrl}
                   talkingVideoUrl={effectiveTalkingUrl}
+                  lipSyncVideoUrl={isThisNpcActiveBooth ? activeLipSyncVideoUrl : null}
                   isSpeaking={isThisNpcSpeaking}
+                  lookTargetLocalX={lookTargetLocalX}
+                  tintColor={resolveMcEnvTint(world.environmentTheme)}
                   onActivate={() => {
                     if (shouldSuppressInteractionClick()) return;
                     onClickNpc?.(booth);
@@ -1462,18 +2009,27 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       {renderFarProxies?.()}
       {renderRoof?.({ cameraMode, isMobilePortrait })}
 
-      {/* Authentic V27.5 Stylized Visitor Avatar (full character + walk cycle + overhead nametag!) */}
-      <AvatarCharacter
-        name={playerName}
-        color={playerColor}
-        isSelf
-        showNameTag={cameraMode !== 'focus'}
-        liveTransform={getLivePlayerTransform}
-        activeBoothName={focusedBooth?.boothName ?? null}
-      />
+      {/* Authentic V27.5 Stylized Visitor Avatar (hidden in first-person view so camera never clips head) */}
+      {!firstPersonMode && (
+        <AvatarCharacter
+          name={playerName}
+          color={playerColor}
+          isSelf
+          showNameTag={cameraMode !== 'focus'}
+          liveTransform={getLivePlayerTransform}
+          activeBoothName={focusedBooth?.boothName ?? null}
+        />
+      )}
 
       {/* Remote Visitors (Authentic V27.5 VisitorAvatar via Phase 4 Spatial AOI) */}
       <RemoteAvatarsLayer avatars={remoteAvatars} />
+
+      {/* Client-side Ambient Visitors (10 on normal PC, 4 on weak PC; zero server load, hidden during booth Focus) */}
+      <AmbientVisitorsLayer
+        world={world}
+        lowDetail={graphicsProfile.resolvedTier === 'performance'}
+        hidden={cameraMode === 'focus'}
+      />
     </>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   formatV28ProductPrice,
   resolveV28ProductImageUrl,
@@ -21,6 +21,10 @@ import {
   type EditableDiscoveredProductItem,
 } from './WebsiteProductPreviewPanel';
 import { AssetLifecycleProgressCard } from './AssetLifecycleProgressCard';
+import {
+  isImageAlreadyTransparent,
+  removeProductImageBackground,
+} from '../../utils/productImageCutout';
 
 export interface ProductCatalogProps {
   initialCompanyId?: string;
@@ -76,6 +80,12 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
   const [resumingCheckpoint, setResumingCheckpoint] = useState(false);
   const [committingPreview, setCommittingPreview] = useState(false);
   const [duplicateStrategy, setDuplicateStrategy] = useState<'skip' | 'update'>('skip');
+  const [cuttingOutId, setCuttingOutId] = useState<string | null>(null);
+  const [cutoutStatus, setCutoutStatus] = useState('');
+  const [bulkCutting, setBulkCutting] = useState(false);
+  const bulkCancelRef = useRef(false);
+  // Optional auto-cutout hook for products imported via Website URL (OFF by default; ready to enable anytime)
+  const [autoCutoutOnUrlImport, setAutoCutoutOnUrlImport] = useState(false);
   const [catalogWebsitePreview, setCatalogWebsitePreview] = useState<{
     forUrl: string;
     siteUrl: string;
@@ -272,6 +282,182 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
       imageUrl: '',
       sourceUrl: '',
     });
+  };
+
+  const handleRemoveBgForProduct = async (prod: V28Product) => {
+    const rawUrl = prod.images?.[0]?.trim();
+    if (!rawUrl || cuttingOutId) return;
+    setError(null);
+    setNotice(null);
+    setCuttingOutId(prod.id);
+    setCutoutStatus('Đang khởi tạo AI tách nền...');
+    try {
+      const resolvedUrl = resolveV28ProductImageUrl(rawUrl);
+      const dataUrl = await removeProductImageBackground(resolvedUrl, (p) => {
+        const label =
+          p.stage === 'loading_model'
+            ? 'Đang tải model AI'
+            : p.stage === 'removing'
+              ? 'Đang tách nền'
+              : 'Đang cắt sát đáy';
+        setCutoutStatus(`${label} (${p.percent}%)...`);
+      });
+      setCutoutStatus('Đang lưu ảnh PNG tách nền...');
+      const uploaded = await v28Api.uploadProductImage(dataUrl, `cutout:${prod.id}`);
+      const nextImgs = [uploaded.imageUrl, ...(prod.images || []).slice(1)];
+      await v28Api.updateProduct(prod.id, { images: nextImgs }, exhibitionId || undefined);
+      setNotice(`Đã tách nền & cắt sát đáy cho "${prod.name}". Ảnh PNG mới sẽ tự đứng trên bàn 3D!`);
+      await loadCatalog();
+    } catch (err) {
+      setError(`Tách nền thất bại: ${(err as Error).message}`);
+    } finally {
+      setCuttingOutId(null);
+      setCutoutStatus('');
+    }
+  };
+
+  const handleRemoveBgForForm = async () => {
+    const rawUrl = form.imageUrl.trim();
+    if (!rawUrl || cuttingOutId) return;
+    setError(null);
+    setNotice(null);
+    setCuttingOutId('__form__');
+    setCutoutStatus('Đang khởi tạo AI tách nền...');
+    try {
+      const resolvedUrl = resolveV28ProductImageUrl(rawUrl);
+      const dataUrl = await removeProductImageBackground(resolvedUrl, (p) => {
+        const label =
+          p.stage === 'loading_model'
+            ? 'Đang tải model AI'
+            : p.stage === 'removing'
+              ? 'Đang tách nền'
+              : 'Đang cắt sát đáy';
+        setCutoutStatus(`${label} (${p.percent}%)...`);
+      });
+      setCutoutStatus('Đang lưu ảnh PNG tách nền...');
+      const uploaded = await v28Api.uploadProductImage(dataUrl, 'cutout:form');
+      setForm((prev) => ({ ...prev, imageUrl: uploaded.imageUrl }));
+      setNotice('Đã tách nền & cắt sát đáy xong! Bấm "Lưu thay đổi" để cập nhật sản phẩm.');
+    } catch (err) {
+      setError(`Tách nền thất bại: ${(err as Error).message}`);
+    } finally {
+      setCuttingOutId(null);
+      setCutoutStatus('');
+    }
+  };
+
+  const runAutoCutoutForProducts = useCallback(
+    async (
+      candidates: V28Product[],
+      summaryPrefix: string
+    ): Promise<{ doneCount: number; skippedCount: number; failedCount: number }> => {
+      if (candidates.length === 0) {
+        return { doneCount: 0, skippedCount: 0, failedCount: 0 };
+      }
+      setBulkCutting(true);
+      bulkCancelRef.current = false;
+      let doneCount = 0;
+      let skippedCount = 0;
+      let failedCount = 0;
+      try {
+        for (let i = 0; i < candidates.length; i++) {
+          if (bulkCancelRef.current) break;
+          const prod = candidates[i];
+          const rawUrl = prod.images?.[0]?.trim();
+          if (!rawUrl) {
+            skippedCount++;
+            continue;
+          }
+          const resolvedUrl = resolveV28ProductImageUrl(rawUrl);
+          setCuttingOutId(prod.id);
+          setCutoutStatus(
+            `Kiểm tra ${i + 1}/${candidates.length} (Xong ${doneCount} · Bỏ qua ${skippedCount}${failedCount ? ` · Lỗi ${failedCount}` : ''})`
+          );
+          // Skip immediately if already a cutout PNG or transparent image
+          const alreadyCutout = await isImageAlreadyTransparent(resolvedUrl);
+          if (alreadyCutout) {
+            skippedCount++;
+            setNotice(
+              `Đang tách nền hàng loạt: ${i + 1}/${candidates.length} — Xong ${doneCount} · Bỏ qua ${skippedCount}${failedCount ? ` · Lỗi ${failedCount}` : ''}.`
+            );
+            continue;
+          }
+          try {
+            const dataUrl = await removeProductImageBackground(resolvedUrl, (p) => {
+              setCutoutStatus(`Tách ${i + 1}/${candidates.length} (${p.percent}%)`);
+            });
+            const uploaded = await v28Api.uploadProductImage(dataUrl, `cutout:${prod.id}`);
+            const nextImgs = [uploaded.imageUrl, ...(prod.images || []).slice(1)];
+            await v28Api.updateProduct(prod.id, { images: nextImgs }, exhibitionId || undefined);
+            doneCount++;
+            // Immediately update thumbnail & live progress on screen without waiting for the entire batch
+            setProducts((prev) =>
+              prev.map((item) => (item.id === prod.id ? { ...item, images: nextImgs } : item))
+            );
+            setNotice(
+              `Đang tách nền hàng loạt: ${i + 1}/${candidates.length} — Xong ${doneCount} · Bỏ qua ${skippedCount}${failedCount ? ` · Lỗi ${failedCount}` : ''}.`
+            );
+          } catch {
+            failedCount++;
+            setNotice(
+              `Đang tách nền hàng loạt: ${i + 1}/${candidates.length} — Xong ${doneCount} · Bỏ qua ${skippedCount} · Lỗi ${failedCount}.`
+            );
+          }
+        }
+        await loadCatalog();
+        setNotice(
+          `${bulkCancelRef.current ? 'Đã dừng tách nền hàng loạt' : summaryPrefix}: ` +
+            `thành công ${doneCount}, bỏ qua ${skippedCount} (đã tách sẵn / chưa có ảnh), lỗi ${failedCount}.`
+        );
+        return { doneCount, skippedCount, failedCount };
+      } finally {
+        setBulkCutting(false);
+        setCuttingOutId(null);
+        setCutoutStatus('');
+      }
+    },
+    [exhibitionId, loadCatalog]
+  );
+
+  const handleRemoveBgAllProducts = async () => {
+    if (!companyId || cuttingOutId || bulkCutting) return;
+    setError(null);
+    setNotice(null);
+    try {
+      setCutoutStatus('Đang tải toàn bộ sản phẩm...');
+      const allProducts: V28Product[] = [];
+      const seenIds = new Set<string>();
+      let fetchPage = 1;
+      let maxPages = 1;
+      while (fetchPage <= maxPages && fetchPage <= 20) {
+        const res = await v28Api.listProducts({
+          companyId,
+          status: statusFilter,
+          page: fetchPage,
+          limit: 100,
+        });
+        for (const item of res.items || []) {
+          if (!seenIds.has(item.id)) {
+            seenIds.add(item.id);
+            allProducts.push(item);
+          }
+        }
+        maxPages = res.totalPages || 1;
+        fetchPage++;
+      }
+
+      const candidates = allProducts.filter((p) => Boolean(p.images?.[0]?.trim()));
+      if (candidates.length === 0) {
+        setNotice('Không có sản phẩm nào có ảnh để tách nền.');
+        return;
+      }
+      await runAutoCutoutForProducts(candidates, 'Hoàn tất tách nền toàn bộ kho');
+    } catch (err) {
+      setError(`Không thể tách nền hàng loạt: ${(err as Error).message}`);
+      setBulkCutting(false);
+      setCuttingOutId(null);
+      setCutoutStatus('');
+    }
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -471,6 +657,31 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
       setUrlImportInput('');
       setPage(1);
       await loadCatalog();
+
+      // Optional automated background removal right after URL batch import (OFF by default)
+      if (autoCutoutOnUrlImport && Array.isArray(res.productIds) && res.productIds.length > 0) {
+        const importedIdSet = new Set(res.productIds);
+        const importedProducts: V28Product[] = [];
+        let fetchPage = 1;
+        let maxPages = 1;
+        while (fetchPage <= maxPages && fetchPage <= 20) {
+          const listRes = await v28Api.listProducts({
+            companyId,
+            page: fetchPage,
+            limit: 100,
+          });
+          for (const item of listRes.items || []) {
+            if (importedIdSet.has(item.id) && item.images?.[0]?.trim()) {
+              importedProducts.push(item);
+            }
+          }
+          maxPages = listRes.totalPages || 1;
+          fetchPage++;
+        }
+        if (importedProducts.length > 0) {
+          await runAutoCutoutForProducts(importedProducts, 'Hoàn tất tự động tách nền sản phẩm nhập từ URL');
+        }
+      }
     } catch (err) {
       setError((err as Error).message || 'Không thể lưu danh sách sản phẩm vào Kho.');
     } finally {
@@ -571,6 +782,26 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
             {urlImporting ? '⏳ Đang quét & trích xuất SP...' : '🌐 Tìm & Xem trước sản phẩm'}
           </button>
         </div>
+        <label
+          style={{
+            marginTop: 8,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 6,
+            fontSize: 12,
+            color: '#475569',
+            cursor: 'pointer',
+            userSelect: 'none',
+          }}
+          title="Mặc định tắt — khi bật, hệ thống sẽ tự động tách nền AI & cắt sát đáy ngay sau khi lưu sản phẩm nhập từ URL"
+        >
+          <input
+            type="checkbox"
+            checked={autoCutoutOnUrlImport}
+            onChange={(e) => setAutoCutoutOnUrlImport(e.target.checked)}
+          />
+          Tự động tách nền AI ngay sau khi lưu sản phẩm từ URL (mặc định tắt — dùng khi cần)
+        </label>
 
         {urlImporting && (
           <div style={{ marginTop: 10, padding: '8px 12px', borderRadius: 8, background: '#eff6ff', border: '1px solid #bfdbfe', color: '#1e40af', fontSize: 12.5 }}>
@@ -730,9 +961,32 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
             <h3 style={{ margin: 0 }}>
               Kho sản phẩm ({total}) — Trang {page}/{totalPages}
             </h3>
-            <button type="button" className="btn btn-secondary" onClick={resetForm}>
-              + Thêm SP mới
-            </button>
+            <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              {bulkCutting ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => {
+                    bulkCancelRef.current = true;
+                  }}
+                >
+                  ⏹️ Dừng ({cutoutStatus || 'Đang xử lý...'})
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={loading || products.length === 0 || Boolean(cuttingOutId)}
+                  title="Tự động quét toàn bộ các trang trong kho, tách nền AI & cắt sát đáy cho mọi sản phẩm (bỏ qua ảnh PNG đã tách sẵn)"
+                  onClick={() => void handleRemoveBgAllProducts()}
+                >
+                  Tách nền tất cả
+                </button>
+              )}
+              <button type="button" className="btn btn-secondary" onClick={resetForm}>
+                + Thêm SP mới
+              </button>
+            </div>
           </div>
 
           {loading && <p>Đang tải kho sản phẩm...</p>}
@@ -825,6 +1079,15 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
                       }}
                     >
                       Sửa
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={!p.images?.[0] || Boolean(cuttingOutId)}
+                      title="Dùng AI tách nền ảnh sản phẩm ngay trên trình duyệt, cắt sát đáy để đặt thẳng lên bàn đỏ 3D"
+                      onClick={() => void handleRemoveBgForProduct(p)}
+                    >
+                      {cuttingOutId === p.id ? cutoutStatus || 'Đang tách...' : 'Tách nền'}
                     </button>
                     <button
                       type="button"
@@ -962,13 +1225,25 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
             </div>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
               URL Hình ảnh
-              <input
-                type="url"
-                placeholder="https://..."
-                value={form.imageUrl}
-                onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
-                style={{ width: '100%', boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
-              />
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  type="text"
+                  placeholder="https://... hoặc /api/v28/product-images/..."
+                  value={form.imageUrl}
+                  onChange={(e) => setForm({ ...form, imageUrl: e.target.value })}
+                  style={{ flex: 1, minWidth: 0, boxSizing: 'border-box', padding: '8px 11px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  disabled={!form.imageUrl.trim() || Boolean(cuttingOutId)}
+                  onClick={() => void handleRemoveBgForForm()}
+                  style={{ whiteSpace: 'nowrap', flexShrink: 0 }}
+                  title="AI tách nền & cắt sát đáy thành PNG trong suốt đặt lên bàn 3D"
+                >
+                  {cuttingOutId === '__form__' ? cutoutStatus || 'Đang tách...' : 'Tách nền AI'}
+                </button>
+              </div>
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>
               URL Trang sản phẩm
