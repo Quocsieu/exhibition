@@ -1199,7 +1199,41 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             )}
           </div>
 
-          {/* H2: Interactive 2D SVG Minimap strictly at Top-Right (click/tap opens InteractiveMap2D) */}
+          {/* H2: Interactive 2D SVG Minimap at Top-Right on desktop/landscape, tucked Bottom-Left on portrait phones */}
+          {!isMobilePortrait && (
+            <WorldMinimapTopRight
+              world={world}
+              playerPos={playerPos}
+              visitedBoothIds={visitedBoothIds}
+              guidedRoute={
+                activeNavWaypoints && activeNavWaypoints.length >= 2
+                  ? { waypoints: activeNavWaypoints }
+                  : guidedRoute
+              }
+              isMobileUi={isMobileUi}
+              highlight={false}
+              onOpenFullMap={() => {
+                setDesktopMoreOpen(false);
+                setMobileMenuOpen(false);
+                setDirectoryOpen((v) => !v);
+              }}
+            />
+          )}
+        </div>
+      )}
+
+      {/* Portrait Mobile Minimap anchored bottom-left so Welcome Arch & top HUD stay 100% clear */}
+      {!isBoothFocusActive && isMobilePortrait && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          style={{
+            position: 'fixed',
+            bottom: 'max(14px, env(safe-area-inset-bottom, 14px))',
+            left: 'max(12px, env(safe-area-inset-left, 12px))',
+            zIndex: 27,
+            pointerEvents: 'none',
+          }}
+        >
           <WorldMinimapTopRight
             world={world}
             playerPos={playerPos}

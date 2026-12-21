@@ -1597,7 +1597,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       lastFocusedBoothIdRef.current = null;
 
       if (cameraMode === 'explore') {
-        targetFov = firstPersonMode ? 62 : V28_EXPLORE_FOV;
+        targetFov = firstPersonMode ? (isMobilePortrait ? 72 : 62) : (isMobilePortrait ? 68 : V28_EXPLORE_FOV);
         camLerpSpeed = firstPersonMode ? 18.0 : 12.0;
 
         if (!wasExploreModeRef.current) {

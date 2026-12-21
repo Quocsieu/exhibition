@@ -58,9 +58,9 @@ export const GlobalVoiceSelector: React.FC<GlobalVoiceSelectorProps> = ({
     e.stopPropagation();
   };
 
-  const borderColor = darkSurface ? 'rgba(148, 163, 184, 0.35)' : '#cbd5e1';
-  const containerBg = darkSurface ? 'rgba(15, 23, 42, 0.55)' : '#f1f5f9';
-  const inactiveColor = darkSurface ? '#cbd5e1' : '#475569';
+  const borderColor = darkSurface ? 'rgba(148, 163, 184, 0.48)' : '#cbd5e1';
+  const containerBg = darkSurface ? 'rgba(15, 23, 42, 0.86)' : '#f1f5f9';
+  const inactiveColor = darkSurface ? '#e2e8f0' : '#475569';
 
   return (
     <div
@@ -84,11 +84,12 @@ export const GlobalVoiceSelector: React.FC<GlobalVoiceSelectorProps> = ({
           alignItems: 'center',
           gap: 2,
           padding: 2,
-          borderRadius: 9,
+          borderRadius: 11,
           border: `1px solid ${borderColor}`,
           background: containerBg,
-          minHeight: compact ? 36 : 34,
+          minHeight: compact ? 40 : 38,
           boxSizing: 'border-box',
+          boxShadow: darkSurface ? '0 6px 18px rgba(15, 23, 42, 0.28)' : undefined,
         }}
       >
         <span
@@ -96,12 +97,12 @@ export const GlobalVoiceSelector: React.FC<GlobalVoiceSelectorProps> = ({
           style={{
             display: 'inline-flex',
             alignItems: 'center',
-            paddingLeft: 5,
+            paddingLeft: 6,
             paddingRight: 2,
             color: darkSurface ? '#38bdf8' : '#0284c7',
           }}
         >
-          <V28SvgIcon name="audio-on" size={compact ? 13 : 14} />
+          <V28SvgIcon name="audio-on" size={compact ? 14 : 15} />
         </span>
 
         {(
@@ -120,9 +121,9 @@ export const GlobalVoiceSelector: React.FC<GlobalVoiceSelectorProps> = ({
               onClick={(e) => handleSelect(opt.id, e)}
               style={{
                 border: 'none',
-                borderRadius: 7,
-                padding: compact ? '5px 8px' : '4px 9px',
-                minHeight: compact ? 30 : 28,
+                borderRadius: 9,
+                padding: compact ? '6px 9px' : '5px 10px',
+                minHeight: compact ? 36 : 34,
                 fontSize: compact ? 11.5 : 12,
                 fontWeight: active ? 700 : 600,
                 cursor: 'pointer',
