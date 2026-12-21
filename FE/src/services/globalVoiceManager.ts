@@ -98,18 +98,17 @@ export function resolveDualVoiceEnabled(): boolean {
         env?: { VITE_DUAL_VOICE_ENABLED?: string; MODE?: string; VITEST?: boolean | string };
       }
     ).env;
-    if (env?.VITE_DUAL_VOICE_ENABLED && env.VITE_DUAL_VOICE_ENABLED.trim().toLowerCase() === 'true') {
-      return true;
+    if (env?.VITE_DUAL_VOICE_ENABLED) {
+      const flag = env.VITE_DUAL_VOICE_ENABLED.trim().toLowerCase();
+      if (flag === 'true' || flag === '1' || flag === 'on') return true;
+      if (flag === 'false' || flag === '0' || flag === 'off') return false;
     }
     const isTestRuntime =
       Boolean(env?.VITEST) ||
       env?.MODE === 'test' ||
       (typeof process !== 'undefined' && Boolean(process.env?.VITEST));
     if (!isTestRuntime && typeof window !== 'undefined') {
-      const host = (window.location?.hostname || '').trim().toLowerCase();
-      if (host === 'localhost' || host === '127.0.0.1') {
-        return true;
-      }
+      return true;
     }
   } catch {
     // ignore
