@@ -240,8 +240,8 @@ export function computeStaticPropColliders(
     const cos = Math.cos(b.rotationY);
     const sin = Math.sin(b.rotationY);
     const localStandees: Array<[string, number, number]> = [
-      ['tt', -(b.footprintWidth / 2 + 0.15), b.footprintDepth / 2 + 0.35],
-      ['fb', b.footprintWidth / 2 + 0.15, b.footprintDepth / 2 + 0.35],
+      ['tt', -(b.footprintWidth / 2 - 1.0), b.footprintDepth / 2 + 0.25],
+      ['fb', b.footprintWidth / 2 - 1.0, b.footprintDepth / 2 + 0.25],
     ];
     for (const [tag, lx, lz] of localStandees) {
       const wx = b.positionX + lx * cos + lz * sin;

@@ -1859,12 +1859,12 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           </mesh>
         )}
 
-        {/* Left 3D Standee: TikTok Live (shows live VideoTexture when streaming) */}
+        {/* Left 3D Standee: TikTok Live (aligned directly in front of left booth pillar) */}
         {lodTier !== 2 && tiktokStandeeTexture && (
           <group
             name={`booth-live-standee-tiktok-${booth.boothId}`}
-            position={[-(booth.footprintWidth / 2 + 0.15), 0, booth.footprintDepth / 2 + 0.35]}
-            rotation={[0, 0.22, 0]}
+            position={[-(booth.footprintWidth / 2 - 1.0), 0, booth.footprintDepth / 2 + 0.25]}
+            rotation={[0, 0.14, 0]}
             scale={[instanceScale, instanceScale, instanceScale]}
             onClick={(e) => {
               e.stopPropagation();
@@ -1892,12 +1892,12 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           </group>
         )}
 
-        {/* Right 3D Standee: Facebook Live (shows cover thumbnail + LIVE badge) */}
+        {/* Right 3D Standee: Facebook Live (aligned directly in front of right booth pillar) */}
         {lodTier !== 2 && fbStandeeTexture && (
           <group
             name={`booth-live-standee-facebook-${booth.boothId}`}
-            position={[booth.footprintWidth / 2 + 0.15, 0, booth.footprintDepth / 2 + 0.35]}
-            rotation={[0, -0.22, 0]}
+            position={[booth.footprintWidth / 2 - 1.0, 0, booth.footprintDepth / 2 + 0.25]}
+            rotation={[0, -0.14, 0]}
             scale={[instanceScale, instanceScale, instanceScale]}
             onClick={(e) => {
               e.stopPropagation();
