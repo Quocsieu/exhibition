@@ -90,11 +90,11 @@ export function getEnvironmentLightingSpec(theme?: V28EnvironmentTheme): Environ
         fogColor: '#d9f99d',
         ambientIntensity: 0.94,
         hemiSky: '#e0f2fe',
-        hemiGround: '#a7f3d0',
+        hemiGround: '#8b6f4e',
         hemiIntensity: 0.86,
         sunIntensity: 1.35,
         sunColor: '#fffbeb',
-        floorTint: '#fde68a',
+        floorTint: '#9c7a56',
         apronColor: '#0284c7',
       };
     case 'indoor_hall':
