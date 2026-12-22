@@ -12,19 +12,19 @@ export interface StreamingThresholds {
 }
 
 export const DEFAULT_DESKTOP_STREAMING: StreamingThresholds = {
-  ring0Enter: 26,
-  ring0Leave: 32,
-  ring1Enter: 48,
-  ring1Leave: 56,
-  maxNearBooths: 14,
+  ring0Enter: 18,
+  ring0Leave: 24,
+  ring1Enter: 34,
+  ring1Leave: 42,
+  maxNearBooths: 6,
 };
 
 export const DEFAULT_MOBILE_STREAMING: StreamingThresholds = {
-  ring0Enter: 20,
-  ring0Leave: 26,
-  ring1Enter: 38,
-  ring1Leave: 45,
-  maxNearBooths: 8,
+  ring0Enter: 15,
+  ring0Leave: 20,
+  ring1Enter: 28,
+  ring1Leave: 35,
+  maxNearBooths: 4,
 };
 
 /**
@@ -49,7 +49,7 @@ export function computeStreamingLodMap(params: {
     focusedBoothId,
     prevLodMap,
     thresholds,
-    maxPromotionsPerTick = 6,
+    maxPromotionsPerTick = 2,
   } = params;
 
   // Compute distances to streaming anchor

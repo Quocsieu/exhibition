@@ -7,6 +7,8 @@ import {
   type V28Product,
 } from '../../services/v28Api';
 import { V28SvgIcon } from './V28SvgIcon';
+import { QuickOrderModal } from './QuickOrderModal';
+import { useUiLocale } from '../../services/uiLocaleManager';
 
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
 
@@ -72,18 +74,55 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
     setFailedUrls((prev) => (prev.includes(failedUrl) ? prev : [...prev, failedUrl]));
   };
 
+  const [, t] = useUiLocale();
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
+
   const formattedPrice =
     product.price > 0
       ? `${product.price.toLocaleString('vi-VN')} ${product.currency || 'VND'}`
-      : 'Liên hệ báo giá';
+      : t.contactForPrice;
 
   const descriptionText =
-    (product.description || '').trim() || 'Sản phẩm trưng bày chính thức tại gian hàng.';
+    (product.description || '').trim() || t.defaultProductDesc;
 
   const salesWebsiteUrl = useMemo(
     () => getSafeV28HttpUrl(booth.contactUrl || product.contactUrl || product.sourceUrl),
     [booth.contactUrl, product.contactUrl, product.sourceUrl]
   );
+
+  const productShareUrl = useMemo(
+    () =>
+      getSafeV28HttpUrl(product.sourceUrl || product.contactUrl || booth.contactUrl) ||
+      (typeof window !== 'undefined'
+        ? `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}&product=${encodeURIComponent(product.id)}`
+        : ''),
+    [booth.boothId, booth.contactUrl, product.contactUrl, product.id, product.sourceUrl]
+  );
+
+  const handleShareProduct = async () => {
+    const urlToShare = productShareUrl || window.location.href;
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: product.name, url: urlToShare });
+        setShareFeedback('copied');
+      } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(urlToShare);
+        setShareFeedback('copied');
+      } else {
+        setShareFeedback('error');
+      }
+    } catch {
+      // User cancelled share sheet or clipboard blocked
+      try {
+        await navigator.clipboard.writeText(urlToShare);
+        setShareFeedback('copied');
+      } catch {
+        setShareFeedback('error');
+      }
+    }
+    window.setTimeout(() => setShareFeedback('idle'), 2000);
+  };
 
   const zaloChatUrl = useMemo(
     () => buildZaloChatUrl(booth.contactPhone),
@@ -405,81 +444,54 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
           background: '#ffffff',
         }}
       >
-        {salesWebsiteUrl ? (
-          <a
-            href={salesWebsiteUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="v28-product-buy-now"
-            style={{
-              flex: 1.1,
-              minHeight: 38,
-              borderRadius: 10,
-              border: 'none',
-              background: 'linear-gradient(135deg, #f97316, #ea580c)',
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: 12.5,
-              textDecoration: 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 5,
-              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
-            }}
-          >
-            🛒 Mua ngay
-          </a>
-        ) : zaloChatUrl ? (
-          <a
-            href={zaloChatUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            data-testid="v28-product-buy-now"
-            style={{
-              flex: 1.1,
-              minHeight: 38,
-              borderRadius: 10,
-              border: 'none',
-              background: 'linear-gradient(135deg, #f97316, #ea580c)',
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: 12.5,
-              textDecoration: 'none',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 5,
-              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
-            }}
-          >
-            🛒 Mua ngay
-          </a>
-        ) : onOpenChat ? (
-          <button
-            type="button"
-            data-testid="v28-product-buy-now"
-            onClick={onOpenChat}
-            style={{
-              flex: 1.1,
-              minHeight: 38,
-              borderRadius: 10,
-              border: 'none',
-              background: 'linear-gradient(135deg, #f97316, #ea580c)',
-              color: '#ffffff',
-              fontWeight: 800,
-              fontSize: 12.5,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 5,
-              boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
-            }}
-          >
-            🛒 Mua ngay
-          </button>
-        ) : null}
+        <button
+          type="button"
+          data-testid="v28-product-buy-now"
+          onClick={() => setOrderModalOpen(true)}
+          style={{
+            flex: 1.1,
+            minHeight: 38,
+            borderRadius: 10,
+            border: 'none',
+            background: 'linear-gradient(135deg, #f97316, #ea580c)',
+            color: '#ffffff',
+            fontWeight: 800,
+            fontSize: 12.5,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 5,
+            boxShadow: '0 2px 8px rgba(234, 88, 12, 0.28)',
+          }}
+        >
+          🛒 {t.buyNow}
+        </button>
+        <button
+          type="button"
+          data-testid="v28-product-share"
+          onClick={() => void handleShareProduct()}
+          title={productShareUrl || window.location.href}
+          style={{
+            minHeight: 38,
+            padding: '0 10px',
+            borderRadius: 10,
+            border: shareFeedback === 'copied' ? '1px solid #16a34a' : '1px solid #cbd5e1',
+            background: shareFeedback === 'copied' ? '#dcfce7' : '#ffffff',
+            color: shareFeedback === 'copied' ? '#166534' : '#0f172a',
+            fontWeight: 700,
+            fontSize: 12,
+            cursor: 'pointer',
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 4,
+            whiteSpace: 'nowrap',
+            flexShrink: 0,
+          }}
+        >
+          {shareFeedback === 'copied' ? `✓ ${t.shared}` : shareFeedback === 'error' ? t.shareFailed : `🔗 ${t.share}`}
+        </button>
         {onOpenChat && (
           <button
             type="button"
@@ -556,6 +568,9 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
           </button>
         )}
       </div>
+      {orderModalOpen && (
+        <QuickOrderModal booth={booth} product={product} onClose={() => setOrderModalOpen(false)} />
+      )}
     </aside>
   );
 };

@@ -97,6 +97,11 @@ const RED_CLOTH_TOP_MAT = new THREE.MeshStandardMaterial({ color: '#b91c1c', rou
 const GOLD_TRIM_MAT = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, metalness: 0.45 });
 
 const BACKDROP_FRAME_GEOM = new THREE.BoxGeometry(6.0, 3.30, 0.05);
+
+// Lightweight unit box geometry scaled dynamically to match each booth's exact floor & backdrop top
+const BOOTH_UNIT_BOX_GEOM = new THREE.BoxGeometry(1, 1, 1);
+const BOOTH_PILLAR_MAT = new THREE.MeshStandardMaterial({ color: '#e2e8f0', roughness: 0.42, metalness: 0.18 });
+const BOOTH_PILLAR_DARK_MAT = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.5, metalness: 0.25 });
 const BACKDROP_WALL_GEOM = new THREE.PlaneGeometry(5.96, 3.26);
 const LIVE_TAG_GEOM = new THREE.PlaneGeometry(1.16, 0.34);
 
@@ -483,24 +488,24 @@ function createDefaultBackdropTexture(
     ctx.fillRect(0, 0, w, 10);
     ctx.fillRect(0, h - 10, w, 10);
 
-    // Top badge (positioned between the 3 live tag pills and the MC head)
+    // Top badge (compact, high up right below the 3 live tag pills)
     ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
     ctx.beginPath();
-    ctx.roundRect(w / 2 - 190, 114, 380, 38, 19);
+    ctx.roundRect(w / 2 - 135, 76, 270, 26, 13);
     ctx.fill();
     ctx.fillStyle = '#0f172a';
-    ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '800 14px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 133);
+    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 89);
 
-    // Shop / Booth title (auto-fit width so full names never clip)
+    // Shop / Booth title (compact, bold, auto-fit width so full names never clip)
     ctx.fillStyle = '#ffffff';
     const rawTitle = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().trim();
     const maxTitleW = w - 96;
-    let titleFontSize = 44;
+    let titleFontSize = 30;
     ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
-    while (titleFontSize > 28 && ctx.measureText(rawTitle).width > maxTitleW) {
+    while (titleFontSize > 22 && ctx.measureText(rawTitle).width > maxTitleW) {
       titleFontSize -= 2;
       ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
     }
@@ -511,17 +516,74 @@ function createDefaultBackdropTexture(
       }
       fittedTitle = `${fittedTitle}…`;
     }
-    ctx.fillText(fittedTitle, w / 2, 196);
+    ctx.fillText(fittedTitle, w / 2, 124);
 
-    // Subtle subtitle kept comfortably above the MC silhouette
+    // Subtle compact subtitle high above the MC silhouette
     ctx.fillStyle = '#a7f3d0';
-    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Livestream 3D`, w / 2, 232);
+    ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Livestream 3D`, w / 2, 152);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 2;
   tex.needsUpdate = true;
+  return tex;
+}
+
+// Shared texture caches so 48 booths & 288 slots reuse decoded textures & CanvasTextures (0ms repeat zone entry)
+const liveTagTexCache = new Map<string, THREE.CanvasTexture>();
+function getCachedLiveTagTexture(
+  label: string,
+  color: string,
+  enabled: boolean,
+  active: boolean,
+  iconKind?: 'ai' | 'facebook' | 'tiktok'
+): THREE.CanvasTexture {
+  const key = `${label}|${color}|${enabled ? 1 : 0}|${active ? 1 : 0}|${iconKind || ''}`;
+  const hit = liveTagTexCache.get(key);
+  if (hit) return hit;
+  const tex = createLiveTagTexture(label, color, enabled, active, iconKind);
+  liveTagTexCache.set(key, tex);
+  return tex;
+}
+
+const rawProductTexCache = new Map<string, { tex: THREE.Texture; isCutout: boolean }>();
+const rawProductTexInflight = new Map<string, Promise<{ tex: THREE.Texture; isCutout: boolean } | null>>();
+function loadSharedRawProductTexture(url: string): Promise<{ tex: THREE.Texture; isCutout: boolean } | null> {
+  const hit = rawProductTexCache.get(url);
+  if (hit) return Promise.resolve(hit);
+  const pending = rawProductTexInflight.get(url);
+  if (pending) return pending;
+  const loader = new THREE.TextureLoader();
+  loader.setCrossOrigin('anonymous');
+  const p = new Promise<{ tex: THREE.Texture; isCutout: boolean } | null>((resolve) => {
+    loader.load(
+      url,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const entry = { tex, isCutout: hasTransparentCutoutAlpha(tex) };
+        rawProductTexCache.set(url, entry);
+        rawProductTexInflight.delete(url);
+        resolve(entry);
+      },
+      undefined,
+      () => {
+        rawProductTexInflight.delete(url);
+        resolve(null);
+      }
+    );
+  });
+  rawProductTexInflight.set(url, p);
+  return p;
+}
+
+const tabletopPriceTexCache = new Map<string, THREE.CanvasTexture>();
+function getCachedTabletopPriceTexture(priceText: string, brandColor: string): THREE.CanvasTexture {
+  const key = `${priceText}|${brandColor}`;
+  const hit = tabletopPriceTexCache.get(key);
+  if (hit) return hit;
+  const tex = createTabletopPriceTexture(priceText, brandColor);
+  tabletopPriceTexCache.set(key, tex);
   return tex;
 }
 
@@ -583,25 +645,17 @@ const BackdropWallWithTags: React.FC<{
   }, [backdropImageUrl]);
 
   const aiTagTex = useMemo(
-    () => createLiveTagTexture('AI Live', '#059669', true, activePlatform === 'ai_247', 'ai'),
+    () => getCachedLiveTagTexture('AI Live', '#059669', true, activePlatform === 'ai_247', 'ai'),
     [activePlatform]
   );
   const fbTagTex = useMemo(
-    () => createLiveTagTexture('FB Live', '#1877f2', hasFacebook, activePlatform === 'facebook', 'facebook'),
+    () => getCachedLiveTagTexture('FB Live', '#1877f2', hasFacebook, activePlatform === 'facebook', 'facebook'),
     [hasFacebook, activePlatform]
   );
   const ttTagTex = useMemo(
-    () => createLiveTagTexture('TikTok Live', '#fe2c55', hasTiktok, activePlatform === 'tiktok', 'tiktok'),
+    () => getCachedLiveTagTexture('TikTok Live', '#fe2c55', hasTiktok, activePlatform === 'tiktok', 'tiktok'),
     [hasTiktok, activePlatform]
   );
-
-  useEffect(() => {
-    return () => {
-      aiTagTex.dispose();
-      fbTagTex.dispose();
-      ttTagTex.dispose();
-    };
-  }, [aiTagTex, fbTagTex, ttTagTex]);
 
   return (
     <group position={[0, 1.66, -1.68]}>
@@ -613,10 +667,10 @@ const BackdropWallWithTags: React.FC<{
           toneMapped={false}
         />
       </mesh>
-      {/* 3 Interactive Live Tags lowered cleanly below booth arch */}
-      <group position={[0, 1.14, 0.04]}>
+      {/* 3 Compact Interactive Live Tags tucked neatly high on backdrop */}
+      <group position={[0, 1.36, 0.04]} scale={[0.78, 0.78, 1]}>
         <mesh
-          position={[-1.32, 0, 0]}
+          position={[-1.28, 0, 0]}
           geometry={LIVE_TAG_GEOM}
           onClick={(e) => {
             e.stopPropagation();
@@ -652,7 +706,7 @@ const BackdropWallWithTags: React.FC<{
           <meshBasicMaterial map={fbTagTex} transparent alphaTest={0.05} toneMapped={false} />
         </mesh>
         <mesh
-          position={[1.32, 0, 0]}
+          position={[1.28, 0, 0]}
           geometry={LIVE_TAG_GEOM}
           onClick={(e) => {
             e.stopPropagation();
@@ -1356,28 +1410,23 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
         setRawImgIsCutout(false);
         return;
       }
+      const cached = rawProductTexCache.get(rawImgUrl);
+      if (cached) {
+        setRawImgIsCutout(cached.isCutout);
+        setRawProductImgTex(cached.tex);
+        return;
+      }
       let cancelled = false;
-      const loader = new THREE.TextureLoader();
-      loader.setCrossOrigin('anonymous');
-      loader.load(
-        rawImgUrl,
-        (tex) => {
-          if (cancelled) {
-            tex.dispose();
-            return;
-          }
-          tex.colorSpace = THREE.SRGBColorSpace;
-          setRawImgIsCutout(hasTransparentCutoutAlpha(tex));
-          setRawProductImgTex(tex);
-        },
-        undefined,
-        () => {
-          if (!cancelled) {
-            setRawProductImgTex(null);
-            setRawImgIsCutout(false);
-          }
+      void loadSharedRawProductTexture(rawImgUrl).then((entry) => {
+        if (cancelled) return;
+        if (!entry) {
+          setRawProductImgTex(null);
+          setRawImgIsCutout(false);
+          return;
         }
-      );
+        setRawImgIsCutout(entry.isCutout);
+        setRawProductImgTex(entry.tex);
+      });
       return () => {
         cancelled = true;
       };
@@ -1387,10 +1436,8 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
       if (!tabletopOnly || !product) return null;
       const priceText =
         product.price > 0 ? formatCurrency(product.price, product.currency || 'VND') : 'Liên hệ';
-      return createTabletopPriceTexture(priceText, brandColor);
+      return getCachedTabletopPriceTexture(priceText, brandColor);
     }, [tabletopOnly, product, brandColor]);
-
-    useEffect(() => () => tabletopPriceTex?.dispose(), [tabletopPriceTex]);
 
     const accentMat = useMemo(
       () => getSharedSlotAccentMaterial(brandColor || '#0ea5e9'),
@@ -1471,8 +1518,8 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
                 {rawProductImgTex ? (
                   <mesh
                     key={`raw-${rawImgUrl}-${rawImgIsCutout ? 'cutout' : 'rounded'}`}
-                    position={[0, rawImgIsCutout ? 0.78 : 0.66, 0.02]}
-                    scale={rawImgIsCutout ? [1.28, 1.28, 1] : [1, 1, 1]}
+                    position={[0, rawImgIsCutout ? 0.64 : 0.66, rawImgIsCutout ? 0.04 : 0.02]}
+                    scale={rawImgIsCutout ? [1.16, 1.16, 1] : [1, 1, 1]}
                     geometry={TABLETOP_IMG_GEOM}
                   >
                     <meshBasicMaterial
@@ -1497,7 +1544,7 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
                   )
                 )}
                 {tabletopPriceTex && (
-                  <mesh position={[0, 0.14, 0.06]} geometry={TABLETOP_PRICE_GEOM}>
+                  <mesh position={[0, 0.08, 0.22]} geometry={TABLETOP_PRICE_GEOM}>
                     <meshBasicMaterial map={tabletopPriceTex} transparent alphaTest={0.05} toneMapped={false} />
                   </mesh>
                 )}
@@ -1724,9 +1771,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       modelGroup.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const mesh = obj as THREE.Mesh;
-          mesh.castShadow = shouldCast;
+          // Keep booth interior GLB meshes off the real-time shadow pass for smooth FPS across all zones
+          mesh.castShadow = false;
+          void shouldCast;
           const nameLower = (mesh.name || '').toLowerCase();
-          if (/(chair|seat|sofa|stool|table|desk|counter|kiosk|podium|shelf|lamp|light|panel|display)/i.test(nameLower)) {
+          if (/(chair|seat|sofa|stool|table|desk|counter|kiosk|podium|shelf|lamp|light|panel|display|arch|ring|rib|canopy|wave|torus|ribbon)/i.test(nameLower)) {
             mesh.visible = false;
             return;
           }
@@ -1743,12 +1792,21 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             size.x < 5.6 &&
             size.y < 2.85 &&
             size.z < 3.2;
-          if (isInteriorProp) {
+          // Hide overhead/front curved arches that cut across the backdrop's Live buttons & MC
+          const isObstructingArch =
+            box.max.y > 2.0 &&
+            size.y > 0.25 &&
+            center.z > -1.45 &&
+            (booth.archetypeId === 'signature_ring' ||
+              booth.archetypeId === 'organic_flow' ||
+              booth.archetypeId === 'wave_pavilion' ||
+              booth.archetypeId === 'gallery_arch');
+          if (isInteriorProp || isObstructingArch) {
             mesh.visible = false;
           }
         }
       });
-    }, [modelGroup, lodTier]);
+    }, [modelGroup]);
 
     const handleSelectSlotProduct = useCallback(
       (prod: V28Product, sId: string) => onSelectProduct(booth, prod, sId),
@@ -1858,6 +1916,36 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             />
           </mesh>
         )}
+
+        {/* Clean 3D cube booth frame scaled dynamically to exact booth floor & backdrop top */}
+        {lodTier !== 2 &&
+          (booth.archetypeId === 'signature_ring' ||
+            booth.archetypeId === 'organic_flow' ||
+            booth.archetypeId === 'wave_pavilion' ||
+            booth.archetypeId === 'gallery_arch') && (() => {
+            const frameW = Math.max(4.8, (booth.footprintWidth || 6.4) - 0.16);
+            const frameD = Math.max(3.6, (booth.footprintDepth || 4.8) - 0.16);
+            const frameH = 3.31 * instanceScale;
+            const halfW = frameW / 2;
+            const halfD = frameD / 2;
+            const t = 0.14;
+            return (
+              <group name={`booth-cube-frame-${booth.boothId}`}>
+                {([-1, 1] as const).map((sx) =>
+                  ([-1, 1] as const).map((sz) => (
+                    <group key={`col-${sx}-${sz}`} position={[sx * halfW, 0, sz * halfD]}>
+                      <mesh position={[0, 0.03, 0]} scale={[0.26, 0.06, 0.26]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_DARK_MAT} />
+                      <mesh position={[0, frameH / 2, 0]} scale={[t, frameH, t]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_MAT} />
+                    </group>
+                  ))
+                )}
+                <mesh position={[0, frameH, -halfD]} scale={[frameW + t, t, t]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_DARK_MAT} />
+                <mesh position={[0, frameH, halfD]} scale={[frameW + t, t, t]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_DARK_MAT} />
+                <mesh position={[-halfW, frameH, 0]} scale={[t, t, frameD + t]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_DARK_MAT} />
+                <mesh position={[halfW, frameH, 0]} scale={[t, t, frameD + t]} geometry={BOOTH_UNIT_BOX_GEOM} material={BOOTH_PILLAR_DARK_MAT} />
+              </group>
+            );
+          })()}
 
         {/* Left 3D Standee: TikTok Live (aligned directly in front of left booth pillar) */}
         {lodTier !== 2 && tiktokStandeeTexture && (

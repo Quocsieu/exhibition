@@ -7,6 +7,8 @@ import {
   type V28Product,
 } from '../../services/v28Api';
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
+import { QuickOrderModal } from './QuickOrderModal';
+import { useUiLocale } from '../../services/uiLocaleManager';
 
 export interface MobileProductBottomSheetProps {
   booth: V28BoothPlacementView;
@@ -47,6 +49,9 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);
+  const [, t] = useUiLocale();
+  const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [orderModalOpen, setOrderModalOpen] = useState(false);
 
   const handleSwipeStart = (e: React.PointerEvent<HTMLElement>, forceHandle = false) => {
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
@@ -268,13 +273,13 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
         </div>
 
         <p style={{ margin: 0, fontSize: 14, color: '#334155', lineHeight: 1.55 }}>
-          {product.description || 'Sản phẩm trưng bày chính thức tại gian hàng.'}
+          {product.description || t.defaultProductDesc}
         </p>
 
         {/* Admin Sales Website Access Bar */}
         {(() => {
           const salesWebsiteUrl = getSafeV28HttpUrl(
-            contactUrl || booth.contactUrl || product.contactUrl || product.sourceUrl
+            product.sourceUrl || product.contactUrl || contactUrl || booth.contactUrl
           );
           return (
             <div
@@ -292,7 +297,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
             >
               <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
                 <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0369a1' }}>
-                  🌐 Trang web bán hàng
+                  🌐 {t.salesWebsite}
                 </span>
                 <span
                   style={{
@@ -329,11 +334,11 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
                     flexShrink: 0,
                   }}
                 >
-                  Truy cập web ↗
+                  {t.visitWeb}
                 </a>
               ) : (
                 <span style={{ fontSize: 11.5, color: '#64748b', flexShrink: 0 }}>
-                  Chưa có website
+                  {t.noWebsite}
                 </span>
               )}
             </div>
@@ -341,74 +346,91 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
         })()}
       </div>
 
-      {/* Thumb-friendly Action Footer: Buy Now + AI Chat + Zalo Business Chat */}
+      {/* Thumb-friendly Action Footer: Buy Now + Share + AI Chat + Zalo Business Chat */}
       <div
         style={{
           padding: '10px 16px 4px',
           borderTop: '1px solid #f1f5f9',
           display: 'flex',
+          flexWrap: 'wrap',
           gap: 8,
           flexShrink: 0,
         }}
       >
         {(() => {
-          const buyUrl =
-            getSafeV28HttpUrl(contactUrl || booth.contactUrl || product.contactUrl || product.sourceUrl) ||
-            buildZaloChatUrl(booth.contactPhone);
-          return buyUrl ? (
-            <a
-              href={buyUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="v28-product-buy-now"
-              style={{
-                flex: 1.1,
-                minHeight: 44,
-                borderRadius: 12,
-                border: 'none',
-                background: 'linear-gradient(135deg, #f97316, #ea580c)',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: 13.5,
-                textDecoration: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-              }}
-            >
-              🛒 Mua ngay
-            </a>
-          ) : (
-            <button
-              type="button"
-              data-testid="v28-product-buy-now"
-              onClick={() => {
-                if (onOpenChat) {
-                  onOpenChat();
-                } else {
-                  onClose();
-                  onOpenNpc?.();
-                }
-              }}
-              style={{
-                flex: 1.1,
-                minHeight: 44,
-                borderRadius: 12,
-                border: 'none',
-                background: 'linear-gradient(135deg, #f97316, #ea580c)',
-                color: '#fff',
-                fontWeight: 800,
-                fontSize: 13.5,
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 5,
-              }}
-            >
-              🛒 Mua ngay
-            </button>
+          const shareUrl =
+            getSafeV28HttpUrl(product.sourceUrl || product.contactUrl || contactUrl || booth.contactUrl) ||
+            (typeof window !== 'undefined'
+              ? `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}&product=${encodeURIComponent(product.id)}`
+              : '');
+          return (
+            <>
+              <button
+                type="button"
+                data-testid="v28-product-buy-now"
+                onClick={() => setOrderModalOpen(true)}
+                style={{
+                  flex: 1.1,
+                  minHeight: 44,
+                  borderRadius: 12,
+                  border: 'none',
+                  background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                  color: '#fff',
+                  fontWeight: 800,
+                  fontSize: 13.5,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                }}
+              >
+                🛒 {t.buyNow}
+              </button>
+              <button
+                type="button"
+                data-testid="v28-product-share"
+                onClick={async () => {
+                  try {
+                    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+                      await navigator.share({ title: product.name, url: shareUrl });
+                      setShareFeedback('copied');
+                    } else if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(shareUrl);
+                      setShareFeedback('copied');
+                    } else {
+                      setShareFeedback('error');
+                    }
+                  } catch {
+                    try {
+                      await navigator.clipboard.writeText(shareUrl);
+                      setShareFeedback('copied');
+                    } catch {
+                      setShareFeedback('error');
+                    }
+                  }
+                  window.setTimeout(() => setShareFeedback('idle'), 2000);
+                }}
+                style={{
+                  minHeight: 44,
+                  padding: '0 12px',
+                  borderRadius: 12,
+                  border: shareFeedback === 'copied' ? '1px solid #16a34a' : '1px solid #cbd5e1',
+                  background: shareFeedback === 'copied' ? '#dcfce7' : '#ffffff',
+                  color: shareFeedback === 'copied' ? '#166534' : '#0f172a',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 4,
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {shareFeedback === 'copied' ? `✓ ${t.shared}` : shareFeedback === 'error' ? t.shareFailed : `🔗 ${t.share}`}
+              </button>
+            </>
           );
         })()}
         {onOpenChat ? (
@@ -516,6 +538,9 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
           );
         })()}
       </div>
+      {orderModalOpen && (
+        <QuickOrderModal booth={booth} product={product} onClose={() => setOrderModalOpen(false)} />
+      )}
     </section>
   );
 };

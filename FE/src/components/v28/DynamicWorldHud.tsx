@@ -26,6 +26,8 @@ import { NearbyDiscoveryWidget } from './NearbyDiscoveryWidget';
 import { ZaloCallModal } from '../ZaloCallModal';
 import { V28SvgIcon } from './V28SvgIcon';
 import { GlobalVoiceSelector } from './GlobalVoiceSelector';
+import { UiLocaleSelector } from './UiLocaleSelector';
+import { useUiLocale } from '../../services/uiLocaleManager';
 import { resolveFavoriteBoothEntries } from '../../services/v28FavoriteBooths';
 
 const V28NpcChatModal = lazy(() =>
@@ -188,6 +190,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   onZoomOut,
 }) => {
   const isMobileUi = isMobileViewport || isMobilePortrait || isMobileLandscape;
+  const [, t] = useUiLocale();
   const [directoryOpen, setDirectoryOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [desktopMoreOpen, setDesktopMoreOpen] = useState<boolean>(false);
@@ -570,9 +573,14 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   }}
                 >
                   <V28SvgIcon name="globe" size={13} />
-                  Web ↗
+                  {t.web} ↗
                 </a>
               )}
+            </div>
+
+            {/* Row 3: Web Language Switcher (VI / EN / 中文) */}
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', width: '100%' }}>
+              <UiLocaleSelector compact darkSurface />
             </div>
           </div>
         ) : (
@@ -705,10 +713,12 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 >
                   <V28SvgIcon name={favoriteEntries.length > 0 || favoritesListOpen ? 'heart-filled' : 'heart'} size={13} />
                   <span>
-                    Yêu thích{favoriteEntries.length > 0 ? ` (${favoriteEntries.length})` : ''}
+                    {t.favorite}{favoriteEntries.length > 0 ? ` (${favoriteEntries.length})` : ''}
                   </span>
                 </button>
               )}
+
+              <UiLocaleSelector compact darkSurface={false} />
 
               {onToggleNpcMute && (
                 <button
@@ -886,9 +896,52 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />
                 <circle cx="12" cy="12" r="3" />
               </svg>
-              <span>{firstPersonMode ? 'Góc nhìn 1' : 'Góc nhìn 3'}</span>
+              <span>{firstPersonMode ? t.firstPersonView : t.thirdPersonView}</span>
             </button>
           )}
+
+          {/* Direct 1-tap Return to Main Avenue button (no need to open 3-bar menu) */}
+          {(onReturnToMainAvenue || onReturnToCenter) && (
+            <button
+              type="button"
+              data-testid="v28-direct-main-avenue-btn"
+              onClick={() => {
+                setDesktopMoreOpen(false);
+                setMobileMenuOpen(false);
+                if (onReturnToMainAvenue) {
+                  onReturnToMainAvenue();
+                } else {
+                  onReturnToCenter?.();
+                }
+              }}
+              title={t.mainAvenue}
+              style={{
+                pointerEvents: 'auto',
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 5,
+                height: isMobileUi ? 40 : 38,
+                padding: isMobileUi ? '0 10px' : '0 12px',
+                borderRadius: 12,
+                border: '1px solid rgba(56, 189, 248, 0.48)',
+                background: 'rgba(15, 23, 42, 0.86)',
+                color: '#e0f2fe',
+                fontSize: 12,
+                fontWeight: 700,
+                cursor: 'pointer',
+                whiteSpace: 'nowrap',
+                boxShadow: '0 6px 18px rgba(15,23,42,0.22)',
+              }}
+            >
+              <V28SvgIcon name="walk" size={14} />
+              <span>{t.mainAvenue}</span>
+            </button>
+          )}
+
+          {/* Web UI Language Switcher (VI / EN / 中文) — auto-syncs with AI Live MC */}
+          <div style={{ pointerEvents: 'auto' }}>
+            <UiLocaleSelector compact darkSurface />
+          </div>
 
           {/* Global Dual Voice Selector (always accessible in Overview & Explore modes) */}
           <div style={{ pointerEvents: 'auto' }}>

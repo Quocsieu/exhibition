@@ -3,6 +3,11 @@ import { Canvas, useThree } from '@react-three/fiber';
 import Hls from 'hls.js';
 import { API_BASE_URL } from '../config/apiConfig';
 import { globalVoiceManager } from '../services/globalVoiceManager';
+import {
+  getUiLocale,
+  resolveAiLiveLanguageForLocale,
+  useUiLocale,
+} from '../services/uiLocaleManager';
 import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
 import { computeNpcPlacement } from '../services/npcPresentationService';
 import type { Booth } from '../types/expo';
@@ -429,8 +434,15 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [commentText, setCommentText] = useState('');
   const [posting, setPosting] = useState(false);
 
-  // Phase 4: AI Live 24/24 Multilingual MC
-  const [aiLang, setAiLang] = useState<AiLiveLanguage>(() => globalVoiceManager.getSelectedVoice());
+  // Phase 4: AI Live 24/24 Multilingual MC (auto-synced with web UI locale VI/EN/ZH)
+  const [uiLocale] = useUiLocale();
+  const [aiLang, setAiLang] = useState<AiLiveLanguage>(() =>
+    resolveAiLiveLanguageForLocale(getUiLocale(), globalVoiceManager.getSelectedVoice())
+  );
+  useEffect(() => {
+    const synced = resolveAiLiveLanguageForLocale(uiLocale, globalVoiceManager.getSelectedVoice());
+    setAiLang((prev) => (prev === synced ? prev : synced));
+  }, [uiLocale]);
   const [aiLoopActive, setAiLoopActive] = useState(false);
   const [aiLoopItems, setAiLoopItems] = useState<V28AiLiveLoopItem[]>([]);
   const aiLoopItemsRef = useRef<V28AiLiveLoopItem[]>([]);

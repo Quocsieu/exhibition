@@ -3080,6 +3080,188 @@ export class V28CatalogDatabase {
     return this.getDomainOnboardingRequestById(id)!;
   }
 
+  /**
+   * Fill missing booth slots (slot_01..slot_0N) by reusing existing active products
+   * and their ALREADY-CACHED audio assets — zero new TTS generation.
+   */
+  fillMissingBoothSlotsFromCachedProducts(options?: {
+    targetSlotsPerBooth?: number;
+    versionId?: string;
+    dryRun?: boolean;
+  }): {
+    targetSlotsPerBooth: number;
+    poolSize: number;
+    cachedAudioPoolSize: number;
+    versionSlotsAdded: number;
+    legacySlotsAdded: number;
+    boothsUpdated: number;
+    dryRun: boolean;
+  } {
+    const targetSlots = Math.max(1, Math.min(18, Math.floor(options?.targetSlotsPerBooth ?? 6)));
+    const dryRun = Boolean(options?.dryRun);
+    const versionFilter = (options?.versionId || '').trim();
+
+    const poolRows = this.db
+      .prepare(
+        `SELECT p.id,
+                CASE WHEN p.source_url LIKE '%trienlamso.vn%' THEN 1 ELSE 0 END AS is_trienlamso,
+                CASE WHEN EXISTS (
+                  SELECT 1 FROM audio_assets a
+                  WHERE a.entity_type = 'product'
+                    AND a.entity_id = p.id
+                    AND a.status = 'ready'
+                    AND a.is_active = 1
+                ) THEN 1 ELSE 0 END AS has_audio,
+                CASE WHEN p.images_json LIKE '%product-images%' THEN 1 ELSE 0 END AS has_cutout
+         FROM products p
+         WHERE p.status = 'active'
+           AND COALESCE(p.source_url, '') NOT LIKE '%example.com%'
+         ORDER BY is_trienlamso DESC, has_audio DESC, has_cutout DESC, p.updated_at DESC, p.id ASC`
+      )
+      .all() as Array<{ id: string; has_audio: number; has_cutout: number }>;
+
+    const pool = poolRows.map((r) => r.id);
+    const cachedAudioPoolSize = poolRows.filter((r) => Number(r.has_audio) === 1).length;
+    if (pool.length === 0) {
+      return {
+        targetSlotsPerBooth: targetSlots,
+        poolSize: 0,
+        cachedAudioPoolSize: 0,
+        versionSlotsAdded: 0,
+        legacySlotsAdded: 0,
+        boothsUpdated: 0,
+        dryRun,
+      };
+    }
+
+    const slotIds = Array.from({ length: targetSlots }, (_, idx) => `slot_${String(idx + 1).padStart(2, '0')}`);
+    const now = new Date().toISOString();
+    let cursor = 0;
+    let versionSlotsAdded = 0;
+    let legacySlotsAdded = 0;
+    const touchedBooths = new Set<string>();
+
+    const pickNextProduct = (used: Set<string>): string => {
+      for (let i = 0; i < pool.length; i++) {
+        const cand = pool[(cursor + i) % pool.length];
+        if (!used.has(cand)) {
+          cursor = (cursor + i + 1) % pool.length;
+          return cand;
+        }
+      }
+      const fallback = pool[cursor % pool.length];
+      cursor = (cursor + 1) % pool.length;
+      return fallback;
+    };
+
+    const versionBooths = (versionFilter
+      ? this.db
+          .prepare('SELECT version_id, booth_id FROM exhibition_version_booths WHERE version_id = ? ORDER BY version_id, booth_id')
+          .all(versionFilter)
+      : this.db
+          .prepare('SELECT version_id, booth_id FROM exhibition_version_booths ORDER BY version_id, booth_id')
+          .all()) as Array<{ version_id: string; booth_id: string }>;
+
+    const selectVerSlots = this.db.prepare(
+      'SELECT slot_id, product_id FROM exhibition_version_booth_slots WHERE version_id = ? AND booth_id = ?'
+    );
+    const upsertVerSlot = this.db.prepare(
+      `INSERT INTO exhibition_version_booth_slots (version_id, booth_id, slot_id, product_id, updated_at, display_order)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(version_id, booth_id, slot_id)
+       DO UPDATE SET product_id = excluded.product_id, updated_at = excluded.updated_at, display_order = excluded.display_order`
+    );
+
+    const selectLegacySlots = this.db.prepare(
+      'SELECT slot_id, product_id FROM booth_slot_assignments WHERE booth_id = ?'
+    );
+    const upsertLegacySlot = this.db.prepare(
+      `INSERT INTO booth_slot_assignments (booth_id, slot_id, product_id, updated_at, display_order)
+       VALUES (?, ?, ?, ?, ?)
+       ON CONFLICT(booth_id, slot_id)
+       DO UPDATE SET product_id = excluded.product_id, updated_at = excluded.updated_at, display_order = excluded.display_order`
+    );
+
+    if (!dryRun) this.db.exec('BEGIN');
+    try {
+      for (const vb of versionBooths) {
+        const existing = selectVerSlots.all(vb.version_id, vb.booth_id) as Array<{
+          slot_id: string;
+          product_id: string | null;
+        }>;
+        const filledMap = new Map<string, string>();
+        const usedProducts = new Set<string>();
+        for (const row of existing) {
+          if (row.product_id) {
+            filledMap.set(row.slot_id, row.product_id);
+            usedProducts.add(row.product_id);
+          }
+        }
+        let changed = false;
+        slotIds.forEach((slotId, order) => {
+          if (!filledMap.has(slotId)) {
+            const productId = pickNextProduct(usedProducts);
+            usedProducts.add(productId);
+            if (!dryRun) {
+              upsertVerSlot.run(vb.version_id, vb.booth_id, slotId, productId, now, order);
+            }
+            versionSlotsAdded += 1;
+            changed = true;
+          }
+        });
+        if (changed) touchedBooths.add(vb.booth_id);
+      }
+
+      if (!versionFilter) {
+        const legacyBooths = this.db
+          .prepare('SELECT id FROM booths ORDER BY id')
+          .all() as Array<{ id: string }>;
+        for (const b of legacyBooths) {
+          const existing = selectLegacySlots.all(b.id) as Array<{
+            slot_id: string;
+            product_id: string | null;
+          }>;
+          const filledMap = new Map<string, string>();
+          const usedProducts = new Set<string>();
+          for (const row of existing) {
+            if (row.product_id) {
+              filledMap.set(row.slot_id, row.product_id);
+              usedProducts.add(row.product_id);
+            }
+          }
+          let changed = false;
+          slotIds.forEach((slotId, order) => {
+            if (!filledMap.has(slotId)) {
+              const productId = pickNextProduct(usedProducts);
+              usedProducts.add(productId);
+              if (!dryRun) {
+                upsertLegacySlot.run(b.id, slotId, productId, now, order);
+              }
+              legacySlotsAdded += 1;
+              changed = true;
+            }
+          });
+          if (changed) touchedBooths.add(b.id);
+        }
+      }
+
+      if (!dryRun) this.db.exec('COMMIT');
+    } catch (err) {
+      if (!dryRun) this.db.exec('ROLLBACK');
+      throw err;
+    }
+
+    return {
+      targetSlotsPerBooth: targetSlots,
+      poolSize: pool.length,
+      cachedAudioPoolSize,
+      versionSlotsAdded,
+      legacySlotsAdded,
+      boothsUpdated: touchedBooths.size,
+      dryRun,
+    };
+  }
+
   close(): void {
     this.db.close();
   }

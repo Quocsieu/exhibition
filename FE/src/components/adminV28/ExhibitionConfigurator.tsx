@@ -2575,6 +2575,32 @@ export const ExhibitionConfigurator: React.FC<ExhibitionConfiguratorProps> = ({
                   <option value={25}>25 / trang</option>
                   <option value={50}>50 / trang</option>
                 </select>
+                <button
+                  type="button"
+                  className="v28-btn v28-btn-secondary"
+                  style={{ padding: '6px 10px', fontSize: 12, whiteSpace: 'nowrap' }}
+                  disabled={loading}
+                  title="Tự động lấp đầy các gian trống/thiếu đủ 6 SP bằng cách tái sử dụng sản phẩm & cache audio có sẵn (không tạo TTS mới)"
+                  onClick={async () => {
+                    if (!window.confirm('Lấp đầy tất cả gian hàng trống/thiếu đủ 6 SP bằng sản phẩm & cache audio có sẵn (không tốn quota TTS)?')) return;
+                    setLoading(true);
+                    setError('');
+                    setMessage('');
+                    try {
+                      const res = await v28Api.fillMissingBoothSlots({ targetSlotsPerBooth: 6 });
+                      setMessage(
+                        `Đã lấp đầy ${res.boothsUpdated} gian (+${res.versionSlotsAdded} slot phiên bản, +${res.legacySlotsAdded} slot gốc), dùng lại ${res.cachedAudioPoolSize}/${res.poolSize} SP đã có cache audio (0 TTS mới).`
+                      );
+                      await loadExhibitions();
+                    } catch (err) {
+                      setError((err as Error).message || 'Không thể lấp đầy gian hàng.');
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                >
+                  Lấp đầy SP (cache audio)
+                </button>
               </div>
             </div>
 

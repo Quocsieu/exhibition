@@ -816,6 +816,36 @@ export function createV28ApiRoutes(
     res.json({ cleared: true });
   });
 
+  /**
+   * One-click Admin sync: fill all missing booth slots (slot_01..slot_0N) by reusing existing
+   * active products and their already-cached audio assets (strictly ZERO new TTS generation).
+   */
+  router.post('/booths/fill-missing-slots', requireAdminAuth, (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        targetSlotsPerBooth?: number;
+        versionId?: string;
+        dryRun?: boolean;
+      };
+      const result = v28Db.fillMissingBoothSlotsFromCachedProducts({
+        targetSlotsPerBooth: Number(body.targetSlotsPerBooth) || 6,
+        versionId: typeof body.versionId === 'string' ? body.versionId : undefined,
+        dryRun: Boolean(body.dryRun),
+      });
+      if (!result.dryRun && (result.versionSlotsAdded > 0 || result.legacySlotsAdded > 0)) {
+        invalidatePublishedWorldCache();
+        try {
+          onLayoutPublished?.(exhibitionService.getActiveExhibitionWorld());
+        } catch {
+          // ignore if no active exhibition yet
+        }
+      }
+      res.json(result);
+    } catch (err) {
+      res.status(getHttpStatus(err, 400)).json({ error: (err as Error).message });
+    }
+  });
+
   // ============================================================================
   // C. EXCEL IMPORT PIPELINE (PREVIEW -> COMMIT -> REPORT / CSV)
   // ============================================================================

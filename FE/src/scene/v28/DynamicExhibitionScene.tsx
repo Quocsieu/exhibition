@@ -57,6 +57,7 @@ import { Billboard } from '@react-three/drei';
 import { API_BASE_URL } from '../../config/apiConfig';
 import { globalVoiceManager, useGlobalVoiceSnapshot, type LogicalVoiceId } from '../../services/globalVoiceManager';
 import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
+import { useUiLocale } from '../../services/uiLocaleManager';
 import type { Booth as LegacyBooth } from '../../types/expo';
 import type { NpcAnimationClipName } from '../../services/npcPresentationService';
 import {
@@ -186,6 +187,16 @@ function resolveMcSceneUrl(raw: string): string {
   return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
 }
 
+const lowerVoicePillTexCache = new Map<string, THREE.CanvasTexture>();
+function getCachedLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId): THREE.CanvasTexture {
+  const key = `${isSpeaking ? 1 : 0}|${voice}`;
+  const hit = lowerVoicePillTexCache.get(key);
+  if (hit) return hit;
+  const tex = createLowerVoicePillTexture(isSpeaking, voice);
+  lowerVoicePillTexCache.set(key, tex);
+  return tex;
+}
+
 function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId): THREE.CanvasTexture {
   const w = 440;
   const h = 112;
@@ -227,10 +238,43 @@ function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId)
   return tex;
 }
 
-const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.16, 1.48);
+const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.62, 2.88);
 const HUMAN_MC_PILL_GEOM = new THREE.PlaneGeometry(1.22, 0.31);
 
 type McBgMode = 'arch' | 'transparent' | 'chroma' | 'segmented';
+
+// Module-level shared portrait texture & mode cache so all 48 booths reuse ONE decoded GPU texture
+const mcPortraitCache = new Map<string, { tex: THREE.Texture; mode: McBgMode }>();
+const mcPortraitInflight = new Map<string, Promise<{ tex: THREE.Texture; mode: McBgMode } | null>>();
+
+function loadSharedMcPortrait(src: string): Promise<{ tex: THREE.Texture; mode: McBgMode } | null> {
+  const hit = mcPortraitCache.get(src);
+  if (hit) return Promise.resolve(hit);
+  const pending = mcPortraitInflight.get(src);
+  if (pending) return pending;
+  const loader = new THREE.TextureLoader();
+  loader.setCrossOrigin('anonymous');
+  const p = new Promise<{ tex: THREE.Texture; mode: McBgMode } | null>((resolve) => {
+    loader.load(
+      src,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        const mode = detectMcBackgroundMode(tex.image as CanvasImageSource | undefined);
+        const entry = { tex, mode };
+        mcPortraitCache.set(src, entry);
+        mcPortraitInflight.delete(src);
+        resolve(entry);
+      },
+      undefined,
+      () => {
+        mcPortraitInflight.delete(src);
+        resolve(null);
+      }
+    );
+  });
+  mcPortraitInflight.set(src, p);
+  return p;
+}
 
 function detectMcBackgroundMode(source: CanvasImageSource | null | undefined): McBgMode {
   if (!source) return 'arch';
@@ -270,6 +314,7 @@ function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMater
     toneMapped: false,
     uniforms: {
       uMap: { value: initialMap },
+      uBrightness: { value: 0.42 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -280,20 +325,25 @@ function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMater
     `,
     fragmentShader: `
       uniform sampler2D uMap;
+      uniform float uBrightness;
       varying vec2 vUv;
       void main() {
+        // Fast 1-tap chroma-key (5x lighter on GPU across all visible booths) with soft edge & warm natural tone
         vec4 tex = texture2D(uMap, vUv);
         float rbMax = max(tex.r, tex.b);
         float greenExcess = tex.g - rbMax;
-        // Soft chroma-key cutout for green-screen MC portraits & videos
-        float alpha = 1.0 - smoothstep(0.08, 0.24, greenExcess);
+        float alpha = 1.0 - smoothstep(0.05, 0.24, greenExcess);
         if (alpha < 0.04) discard;
-        // Suppress green spill around hair and shoulders
         vec3 color = tex.rgb;
         if (greenExcess > 0.0) {
-          color.g = min(color.g, rbMax + 0.04);
+          color.g = min(color.g, rbMax + 0.015);
         }
+        float luma = dot(color, vec3(0.299, 0.587, 0.114));
+        color = mix(vec3(luma), color, 1.02);
+        color = max(color, vec3(0.0));
+        color *= vec3(1.02, 0.99, 0.96) * uBrightness;
         gl_FragColor = vec4(color, alpha * tex.a);
+        #include <colorspace_fragment>
       }
     `,
   });
@@ -448,54 +498,43 @@ const HumanAiMc3D: React.FC<{
       return;
     }
     let cancelled = false;
-    const loader = new THREE.TextureLoader();
-    loader.setCrossOrigin('anonymous');
-    loader.load(
-      src,
-      (tex) => {
-        if (cancelled) {
-          tex.dispose();
-          return;
-        }
-        tex.colorSpace = THREE.SRGBColorSpace;
-        portraitTexRef.current = tex;
-        const detectedMode = detectMcBackgroundMode(tex.image as CanvasImageSource | undefined);
-        setMcBgMode(detectedMode);
-        setPortraitTex(tex);
-
-        // Auto-segment regular MC portraits using MediaPipe Selfie Segmenter so users don't need CapCut
-        if (detectedMode === 'arch') {
-          void getMcPersonSegmenter().then((seg) => {
-            if (cancelled || !seg) return;
-            segmenterRef.current = seg;
-            if (!segMaskCanvasRef.current) segMaskCanvasRef.current = document.createElement('canvas');
-            if (!portraitCutoutCanvasRef.current) portraitCutoutCanvasRef.current = document.createElement('canvas');
-            const img = tex.image as HTMLImageElement | HTMLCanvasElement;
-            const ok = renderSegmentedPersonFrame(
-              seg,
-              img,
-              portraitCutoutCanvasRef.current,
-              segMaskCanvasRef.current
-            );
-            if (!cancelled && ok) {
-              portraitCutoutTexRef.current?.dispose();
-              const cutTex = new THREE.CanvasTexture(portraitCutoutCanvasRef.current);
-              cutTex.colorSpace = THREE.SRGBColorSpace;
-              cutTex.needsUpdate = true;
-              portraitCutoutTexRef.current = cutTex;
-              setMcBgMode('segmented');
-            }
-          });
-        }
-      },
-      undefined,
-      () => {
-        if (!cancelled) {
-          portraitTexRef.current = null;
-          setPortraitTex(null);
-        }
+    void loadSharedMcPortrait(src).then((entry) => {
+      if (cancelled) return;
+      if (!entry) {
+        portraitTexRef.current = null;
+        setPortraitTex(null);
+        return;
       }
-    );
+      const { tex, mode: detectedMode } = entry;
+      portraitTexRef.current = tex;
+      setMcBgMode(detectedMode);
+      setPortraitTex(tex);
+
+      // Auto-segment regular MC portraits using MediaPipe Selfie Segmenter so users don't need CapCut
+      if (detectedMode === 'arch') {
+        void getMcPersonSegmenter().then((seg) => {
+          if (cancelled || !seg) return;
+          segmenterRef.current = seg;
+          if (!segMaskCanvasRef.current) segMaskCanvasRef.current = document.createElement('canvas');
+          if (!portraitCutoutCanvasRef.current) portraitCutoutCanvasRef.current = document.createElement('canvas');
+          const img = tex.image as HTMLImageElement | HTMLCanvasElement;
+          const ok = renderSegmentedPersonFrame(
+            seg,
+            img,
+            portraitCutoutCanvasRef.current,
+            segMaskCanvasRef.current
+          );
+          if (!cancelled && ok) {
+            portraitCutoutTexRef.current?.dispose();
+            const cutTex = new THREE.CanvasTexture(portraitCutoutCanvasRef.current);
+            cutTex.colorSpace = THREE.SRGBColorSpace;
+            cutTex.needsUpdate = true;
+            portraitCutoutTexRef.current = cutTex;
+            setMcBgMode('segmented');
+          }
+        });
+      }
+    });
     return () => {
       cancelled = true;
     };
@@ -571,13 +610,12 @@ const HumanAiMc3D: React.FC<{
   }, [isSpeaking, talkingVideoUrl, lipSyncVideoUrl]);
 
   const pillTex = useMemo(
-    () => createLowerVoicePillTexture(isSpeaking, voiceSnapshot.selectedVoice),
+    () => getCachedLowerVoicePillTexture(isSpeaking, voiceSnapshot.selectedVoice),
     [isSpeaking, voiceSnapshot.selectedVoice]
   );
   const fallbackTex = useMemo(() => createFallbackMcTexture(), []);
   const featherAlphaTex = useMemo(() => getMcFeatherAlphaTexture(), []);
 
-  useEffect(() => () => pillTex.dispose(), [pillTex]);
   useEffect(() => () => fallbackTex.dispose(), [fallbackTex]);
 
   useEffect(() => {
@@ -638,8 +676,12 @@ const HumanAiMc3D: React.FC<{
       mat.needsUpdate = true;
     }
     const cMat = chromaMatRef.current;
-    if (cMat && cMat.uniforms.uMap.value !== tex) {
-      cMat.uniforms.uMap.value = tex;
+    if (cMat) {
+      if (cMat.uniforms.uMap.value !== tex) {
+        cMat.uniforms.uMap.value = tex;
+      }
+      const isVideoTex = tex === videoTexRef.current || tex === videoCutoutTexRef.current;
+      cMat.uniforms.uBrightness.value = isVideoTex ? 0.37 : 0.42;
     }
   };
 
@@ -665,7 +707,7 @@ const HumanAiMc3D: React.FC<{
       mg.rotation.y = THREE.MathUtils.lerp(mg.rotation.y, targetRotY, lookAlpha);
       mg.position.x = THREE.MathUtils.lerp(mg.position.x, targetPosX, lookAlpha);
       mg.rotation.z = sway * (speakingMotion ? 0.015 : 0.0085);
-      mg.position.y = 1.44 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.008 : breath * 0.003);
+      mg.position.y = 2.24 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.008 : breath * 0.003);
 
       // Soft cross-fade/settle pulse on idle <-> talking transitions (~150ms)
       if (speakingMotion !== lastTalkingActiveRef.current) {
@@ -705,27 +747,26 @@ const HumanAiMc3D: React.FC<{
     const audioState = npcWebAudioPlayer.getDebugState();
 
     // Cách 1: Exact fal.ai lip-sync MP4 locked 1:1 to Web Audio playback timecode
-    if (isExactLipSyncRef.current) {
+    // (When foreign EN/ZH HTMLAudioElement plays, hasActiveSource is false so fall through to calm talking cadence)
+    if (isExactLipSyncRef.current && audioState.hasActiveSource) {
       if (Math.abs(vid.playbackRate - 1.0) > 0.02) {
         vid.playbackRate = 1.0;
       }
-      if (audioState.hasActiveSource) {
-        const audioOffset = npcWebAudioPlayer.getCurrentOffsetSec();
-        const hasDur = Number.isFinite(vid.duration) && vid.duration > 0.1;
-        if (!hasDur || audioOffset < vid.duration - 0.05) {
-          if (Math.abs(vid.currentTime - audioOffset) > 0.14) {
-            try {
-              vid.currentTime = audioOffset;
-            } catch {
-              // ignore seek while buffering
-            }
+      const audioOffset = npcWebAudioPlayer.getCurrentOffsetSec();
+      const hasDur = Number.isFinite(vid.duration) && vid.duration > 0.1;
+      if (!hasDur || audioOffset < vid.duration - 0.05) {
+        if (Math.abs(vid.currentTime - audioOffset) > 0.14) {
+          try {
+            vid.currentTime = audioOffset;
+          } catch {
+            // ignore seek while buffering
           }
-          if (vid.paused) {
-            vid.play().catch(() => {});
-          }
-          applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
-          return;
         }
+        if (vid.paused) {
+          vid.play().catch(() => {});
+        }
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+        return;
       }
       if (!vid.paused) {
         vid.pause();
@@ -817,12 +858,13 @@ const HumanAiMc3D: React.FC<{
     };
   }, [chromaShaderMat, fallbackTex]);
 
+  const [uiLocale] = useUiLocale();
   return (
     <group>
       {/* Human AI MC Presenter behind the red-cloth table (auto cutout + breathing + look-at + backdrop shadow) */}
       <group
         ref={mcMotionGroupRef}
-        position={[0, 1.44, -0.84]}
+        position={[0, 2.24, -0.84]}
         onClick={(e) => {
           e.stopPropagation();
           onActivate();
@@ -844,7 +886,7 @@ const HumanAiMc3D: React.FC<{
         >
           <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
         </mesh>
-        <mesh position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
+        <mesh key={`mc-mesh-${mcBgMode}`} position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
           {mcBgMode === 'chroma' && chromaShaderMat ? (
             <primitive object={chromaShaderMat} attach="material" />
           ) : (
@@ -862,33 +904,35 @@ const HumanAiMc3D: React.FC<{
         </mesh>
       </group>
 
-      {/* Voice selector pill mounted flat on front-left OUTSIDE scaled red tablecloth so it's always visible on every booth */}
-      <group position={[-1.25, 0.44, 0.78]}>
-        <mesh
-          geometry={HUMAN_MC_PILL_GEOM}
-          onClick={(e) => {
-            if ((e.uv?.y ?? 1) < 0.48) {
+      {/* Voice selector pill mounted flat on front-left OUTSIDE scaled red tablecloth (Vietnamese only) */}
+      {uiLocale === 'vi' && (
+        <group position={[-1.25, 0.44, 0.78]}>
+          <mesh
+            geometry={HUMAN_MC_PILL_GEOM}
+            onClick={(e) => {
+              if ((e.uv?.y ?? 1) < 0.48) {
+                e.stopPropagation();
+                npcWebAudioPlayer.unlockFromUserGesture();
+                const nextVoice: LogicalVoiceId = (e.uv?.x ?? 0.5) < 0.5 ? 'vi-north' : 'vi-south';
+                globalVoiceManager.switchVoice(nextVoice);
+                return;
+              }
               e.stopPropagation();
-              npcWebAudioPlayer.unlockFromUserGesture();
-              const nextVoice: LogicalVoiceId = (e.uv?.x ?? 0.5) < 0.5 ? 'vi-north' : 'vi-south';
-              globalVoiceManager.switchVoice(nextVoice);
-              return;
-            }
-            e.stopPropagation();
-            onActivate();
-          }}
-          onPointerOver={(e) => {
-            e.stopPropagation();
-            document.body.style.cursor = 'pointer';
-          }}
-          onPointerOut={(e) => {
-            e.stopPropagation();
-            document.body.style.cursor = 'auto';
-          }}
-        >
-          <meshBasicMaterial map={pillTex} transparent side={THREE.DoubleSide} toneMapped={false} />
-        </mesh>
-      </group>
+              onActivate();
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'auto';
+            }}
+          >
+            <meshBasicMaterial map={pillTex} transparent side={THREE.DoubleSide} toneMapped={false} />
+          </mesh>
+        </group>
+      )}
     </group>
   );
 });
@@ -1934,6 +1978,12 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             isThisNpcSpeaking && highlightedProduct?.boothId === booth.boothId
               ? getV28BoothSlotSpec(booth.archetypeId, highlightedProduct.slotId).position[0]
               : null;
+
+          const boothLod = boothLodMap ? (boothLodMap[booth.boothId] ?? 0) : 0;
+          const isBoothFocused = focusedBooth?.boothId === booth.boothId;
+          if (boothLod === 2 && !isBoothFocused && !isThisNpcSpeaking) {
+            return null;
+          }
 
           const mcAvatar = booth.liveConfig?.mcAvatarConfig;
           const useHumanAiMc = mcAvatar?.mode !== '3d_npc';

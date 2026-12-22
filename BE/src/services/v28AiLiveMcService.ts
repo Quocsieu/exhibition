@@ -155,15 +155,33 @@ function formatPriceText(product: V28Product, lang: AiLiveLanguage): string {
 export function buildProductLoopScript(
   shopName: string,
   product: V28Product,
-  lang: AiLiveLanguage
+  lang: AiLiveLanguage,
+  variantIndex = 0
 ): string {
   const priceStr = formatPriceText(product, lang);
-  const desc = (product.description || '').trim().slice(0, 100);
+  const desc = (product.description || '').trim().slice(0, 320);
+  const v = Math.abs(variantIndex) % 5;
   switch (lang) {
-    case 'en':
-      return `Welcome to ${shopName}. Featured product: ${product.name}, priced at ${priceStr}. ${desc}`;
-    case 'zh':
-      return `欢迎来到${shopName}。为您推荐热销产品：${product.name}，价格 ${priceStr}。${desc}`;
+    case 'en': {
+      const templates = [
+        `Welcome to ${shopName}! First up, check out ${product.name}, priced at ${priceStr}. ${desc}`,
+        `Next on our table is ${product.name} for ${priceStr}. ${desc} Tap the item to explore more!`,
+        `Another favorite today: ${product.name}, just ${priceStr}. ${desc}`,
+        `Looking for something special? Take a closer look at ${product.name} at ${priceStr}. ${desc}`,
+        `Don't miss ${product.name} — available right now for ${priceStr}. ${desc}`,
+      ];
+      return templates[v];
+    }
+    case 'zh': {
+      const templates = [
+        `欢迎来到${shopName}！首先为您介绍${product.name}，价格${priceStr}。${desc}`,
+        `接下来看看这款人气好物：${product.name}，只需${priceStr}。${desc} 点击商品即可查看详情！`,
+        `再为您推荐一个热销款——${product.name}，售价${priceStr}。${desc}`,
+        `想挑特色伴手礼的话，千万别错过${product.name}，${priceStr}就能带回家。${desc}`,
+        `压轴亮点来了：${product.name}，现价${priceStr}。${desc} 喜欢可以直接下单哦！`,
+      ];
+      return templates[v];
+    }
     case 'ko':
       return `${shopName} 부스에 오신 것을 환영합니다. 추천 상품 ${product.name}, 가격은 ${priceStr}입니다. ${desc}`;
     case 'th':
@@ -284,11 +302,15 @@ export class V28AiLiveMcService {
     }
 
     const items: AiLiveLoopItem[] = [];
-    for (const p of products) {
+    const displayShopName = TRANSLATION_TARGET_MAP[language]
+      ? await translateTextFromVi(shopName, language)
+      : shopName;
+    for (let idx = 0; idx < products.length; idx++) {
+      const p = products[idx];
       const tr = translatedProductMap.get(p.id);
       let scriptText = tr
-        ? buildProductLoopScript(shopName, { ...p, name: tr.name, description: tr.description }, language)
-        : buildProductLoopScript(shopName, p, language);
+        ? buildProductLoopScript(displayShopName, { ...p, name: tr.name, description: tr.description }, language, idx)
+        : buildProductLoopScript(displayShopName, p, language, idx);
       const hash = crypto.createHash('sha1').update(`${boothId}:${p.id}:${language}:${scriptText}`).digest('hex').slice(0, 12);
       const cacheKey = `${boothId}:${p.id}:${language}:${hash}`;
       let audioUrl = this.loopAudioCache.get(cacheKey) || null;
@@ -297,10 +319,10 @@ export class V28AiLiveMcService {
       const logicalVoiceId =
         language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
 
-      // Priority 1: Reuse existing cached/pre-generated Dual-Voice MP3 or exact language AI-Live slot audio (0ms)
+      // Priority 1: Reuse existing cached/pre-generated Dual-Voice MP3 or exact v2 language AI-Live slot audio (0ms)
       if (!audioUrl && this.audioCacheService) {
         try {
-          const exactSlotKey = `ai_live_${language}`;
+          const exactSlotKey = logicalVoiceId ? `ai_live_${language}` : `ai_live_v3_${language}`;
           const existingAiLive = await this.audioCacheService.resolveAudioFirst({
             entityType: 'product',
             entityId: p.id,
@@ -367,13 +389,15 @@ export class V28AiLiveMcService {
     const language = normalizeAiLiveLanguage(rawLang);
     const company = booth.companyId ? this.db.getCompanyById(booth.companyId) : null;
     const shopName = company?.name || booth.name;
-    let scriptText = buildProductLoopScript(shopName, product, language);
+    const variantIdx = Array.from(product.id).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+    let scriptText = buildProductLoopScript(shopName, product, language, variantIdx);
     if (TRANSLATION_TARGET_MAP[language]) {
-      const [tName, tDesc] = await Promise.all([
+      const [tShop, tName, tDesc] = await Promise.all([
+        translateTextFromVi(shopName, language),
         translateTextFromVi(product.name, language),
-        product.description ? translateTextFromVi(product.description.slice(0, 140), language) : Promise.resolve(''),
+        product.description ? translateTextFromVi(product.description.slice(0, 320), language) : Promise.resolve(''),
       ]);
-      scriptText = buildProductLoopScript(shopName, { ...product, name: tName, description: tDesc }, language);
+      scriptText = buildProductLoopScript(tShop, { ...product, name: tName, description: tDesc }, language, variantIdx);
     }
     const hash = crypto.createHash('sha1').update(`${boothId}:${product.id}:${language}:${scriptText}`).digest('hex').slice(0, 12);
     const cacheKey = `${boothId}:${product.id}:${language}:${hash}`;
@@ -384,18 +408,19 @@ export class V28AiLiveMcService {
     const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === language);
     const logicalVoiceId =
       language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+    const isVietnameseRegional = Boolean(logicalVoiceId);
     const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
     try {
       const synth = await this.audioCacheService.synthesizeRealtimeCached({
         text: scriptText,
         entityType: 'product',
         entityId: product.id,
-        slotKey: `ai_live_${language}`,
+        slotKey: isVietnameseRegional ? `ai_live_${language}` : `ai_live_v3_${language}`,
         language: langMeta?.speechLang || 'vi-VN',
         logicalVoiceId,
-        voiceId: regionalPreset?.providerVoiceId || 'Aoede',
-        style: regionalPreset?.style || langMeta?.ttsStyle,
-        preferredProvider: 'gemini',
+        voiceId: isVietnameseRegional ? regionalPreset?.providerVoiceId || 'Aoede' : langMeta?.edgeVoiceId,
+        style: isVietnameseRegional ? regionalPreset?.style : langMeta?.ttsStyle,
+        preferredProvider: isVietnameseRegional ? 'gemini' : 'edge',
         bypassPermissionCooldown: true,
       });
       const url = synth?.asset?.audioUrl || null;
@@ -479,6 +504,7 @@ export class V28AiLiveMcService {
             : detectedLanguage === 'vi-south'
               ? 'vi-south'
               : undefined;
+        const isVietnameseRegional = Boolean(logicalVoiceId);
         const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
         const synth = await this.audioCacheService.synthesizeRealtimeCached({
           text: answerText,
@@ -487,9 +513,9 @@ export class V28AiLiveMcService {
           slotKey: `ai_live_ask_${detectedLanguage}`,
           language: langMeta?.speechLang || 'vi-VN',
           logicalVoiceId,
-          voiceId: regionalPreset?.providerVoiceId || 'Aoede',
-          style: regionalPreset?.style || langMeta?.ttsStyle,
-          preferredProvider: 'gemini',
+          voiceId: isVietnameseRegional ? regionalPreset?.providerVoiceId || 'Aoede' : langMeta?.edgeVoiceId,
+          style: isVietnameseRegional ? regionalPreset?.style : langMeta?.ttsStyle,
+          preferredProvider: isVietnameseRegional ? 'gemini' : 'edge',
           bypassPermissionCooldown: true,
         });
         audioUrl = synth?.asset?.audioUrl || null;

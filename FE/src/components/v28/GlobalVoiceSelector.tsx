@@ -5,6 +5,7 @@ import {
   type LogicalVoiceId,
 } from '../../services/globalVoiceManager';
 import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
+import { useUiLocale } from '../../services/uiLocaleManager';
 import { V28SvgIcon } from './V28SvgIcon';
 
 export interface GlobalVoiceSelectorProps {
@@ -41,8 +42,9 @@ export const GlobalVoiceSelector: React.FC<GlobalVoiceSelectorProps> = ({
   onRetryAudio,
 }) => {
   const snapshot = useGlobalVoiceSnapshot();
+  const [uiLocale] = useUiLocale();
 
-  if (!snapshot.dualVoiceStrictMode) {
+  if (!snapshot.dualVoiceStrictMode || uiLocale !== 'vi') {
     return null;
   }
 

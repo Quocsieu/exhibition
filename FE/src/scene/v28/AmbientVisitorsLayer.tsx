@@ -209,8 +209,8 @@ export const AmbientVisitorsLayer: React.FC<AmbientVisitorsLayerProps> = React.m
         ],
       ];
 
-      const totalCount = lowDetail ? 6 : 14;
-      const strollerCount = lowDetail ? 2 : 6;
+      const totalCount = lowDetail ? 4 : 8;
+      const strollerCount = lowDetail ? 2 : 3;
       const result: AmbientVisitorSpec[] = [];
 
       // Sort populated booths nearest-first from spawnPoint so browsers are immediately visible in front zones (A/B)

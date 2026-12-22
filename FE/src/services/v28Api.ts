@@ -574,6 +574,19 @@ export const v28Api = {
         method: 'DELETE',
       }
     ),
+  fillMissingBoothSlots: (body?: { targetSlotsPerBooth?: number; versionId?: string; dryRun?: boolean }) =>
+    v28Request<{
+      targetSlotsPerBooth: number;
+      poolSize: number;
+      cachedAudioPoolSize: number;
+      versionSlotsAdded: number;
+      legacySlotsAdded: number;
+      boothsUpdated: number;
+      dryRun: boolean;
+    }>('/booths/fill-missing-slots', {
+      method: 'POST',
+      body: JSON.stringify(body || {}),
+    }),
   assignDraftSlot: (
     exhibitionId: string,
     versionId: string,

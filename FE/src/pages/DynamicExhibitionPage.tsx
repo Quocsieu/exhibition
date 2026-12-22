@@ -16,6 +16,8 @@ import {
   type V28PlayerState,
 } from '../scene/v28/DynamicExhibitionScene';
 import { DynamicWorldHud } from '../components/v28/DynamicWorldHud';
+import { useUiLocale } from '../services/uiLocaleManager';
+import { buildApiUrl } from '../config/apiConfig';
 import {
   buildPrototypeBoothProductList,
   preloadNextBoothPageImages,
@@ -1311,6 +1313,47 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     }
   }, [world, handleTeleportToBooth]);
 
+  const [uiLocale] = useUiLocale();
+  const [foreignLiveSpeaking, setForeignLiveSpeaking] = useState(false);
+  const [foreignLiveHighlighted, setForeignLiveHighlighted] = useState<{
+    boothId: string;
+    slotId: string;
+    productId: string;
+    productName: string;
+  } | null>(null);
+  const foreignLiveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const foreignAudioSeqRef = useRef(0);
+  const foreignAdvanceTimerRef = useRef<number | null>(null);
+  const lastForeignStartRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
+  const prevUiLocaleRef = useRef(uiLocale);
+
+  const stopForeignAudio = useCallback(() => {
+    foreignAudioSeqRef.current += 1;
+    if (foreignAdvanceTimerRef.current !== null) {
+      window.clearTimeout(foreignAdvanceTimerRef.current);
+      foreignAdvanceTimerRef.current = null;
+    }
+    setForeignLiveSpeaking(false);
+    setForeignLiveHighlighted(null);
+    if (foreignLiveAudioRef.current) {
+      try {
+        foreignLiveAudioRef.current.pause();
+        foreignLiveAudioRef.current.currentTime = 0;
+        foreignLiveAudioRef.current.src = '';
+      } catch {
+        // ignore
+      }
+      foreignLiveAudioRef.current = null;
+    }
+  }, []);
+
+  // Keep foreign audio volume synced with the Mute button in real time
+  useEffect(() => {
+    if (foreignLiveAudioRef.current) {
+      foreignLiveAudioRef.current.volume = npcSession.isMuted ? 0 : 1;
+    }
+  }, [npcSession.isMuted]);
+
   const handleFocusBooth = useCallback((booth: V28BoothPlacementView) => {
     warmBoothProductImages(booth);
     if (cameraMode === 'overview' || cameraMode === 'explore') {
@@ -1325,14 +1368,198 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setNpcChatOpen(false);
     setCameraMode('focus');
     // Auto-start 24/7 AI MC live broadcast when visitor enters/focuses a booth
-    if (
-      npcSession.activeBoothId !== booth.boothId ||
-      npcSession.sessionState === 'IDLE' ||
-      npcSession.sessionState === 'COMPLETED'
-    ) {
-      npcSession.handleNpcClick(booth);
+    // Strictly respect selected web language (VI -> Vietnamese Gemini, EN/ZH -> handled by Edge TTS effect)
+    if (uiLocale === 'vi') {
+      stopForeignAudio();
+      if (
+        npcSession.activeBoothId !== booth.boothId ||
+        npcSession.sessionState === 'IDLE' ||
+        npcSession.sessionState === 'COMPLETED'
+      ) {
+        npcSession.handleNpcClick(booth);
+      }
+    } else {
+      npcSession.stopPlaybackOnly();
     }
-  }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages]);
+  }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages, uiLocale, stopForeignAudio]);
+
+  const playForeignAudioUrl = useCallback(
+    (
+      rawAudioUrl: string,
+      seq: number,
+      options?: {
+        highlight?: { boothId: string; slotId: string; productId: string; productName: string } | null;
+        onEnded?: () => void;
+      }
+    ) => {
+      if (seq !== foreignAudioSeqRef.current) return;
+      // Guarantee Vietnamese NPC playback is fully silenced before playing EN/ZH
+      npcSession.stopPlaybackOnly();
+      if (foreignLiveAudioRef.current) {
+        try {
+          foreignLiveAudioRef.current.pause();
+          foreignLiveAudioRef.current.src = '';
+        } catch {
+          // ignore
+        }
+        foreignLiveAudioRef.current = null;
+      }
+      const resolvedUrl =
+        rawAudioUrl.startsWith('http://') || rawAudioUrl.startsWith('https://')
+          ? rawAudioUrl
+          : buildApiUrl(rawAudioUrl);
+      const audio = new Audio();
+      audio.preload = 'auto';
+      audio.src = resolvedUrl;
+      audio.volume = npcSession.isMuted ? 0 : 1;
+      let endedHandled = false;
+      const fireEndedOnce = () => {
+        if (endedHandled || seq !== foreignAudioSeqRef.current) return;
+        endedHandled = true;
+        if (options?.onEnded) {
+          options.onEnded();
+        } else {
+          setForeignLiveSpeaking(false);
+        }
+      };
+      setForeignLiveHighlighted(options?.highlight ?? null);
+      audio.onplay = () => {
+        if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(true);
+      };
+      audio.onended = fireEndedOnce;
+      audio.onpause = () => {
+        if (seq === foreignAudioSeqRef.current && !audio.ended) setForeignLiveSpeaking(false);
+      };
+      audio.onerror = fireEndedOnce;
+      foreignLiveAudioRef.current = audio;
+      setForeignLiveSpeaking(true);
+      void audio.play().catch(() => {
+        if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(false);
+      });
+    },
+    [npcSession]
+  );
+
+  // Full sequential EN/ZH booth broadcast: plays intro + every product in order, looping cleanly
+  const startForeignBoothSequence = useCallback(
+    (booth: V28BoothPlacementView, targetLang: 'en' | 'zh') => {
+      const startKey = `booth:${booth.boothId}:${targetLang}`;
+      const now = Date.now();
+      if (lastForeignStartRef.current.key === startKey && now - lastForeignStartRef.current.at < 900) {
+        return;
+      }
+      lastForeignStartRef.current = { key: startKey, at: now };
+      npcSession.stopPlaybackOnly();
+      stopForeignAudio();
+      const mySeq = foreignAudioSeqRef.current;
+
+      const findSlotHighlight = (productId: string | null, fallbackName: string) => {
+        if (!productId) return null;
+        const slot = (booth.slots || []).find((s) => s.product?.id === productId);
+        if (!slot?.product) return null;
+        return {
+          boothId: booth.boothId,
+          slotId: slot.slotId,
+          productId: slot.product.id,
+          productName: slot.product.name || fallbackName,
+        };
+      };
+
+      void (async () => {
+        try {
+          const res = await fetch(
+            buildApiUrl(
+              `/api/v28/booths/${encodeURIComponent(booth.boothId)}/ai-live/loop?lang=${encodeURIComponent(targetLang)}`
+            )
+          );
+          if (!res.ok || mySeq !== foreignAudioSeqRef.current) return;
+          const data = (await res.json()) as {
+            items?: Array<{ productId: string | null; productName?: string; audioUrl?: string | null }>;
+          };
+          const items = (data.items || []).filter((it) => Boolean(it.productId || it.audioUrl));
+          if (items.length === 0 || mySeq !== foreignAudioSeqRef.current) return;
+
+          const playIndex = async (index: number) => {
+            if (mySeq !== foreignAudioSeqRef.current) return;
+            const wrapped = index % items.length;
+            const item = items[wrapped];
+            let rawAudioUrl = item.audioUrl || null;
+            if (!rawAudioUrl && item.productId) {
+              const itemRes = await fetch(
+                buildApiUrl(
+                  `/api/v28/booths/${encodeURIComponent(booth.boothId)}/ai-live/item?productId=${encodeURIComponent(item.productId)}&lang=${encodeURIComponent(targetLang)}`
+                )
+              );
+              if (itemRes.ok && mySeq === foreignAudioSeqRef.current) {
+                const itemJson = (await itemRes.json()) as { audioUrl?: string | null };
+                rawAudioUrl = itemJson.audioUrl || null;
+              }
+            }
+            if (mySeq !== foreignAudioSeqRef.current) return;
+            if (!rawAudioUrl) {
+              // Skip failed item and continue sequence cleanly
+              foreignAdvanceTimerRef.current = window.setTimeout(() => {
+                void playIndex(wrapped + 1);
+              }, 300);
+              return;
+            }
+            playForeignAudioUrl(rawAudioUrl, mySeq, {
+              highlight: findSlotHighlight(item.productId, item.productName || ''),
+              onEnded: () => {
+                if (mySeq !== foreignAudioSeqRef.current) return;
+                foreignAdvanceTimerRef.current = window.setTimeout(() => {
+                  void playIndex(wrapped + 1);
+                }, 400);
+              },
+            });
+          };
+
+          void playIndex(0);
+        } catch {
+          // ignore network/autoplay failures
+        }
+      })();
+    },
+    [npcSession, stopForeignAudio, playForeignAudioUrl]
+  );
+
+  // Single-product EN/ZH consultation: stops sequence and speaks only the clicked product
+  const playForeignProduct = useCallback(
+    (booth: V28BoothPlacementView, product: V28Product, slotId: string, targetLang: 'en' | 'zh') => {
+      const startKey = `prod:${booth.boothId}:${product.id}:${targetLang}`;
+      const now = Date.now();
+      if (lastForeignStartRef.current.key === startKey && now - lastForeignStartRef.current.at < 900) {
+        return;
+      }
+      lastForeignStartRef.current = { key: startKey, at: now };
+      npcSession.stopPlaybackOnly();
+      stopForeignAudio();
+      const mySeq = foreignAudioSeqRef.current;
+      const highlight = {
+        boothId: booth.boothId,
+        slotId,
+        productId: product.id,
+        productName: product.name,
+      };
+      setForeignLiveHighlighted(highlight);
+      void (async () => {
+        try {
+          const res = await fetch(
+            buildApiUrl(
+              `/api/v28/booths/${encodeURIComponent(booth.boothId)}/ai-live/item?productId=${encodeURIComponent(product.id)}&lang=${encodeURIComponent(targetLang)}`
+            )
+          );
+          if (!res.ok || mySeq !== foreignAudioSeqRef.current) return;
+          const data = (await res.json()) as { audioUrl?: string | null };
+          if (!data.audioUrl || mySeq !== foreignAudioSeqRef.current) return;
+          playForeignAudioUrl(data.audioUrl, mySeq, { highlight });
+        } catch {
+          // ignore network/autoplay failures
+        }
+      })();
+    },
+    [npcSession, stopForeignAudio, playForeignAudioUrl]
+  );
 
   const handleSelectProduct = useCallback(
     (booth: V28BoothPlacementView, product: V28Product, slotId: string) => {
@@ -1345,10 +1572,53 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       setNpcChatOpen(false);
       setChatAnimState('idle');
       setCameraMode('focus');
-      npcSession.startProductConsultation(booth, product, slotId);
+      if (uiLocale === 'en' || uiLocale === 'zh') {
+        playForeignProduct(booth, product, slotId, uiLocale);
+      } else {
+        stopForeignAudio();
+        npcSession.startProductConsultation(booth, product, slotId);
+      }
     },
-    [cameraMode, npcSession, moveAvatarToBoothIfFar]
+    [cameraMode, npcSession, moveAvatarToBoothIfFar, uiLocale, stopForeignAudio, playForeignProduct]
   );
+
+  // Sync 3D booth AI Live voice when user switches VI / EN / 中文 (identical flow across all languages)
+  useEffect(() => {
+    const prevLocale = prevUiLocaleRef.current;
+    prevUiLocaleRef.current = uiLocale;
+
+    if (cameraMode !== 'focus' || !focusedBooth) {
+      stopForeignAudio();
+      return;
+    }
+
+    if (uiLocale === 'vi') {
+      stopForeignAudio();
+      if (prevLocale !== 'vi') {
+        if (selectedProduct) {
+          npcSession.startProductConsultation(
+            selectedProduct.booth,
+            selectedProduct.product,
+            selectedProduct.slotId
+          );
+        } else {
+          npcSession.handleNpcClick(focusedBooth);
+        }
+      }
+      return;
+    }
+
+    if (selectedProduct) {
+      playForeignProduct(selectedProduct.booth, selectedProduct.product, selectedProduct.slotId, uiLocale);
+    } else {
+      startForeignBoothSequence(focusedBooth, uiLocale);
+    }
+
+    return () => {
+      stopForeignAudio();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [uiLocale, cameraMode, focusedBooth?.boothId]);
 
   const handleCloseProduct = useCallback(() => {
     if (npcSession.consultationMode === 'product') {
@@ -1356,6 +1626,44 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     }
     setSelectedProduct(null);
   }, [npcSession]);
+
+  // Deep-link support: /?booth=<boothId>&product=<productId> jumps directly into the booth & opens the product card
+  const deepLinkAppliedRef = useRef(false);
+  useEffect(() => {
+    if (deepLinkAppliedRef.current || !world || !Array.isArray(world.booths) || world.booths.length === 0) {
+      return;
+    }
+    const params = new URLSearchParams(window.location.search);
+    const paramBooth = params.get('booth')?.trim();
+    const paramProduct = params.get('product')?.trim();
+    if (!paramBooth && !paramProduct) {
+      deepLinkAppliedRef.current = true;
+      return;
+    }
+    const targetBooth = paramBooth
+      ? world.booths.find((b) => b.boothId === paramBooth)
+      : world.booths.find((b) => (b.slots || []).some((s) => s.product?.id === paramProduct));
+    if (!targetBooth) {
+      deepLinkAppliedRef.current = true;
+      return;
+    }
+    deepLinkAppliedRef.current = true;
+    warmBoothProductImages(targetBooth);
+    moveAvatarToBoothIfFar(targetBooth);
+    setFocusedBooth(targetBooth);
+    setNpcChatOpen(false);
+    setCameraMode('focus');
+    if (paramProduct) {
+      const matchedSlot = (targetBooth.slots || []).find((s) => s.product?.id === paramProduct);
+      if (matchedSlot?.product) {
+        setSelectedProduct({
+          booth: targetBooth,
+          product: matchedSlot.product,
+          slotId: matchedSlot.slotId,
+        });
+      }
+    }
+  }, [world, warmBoothProductImages, moveAvatarToBoothIfFar]);
 
   const handleExitBoothFocus = useCallback((forceExplore = false) => {
     npcSession.stopSession();
@@ -1516,13 +1824,19 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       setSelectedProduct(null);
       setNpcChatOpen(false);
       setCameraMode('focus');
-      npcSession.handleNpcClick(booth);
+      if (uiLocale === 'en' || uiLocale === 'zh') {
+        startForeignBoothSequence(booth, uiLocale);
+      } else {
+        stopForeignAudio();
+        npcSession.handleNpcClick(booth);
+      }
     },
-    [cameraMode, moveAvatarToBoothIfFar, npcSession]
+    [cameraMode, moveAvatarToBoothIfFar, npcSession, uiLocale, stopForeignAudio, startForeignBoothSequence]
   );
 
-  // Continuous 24/7 loop while visitor remains focused on a booth
+  // Continuous 24/7 loop while visitor remains focused on a booth (VI only; EN/ZH handled by Edge TTS effect)
   useEffect(() => {
+    if (uiLocale !== 'vi') return;
     if (cameraMode !== 'focus' || !focusedBooth || npcChatOpen) return;
     if (npcSession.activeBoothId !== focusedBooth.boothId) return;
     if (npcSession.sessionState !== 'COMPLETED') return;
@@ -1530,7 +1844,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       npcSession.handleNpcClick(focusedBooth);
     }, 600);
     return () => window.clearTimeout(timer);
-  }, [cameraMode, focusedBooth, npcChatOpen, npcSession]);
+  }, [cameraMode, focusedBooth, npcChatOpen, npcSession, uiLocale]);
 
   const handleOpenDirectoryMap = useCallback(() => {
     setDirectoryOpenNonce((n) => n + 1);
@@ -1643,11 +1957,28 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         boothLodMap={boothLodMap}
         remoteAvatars={remoteAvatars}
         npcAnimState={effectiveNpcAnimState}
-        isNpcSpeaking={npcSession.sessionState === 'SPEAKING' || npcSession.sessionState === 'LOADING'}
-        npcSessionState={npcSession.sessionState}
-        activeNpcBoothId={npcSession.activeBoothId}
-        activeLipSyncVideoUrl={npcSession.activeLipSyncVideoUrl}
-        highlightedProduct={npcSession.highlightedProduct}
+        isNpcSpeaking={
+          npcSession.sessionState === 'SPEAKING' ||
+          npcSession.sessionState === 'LOADING' ||
+          foreignLiveSpeaking
+        }
+        npcSessionState={foreignLiveSpeaking ? 'SPEAKING' : npcSession.sessionState}
+        activeNpcBoothId={
+          foreignLiveSpeaking && focusedBooth ? focusedBooth.boothId : npcSession.activeBoothId
+        }
+        activeLipSyncVideoUrl={foreignLiveSpeaking ? null : npcSession.activeLipSyncVideoUrl}
+        highlightedProduct={
+          foreignLiveSpeaking && foreignLiveHighlighted
+            ? foreignLiveHighlighted
+            : foreignLiveSpeaking && selectedProduct
+              ? {
+                  boothId: selectedProduct.booth.boothId,
+                  slotId: selectedProduct.slotId,
+                  productId: selectedProduct.product.id,
+                  productName: selectedProduct.product.name,
+                }
+              : npcSession.highlightedProduct
+        }
         guidedRoute={guidedRoute}
         activeNavWaypoints={activeNavWaypoints}
         onCameraYawChange={handleCameraYawChange}
