@@ -17,6 +17,7 @@ import {
 import { createArchitecturalProductDisplayTexture } from '../sceneTextures';
 import { formatCurrency } from '../../components/ProductPanel';
 import { API_BASE_URL } from '../../config/apiConfig';
+import { getUiStrings, useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
 import type { V28NpcAnimState } from './DynamicBoothNpc3D';
 
 // Shared lightweight geometries & materials for V27.5-parity architectural product stands (UAT Fix 06: +8% card clarity)
@@ -84,14 +85,16 @@ const SIGN_FAV_BACK_GEOM = (() => {
 })();
 
 const FOCUS_RING_GEOM = new THREE.RingGeometry(0.55, 0.72, 24);
-const STANDEE_BASE_GEOM = new THREE.BoxGeometry(0.86, 0.06, 0.36);
-const STANDEE_FRAME_GEOM = new THREE.BoxGeometry(0.76, 1.38, 0.05);
-const STANDEE_SCREEN_GEOM = new THREE.PlaneGeometry(0.68, 1.24);
+const STANDEE_BASE_GEOM = new THREE.BoxGeometry(0.84, 0.055, 0.34);
+const STANDEE_FRAME_GEOM = new THREE.BoxGeometry(0.74, 1.34, 0.04);
+const STANDEE_SCREEN_GEOM = new THREE.PlaneGeometry(0.69, 1.26);
 const STANDEE_BADGE_GEOM = new THREE.PlaneGeometry(0.32, 0.075);
 
-const LIVE_TABLE_TOP_GEOM = new THREE.BoxGeometry(4.45, 0.08, 1.05);
-const LIVE_TABLE_SKIRT_GEOM = new THREE.BoxGeometry(4.36, 0.68, 0.98);
-const LIVE_TABLE_TRIM_GEOM = new THREE.BoxGeometry(4.40, 0.04, 1.00);
+const LIVE_TABLE_TOP_GEOM = new THREE.BoxGeometry(5.86, 0.08, 1.05);
+const LIVE_TABLE_SKIRT_GEOM = new THREE.BoxGeometry(5.76, 0.68, 0.98);
+const LIVE_TABLE_TRIM_GEOM = new THREE.BoxGeometry(5.80, 0.04, 1.00);
+const LIVE_TABLE_RISER_GEOM = new THREE.BoxGeometry(2.06, 0.48, 0.28);
+const LIVE_TABLE_RISER_TRIM_GEOM = new THREE.BoxGeometry(2.10, 0.028, 0.30);
 const RED_CLOTH_MAT = new THREE.MeshStandardMaterial({ color: '#991b1b', roughness: 0.78, metalness: 0.04 });
 const RED_CLOTH_TOP_MAT = new THREE.MeshStandardMaterial({ color: '#b91c1c', roughness: 0.72, metalness: 0.05 });
 const GOLD_TRIM_MAT = new THREE.MeshStandardMaterial({ color: '#f59e0b', roughness: 0.35, metalness: 0.45 });
@@ -106,12 +109,20 @@ const BACKDROP_WALL_GEOM = new THREE.PlaneGeometry(5.96, 3.26);
 const LIVE_TAG_GEOM = new THREE.PlaneGeometry(1.16, 0.34);
 
 const TABLE_PRODUCT_OFFSETS: ReadonlyArray<readonly [number, number, number, number]> = [
-  [-1.85, 0.80, 0.16, 0.06],
-  [-1.28, 0.80, 0.16, 0.03],
-  [-0.71, 0.80, 0.16, 0],
-  [0.71, 0.80, 0.16, 0],
-  [1.28, 0.80, 0.16, -0.03],
-  [1.85, 0.80, 0.16, -0.06],
+  [-2.48, 0.80, 0.16, 0.06],
+  [-1.72, 0.80, 0.16, 0.03],
+  [-0.96, 0.80, 0.16, 0],
+  [0.96, 0.80, 0.16, 0],
+  [1.72, 0.80, 0.16, -0.03],
+  [2.48, 0.80, 0.16, -0.06],
+];
+
+// Way A: Stepped 2nd rear tier shelf flanking the MC (wide wings, zero overlap with front row)
+const TABLE_REAR_TIER_OFFSETS: ReadonlyArray<readonly [number, number, number, number]> = [
+  [-2.14, 1.28, -0.32, 0.04],
+  [-1.32, 1.28, -0.32, 0.02],
+  [1.38, 1.28, -0.32, -0.02],
+  [2.20, 1.28, -0.32, -0.04],
 ];
 
 function resolveSceneAssetUrl(raw: string): string {
@@ -200,85 +211,316 @@ function createLiveTagTexture(
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
+}
+
+function fitStandeeText(ctx: CanvasRenderingContext2D, raw: string, maxW: number): string {
+  const cleaned = (raw || '').replace(/\s*[—-]\s*(Phiên|Live|Session)\s*$/i, '').trim();
+  if (ctx.measureText(cleaned).width <= maxW) return cleaned;
+  let out = cleaned;
+  while (out.length > 6 && ctx.measureText(`${out}…`).width > maxW) {
+    out = out.slice(0, -1).trimEnd();
+  }
+  return `${out}…`;
 }
 
 function createStandeeLiveTexture(
   shopName: string,
   livePlatform: string,
   liveStatus: string,
-  liveTitle: string
+  liveTitle: string,
+  locale: UiLocale = 'vi',
+  boothId = '',
+  logoUrl = ''
 ): THREE.CanvasTexture {
-  const w = 360;
-  const h = 640;
+  const strings = getUiStrings(locale);
+  // Render at 360×640 (2.25x lighter VRAM & canvas draw cost) while preserving 540×960 logical layout
+  const w = 540;
+  const h = 960;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = 360;
+  canvas.height = 640;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    ctx.scale(360 / w, 640 / h);
     const isLive = liveStatus === 'live';
-    const grad = ctx.createLinearGradient(0, 0, 0, h);
-    grad.addColorStop(0, isLive ? '#14532d' : '#0f172a');
-    grad.addColorStop(0.55, '#1e293b');
-    grad.addColorStop(1, '#020617');
+    const isTiktok = livePlatform === 'tiktok';
+    const isFacebook = livePlatform === 'facebook';
+
+    // Platform-specific rich brand gradient background
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    if (isTiktok) {
+      grad.addColorStop(0, '#090a10');
+      grad.addColorStop(0.5, '#131624');
+      grad.addColorStop(1, '#07080d');
+    } else if (isFacebook) {
+      grad.addColorStop(0, '#0b2254');
+      grad.addColorStop(0.52, '#1347a3');
+      grad.addColorStop(1, '#0c2a69');
+    } else {
+      grad.addColorStop(0, isLive ? '#064e3b' : '#0f172a');
+      grad.addColorStop(0.55, '#1e293b');
+      grad.addColorStop(1, '#020617');
+    }
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
 
-    ctx.strokeStyle = isLive ? '#ef4444' : '#38bdf8';
-    ctx.lineWidth = 6;
-    ctx.strokeRect(8, 8, w - 16, h - 16);
+    // Subtle ambient top glow
+    const glow = ctx.createRadialGradient(w / 2, 220, 20, w / 2, 220, 290);
+    if (isTiktok) {
+      glow.addColorStop(0, 'rgba(254, 44, 85, 0.22)');
+      glow.addColorStop(0.6, 'rgba(37, 244, 238, 0.08)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else if (isFacebook) {
+      glow.addColorStop(0, 'rgba(96, 165, 250, 0.30)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else {
+      glow.addColorStop(0, 'rgba(16, 185, 129, 0.22)');
+      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    }
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, 520);
+
+    // Sleek neon / brand perimeter frame
+    if (isTiktok) {
+      ctx.strokeStyle = '#25f4ee';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.roundRect(14, 14, w - 28, h - 28, 28);
+      ctx.stroke();
+      ctx.strokeStyle = '#fe2c55';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.roundRect(22, 22, w - 44, h - 44, 22);
+      ctx.stroke();
+    } else if (isFacebook) {
+      ctx.strokeStyle = 'rgba(191, 219, 254, 0.72)';
+      ctx.lineWidth = 6;
+      ctx.beginPath();
+      ctx.roundRect(14, 14, w - 28, h - 28, 28);
+      ctx.stroke();
+    } else {
+      ctx.strokeStyle = isLive ? '#ef4444' : '#38bdf8';
+      ctx.lineWidth = 7;
+      ctx.beginPath();
+      ctx.roundRect(14, 14, w - 28, h - 28, 28);
+      ctx.stroke();
+    }
 
     // Top LIVE / Offline status pill
-    ctx.fillStyle = isLive ? '#dc2626' : '#334155';
+    ctx.fillStyle = isLive ? '#dc2626' : isFacebook ? 'rgba(15, 23, 42, 0.62)' : 'rgba(51, 65, 85, 0.86)';
     ctx.beginPath();
-    ctx.roundRect(42, 34, w - 84, 44, 22);
+    ctx.roundRect(72, 48, w - 144, 54, 27);
     ctx.fill();
+    if (isLive) {
+      ctx.fillStyle = '#fecaca';
+      ctx.beginPath();
+      ctx.arc(106, 75, 8, 0, Math.PI * 2);
+      ctx.fill();
+    }
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 19px "Segoe UI", system-ui, sans-serif';
+    ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(isLive ? '● ĐANG LIVE' : 'CHƯA CÓ PHIÊN LIVE', w / 2, 57);
+    ctx.fillText(isLive ? strings.liveOnline : strings.liveOffline, w / 2, 76);
 
-    // Platform badge
-    const platLabel =
-      livePlatform === 'facebook'
-        ? 'FACEBOOK LIVE'
-        : livePlatform === 'tiktok'
-          ? 'TIKTOK STUDIO'
-          : livePlatform === 'hls'
-            ? 'HLS STREAM'
-            : 'AI LIVE MC';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(platLabel, w / 2, 118);
+    // Vector Platform Icon Emblem
+    const iconCx = w / 2;
+    const iconCy = 186;
+    ctx.save();
+    if (isTiktok) {
+      ctx.fillStyle = '#111827';
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      const drawNote = (ox: number, oy: number, color: string) => {
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.arc(iconCx - 11 + ox, iconCy + 16 + oy, 13, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.fillRect(iconCx - 1 + ox, iconCy - 26 + oy, 8, 42);
+        ctx.beginPath();
+        ctx.moveTo(iconCx - 1 + ox, iconCy - 26 + oy);
+        ctx.quadraticCurveTo(iconCx + 22 + ox, iconCy - 22 + oy, iconCx + 24 + ox, iconCy - 7 + oy);
+        ctx.lineTo(iconCx + 15 + ox, iconCy - 5 + oy);
+        ctx.quadraticCurveTo(iconCx + 14 + ox, iconCy - 14 + oy, iconCx - 1 + ox, iconCy - 16 + oy);
+        ctx.fill();
+      };
+      drawNote(-3, -2, '#25f4ee');
+      drawNote(3, 2, '#fe2c55');
+      drawNote(0, 0, '#ffffff');
+    } else if (isFacebook) {
+      ctx.fillStyle = '#1877f2';
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, 50, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 4;
+      ctx.stroke();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 72px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText('f', iconCx + 3, iconCy + 6);
+    } else {
+      ctx.fillStyle = '#059669';
+      ctx.beginPath();
+      ctx.arc(iconCx, iconCy, 48, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 32px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText('AI', iconCx, iconCy + 2);
+    }
+    ctx.restore();
 
-    // Shop name
+    // Platform label
+    const platLabel = isFacebook
+      ? 'FACEBOOK LIVE'
+      : isTiktok
+        ? 'TIKTOK LIVE STUDIO'
+        : livePlatform === 'hls'
+          ? 'HLS STREAM'
+          : 'AI LIVE MC';
+    ctx.fillStyle = isTiktok ? '#25f4ee' : isFacebook ? '#bfdbfe' : '#fbbf24';
+    ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(platLabel, w / 2, 268);
+
+    // Shop name (auto-scaled cleanly)
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 28px "Segoe UI", system-ui, sans-serif';
-    const safeShop = (shopName || 'GIAN HÀNG').slice(0, 20);
-    ctx.fillText(safeShop, w / 2, 230);
+    let shopFont = 40;
+    const rawShop = (shopName || 'GIAN HÀNG').trim();
+    ctx.font = `900 ${shopFont}px "Segoe UI", system-ui, sans-serif`;
+    while (shopFont > 28 && ctx.measureText(rawShop).width > w - 84) {
+      shopFont -= 2;
+      ctx.font = `900 ${shopFont}px "Segoe UI", system-ui, sans-serif`;
+    }
+    ctx.fillText(fitStandeeText(ctx, rawShop, w - 84), w / 2, 336);
 
-    // Title
-    ctx.fillStyle = '#cbd5e1';
-    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
-    const safeTitle = (liveTitle || 'Xem sản phẩm & Tương tác trực tiếp').slice(0, 26);
-    ctx.fillText(safeTitle, w / 2, 290);
+    // Clean subtitle (strips dangling "— Phiên")
+    ctx.fillStyle = isFacebook ? '#dbeafe' : '#cbd5e1';
+    ctx.font = '600 24px "Segoe UI", system-ui, sans-serif';
+    const rawSub = liveTitle || (uiLocaleText(locale));
+    ctx.fillText(fitStandeeText(ctx, rawSub, w - 92), w / 2, 392);
 
-    // CTA button
-    ctx.fillStyle = '#f59e0b';
+    // Brand Logo Showcase Card filling the middle space (real booth web logo when offline)
+    const cardX = 112;
+    const cardY = 446;
+    const cardSize = w - cardX * 2;
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.10)';
     ctx.beginPath();
-    ctx.roundRect(44, h - 120, w - 88, 62, 16);
+    ctx.roundRect(cardX, cardY, cardSize, cardSize, 26);
     ctx.fill();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '900 22px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText('VÀO PHÒNG LIVE →', w / 2, h - 89);
+    ctx.strokeStyle = isTiktok
+      ? 'rgba(37, 244, 238, 0.45)'
+      : isFacebook
+        ? 'rgba(191, 219, 254, 0.55)'
+        : 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+
+    const drawLogoCard = (img: HTMLImageElement | null) => {
+      const innerPad = 28;
+      const lx = cardX + innerPad;
+      const ly = cardY + innerPad;
+      const ls = cardSize - innerPad * 2;
+
+      ctx.save();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.roundRect(lx, ly, ls, ls, 20);
+      ctx.fill();
+      ctx.clip();
+
+      if (img) {
+        const pad = 20;
+        const maxW = ls - pad * 2;
+        const maxH = ls - pad * 2;
+        const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+        let drawW = maxW;
+        let drawH = maxH;
+        if (aspect > 1) drawH = maxW / aspect;
+        else drawW = maxH * aspect;
+        ctx.drawImage(img, lx + (ls - drawW) / 2, ly + (ls - drawH) / 2, drawW, drawH);
+      } else {
+        // Fallback crisp monogram emblem when booth has no uploaded logo
+        const bgGrad = ctx.createLinearGradient(lx, ly, lx + ls, ly + ls);
+        bgGrad.addColorStop(0, isFacebook ? '#1d4ed8' : isTiktok ? '#111827' : '#0f766e');
+        bgGrad.addColorStop(1, isFacebook ? '#0f2d6b' : isTiktok ? '#be123c' : '#134e4a');
+        ctx.fillStyle = bgGrad;
+        ctx.fillRect(lx, ly, ls, ls);
+        ctx.fillStyle = '#ffffff';
+        ctx.font = '900 84px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(computeBrandInitials(shopName || 'GE'), lx + ls / 2, ly + ls / 2 + 4);
+      }
+      ctx.restore();
+    };
+
+    drawLogoCard(null);
+
+    // Caption below logo card
+    ctx.fillStyle = isTiktok ? '#e2e8f0' : '#eff6ff';
+    ctx.font = '700 20px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(
+      locale === 'en' ? 'Tap to enter Live Room' : locale === 'zh' ? '点击进入直播间' : 'Nhấn để vào xem Live',
+      w / 2,
+      cardY + cardSize + 30
+    );
+
+    // Sharp CTA button
+    const btnGrad = ctx.createLinearGradient(56, h - 134, w - 56, h - 46);
+    if (isTiktok) {
+      btnGrad.addColorStop(0, '#fe2c55');
+      btnGrad.addColorStop(1, '#e11d48');
+    } else if (isFacebook) {
+      btnGrad.addColorStop(0, '#f59e0b');
+      btnGrad.addColorStop(1, '#f97316');
+    } else {
+      btnGrad.addColorStop(0, '#f59e0b');
+      btnGrad.addColorStop(1, '#d97706');
+    }
+    ctx.fillStyle = btnGrad;
+    ctx.beginPath();
+    ctx.roundRect(56, h - 132, w - 112, 82, 22);
+    ctx.fill();
+    ctx.fillStyle = isTiktok ? '#ffffff' : '#0f172a';
+    ctx.font = '900 30px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(strings.enterLiveRoom, w / 2, h - 90);
+
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 2;
+    tex.needsUpdate = true;
+
+    const logoFetchUrl = logoUrl && boothId ? resolveSignLogoFetchUrl(boothId, logoUrl) : '';
+    if (logoFetchUrl) {
+      void loadSignLogoImage(logoUrl, logoFetchUrl).then((img) => {
+        if (!img) return;
+        drawLogoCard(img);
+        tex.needsUpdate = true;
+      });
+    }
+    return tex;
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
+}
+
+function uiLocaleText(locale: UiLocale): string {
+  if (locale === 'en') return 'Live product showcase & Q&A';
+  if (locale === 'zh') return '实时商品展示与互动';
+  return 'Xem sản phẩm & Tương tác trực tiếp';
 }
 
 const LiveStandeeScreen: React.FC<{
@@ -472,10 +714,11 @@ function createDefaultBackdropTexture(
   const w = 1024;
   const h = 512;
   const canvas = document.createElement('canvas');
-  canvas.width = w;
-  canvas.height = h;
+  canvas.width = 512;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
+    ctx.scale(0.5, 0.5);
     const grad = ctx.createLinearGradient(0, 0, w, h);
     grad.addColorStop(0, '#042f2e');
     grad.addColorStop(0.55, '#064e3b');
@@ -488,24 +731,20 @@ function createDefaultBackdropTexture(
     ctx.fillRect(0, 0, w, 10);
     ctx.fillRect(0, h - 10, w, 10);
 
-    // Top badge (compact, high up right below the 3 live tag pills)
-    ctx.fillStyle = 'rgba(245, 158, 11, 0.92)';
-    ctx.beginPath();
-    ctx.roundRect(w / 2 - 135, 76, 270, 26, 13);
-    ctx.fill();
-    ctx.fillStyle = '#0f172a';
-    ctx.font = '800 14px "Segoe UI", system-ui, sans-serif';
+    // Minimal Option 1 Studio Header: sleek single-line shop title + subtle inline kicker (no big orange pill, no duplicate subtitle)
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('MEGA LIVE • TRIỂN LÃM SỐ', w / 2, 89);
 
-    // Shop / Booth title (compact, bold, auto-fit width so full names never clip)
+    ctx.fillStyle = 'rgba(167, 243, 208, 0.82)';
+    ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText('•  MEGA LIVE 3D  •', w / 2, 74);
+
     ctx.fillStyle = '#ffffff';
     const rawTitle = (shopName || boothName || 'GIAN HÀNG TRIỂN LÃM').toUpperCase().trim();
-    const maxTitleW = w - 96;
-    let titleFontSize = 30;
+    const maxTitleW = w - 120;
+    let titleFontSize = 28;
     ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
-    while (titleFontSize > 22 && ctx.measureText(rawTitle).width > maxTitleW) {
+    while (titleFontSize > 20 && ctx.measureText(rawTitle).width > maxTitleW) {
       titleFontSize -= 2;
       ctx.font = `900 ${titleFontSize}px "Segoe UI", system-ui, sans-serif`;
     }
@@ -516,12 +755,7 @@ function createDefaultBackdropTexture(
       }
       fittedTitle = `${fittedTitle}…`;
     }
-    ctx.fillText(fittedTitle, w / 2, 124);
-
-    // Subtle compact subtitle high above the MC silhouette
-    ctx.fillStyle = '#a7f3d0';
-    ctx.font = '600 14px "Segoe UI", system-ui, sans-serif';
-    ctx.fillText(`${(boothName || 'Gian hàng 3D').slice(0, 32)} • Livestream 3D`, w / 2, 152);
+    ctx.fillText(fittedTitle, w / 2, 102);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -561,6 +795,11 @@ function loadSharedRawProductTexture(url: string): Promise<{ tex: THREE.Texture;
       url,
       (tex) => {
         tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 4;
+        tex.generateMipmaps = true;
+        tex.minFilter = THREE.LinearMipmapNearestFilter;
+        tex.magFilter = THREE.LinearFilter;
+        tex.needsUpdate = true;
         const entry = { tex, isCutout: hasTransparentCutoutAlpha(tex) };
         rawProductTexCache.set(url, entry);
         rawProductTexInflight.delete(url);
@@ -596,7 +835,7 @@ const BackdropWallWithTags: React.FC<{
   onSelectPlatform: (platform: 'ai_247' | 'facebook' | 'tiktok') => void;
 }> = React.memo(({ booth, backdropImageUrl, activePlatform, hasTiktok, hasFacebook, onSelectPlatform }) => {
   const [bgTex, setBgTex] = useState<THREE.Texture | null>(null);
-  const defaultBgKey = `default-bg::${booth.boothId}::${booth.companyName}::${booth.boothName}::${booth.color}`;
+  const defaultBgKey = `default-bg-v2::${booth.boothId}::${booth.companyName}::${booth.boothName}::${booth.color}`;
   const defaultBgTex = useMemo(
     () =>
       getCachedSignTexture(defaultBgKey, () =>
@@ -668,9 +907,9 @@ const BackdropWallWithTags: React.FC<{
         />
       </mesh>
       {/* 3 Compact Interactive Live Tags tucked neatly high on backdrop */}
-      <group position={[0, 1.36, 0.04]} scale={[0.78, 0.78, 1]}>
+      <group position={[0, 1.40, 0.04]} scale={[0.64, 0.64, 1]}>
         <mesh
-          position={[-1.28, 0, 0]}
+          position={[-1.24, 0, 0]}
           geometry={LIVE_TAG_GEOM}
           onClick={(e) => {
             e.stopPropagation();
@@ -706,7 +945,7 @@ const BackdropWallWithTags: React.FC<{
           <meshBasicMaterial map={fbTagTex} transparent alphaTest={0.05} toneMapped={false} />
         </mesh>
         <mesh
-          position={[1.28, 0, 0]}
+          position={[1.24, 0, 0]}
           geometry={LIVE_TAG_GEOM}
           onClick={(e) => {
             e.stopPropagation();
@@ -794,7 +1033,7 @@ function releaseProductCardTexture(key: string): void {
   evictOldestUnreferenced(productCardTexCache, MAX_PRODUCT_CARD_TEX_CACHE);
 }
 
-const MAX_SIGN_TEX_CACHE = 64;
+const MAX_SIGN_TEX_CACHE = 128;
 const signTexCache = new Map<string, RefCountedCanvasTex>();
 
 function getCachedSignTexture(key: string, createFn: () => THREE.CanvasTexture): THREE.CanvasTexture {
@@ -958,9 +1197,11 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
   return tex;
 }
 
-let cachedHighlightTagTex: THREE.CanvasTexture | null = null;
-function getHighlightTagTexture(): THREE.CanvasTexture {
-  if (cachedHighlightTagTex) return cachedHighlightTagTex;
+const highlightTagTexCache = new Map<string, THREE.CanvasTexture>();
+function getHighlightTagTexture(locale: UiLocale = 'vi'): THREE.CanvasTexture {
+  const strings = getUiStrings(locale);
+  const hit = highlightTagTexCache.get(locale);
+  if (hit) return hit;
   const canvas = document.createElement('canvas');
   canvas.width = 320;
   canvas.height = 76;
@@ -988,12 +1229,12 @@ function getHighlightTagTexture(): THREE.CanvasTexture {
     ctx.font = '700 24px Inter, Segoe UI, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText('★ Đang giới thiệu', canvas.width / 2, y + h / 2 + 1);
+    ctx.fillText(strings.featuringBadge, canvas.width / 2, y + h / 2 + 1);
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.needsUpdate = true;
-  cachedHighlightTagTex = tex;
+  highlightTagTexCache.set(locale, tex);
   return tex;
 }
 
@@ -1125,7 +1366,8 @@ function createBoothSignTexture(
   brandColor: string,
   archetypeId: string,
   isVisited = false,
-  logoUrl = ''
+  logoUrl = '',
+  locale = 'vi'
 ): THREE.CanvasTexture {
   // Exact 10.882:1 aspect ratio matching 3.70 × 0.34m wide ultra-slim pill ribbon (0% distortion on logo or text!)
   const canvas = document.createElement('canvas');
@@ -1214,8 +1456,9 @@ function createBoothSignTexture(
     rightCursor -= checkR * 2 + 12;
   }
 
-  // KHU pill
-  const zoneW = 108;
+  // KHU / ZONE / 展区 pill
+  const zoneLabel = locale === 'en' ? `ZONE ${zoneCode}` : locale === 'zh' ? `展区 ${zoneCode}` : `KHU ${zoneCode}`;
+  const zoneW = locale === 'en' ? 124 : 108;
   const zoneX = rightCursor - zoneW;
   ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
   ctx.beginPath();
@@ -1228,7 +1471,7 @@ function createBoothSignTexture(
   ctx.font = '700 22px "Segoe UI", system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(`KHU ${zoneCode}`, zoneX + zoneW / 2, pillY + pillH / 2 + 1);
+  ctx.fillText(zoneLabel, zoneX + zoneW / 2, pillY + pillH / 2 + 1);
   rightCursor = zoneX - 10;
 
   // #boothNumber pill
@@ -1391,6 +1634,7 @@ function createTabletopPriceTexture(priceText: string, accentColor: string): THR
   }
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
   tex.needsUpdate = true;
   return tex;
 }
@@ -1444,6 +1688,7 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
       [brandColor]
     );
 
+    const [uiLocale] = useUiLocale();
     const imagesKey = product?.images?.join('|') || '';
     const cardCacheKey = useMemo(() => {
       if (!product) return null;
@@ -1595,7 +1840,7 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
                 follow
               >
                 <mesh geometry={HIGHLIGHT_TAG_GEOM} renderOrder={15}>
-                  <meshBasicMaterial map={getHighlightTagTexture()} transparent toneMapped={false} />
+                  <meshBasicMaterial map={getHighlightTagTexture(uiLocale)} transparent toneMapped={false} />
                 </mesh>
               </Billboard>
             )}
@@ -1608,7 +1853,8 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
 
 export interface DynamicBooth3DProps {
   booth: V28BoothPlacementView;
-  lodTier: 0 | 1 | 2; // 0 = Near Full Detail, 1 = Mid Shell Only, 2 = Far (handled by InstancedProxy)
+  lodTier: 0 | 1 | 2; // 0 = Near Full Detail, 1 = Mid Shell Only, 2 = Far (lightweight on lowDetail)
+  lowDetail?: boolean;
   isFocused: boolean;
   isVisited?: boolean;
   isFavorite?: boolean;
@@ -1626,6 +1872,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
   ({
     booth,
     lodTier,
+    lowDetail = false,
     isFocused,
     isVisited = false,
     isFavorite = false,
@@ -1665,12 +1912,13 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       };
     }, [booth.archetypeId, booth.boothId]);
 
-    // Signage canvas texture (created only for Ring 0 & Ring 1; ref-counted against LRU eviction)
-    const showSign = lodTier !== 2;
+    const [uiLocale] = useUiLocale();
+    // Signage canvas texture (visible across all rings on desktop; hidden on far booths in lowDetail to save VRAM)
+    const showSign = !lowDetail || lodTier !== 2;
     const boothNumber = Math.max(1, (Number.isFinite(booth.slotIndex) ? booth.slotIndex : 0) + 1);
     const signKey = !showSign
       ? null
-      : `${booth.boothId}|${boothNumber}|${booth.boothName}|${booth.companyName}|${booth.zoneCode}|${booth.color}|${booth.archetypeId}|${isVisited ? 1 : 0}|${booth.logoUrl || ''}`;
+      : `${booth.boothId}|${boothNumber}|${booth.boothName}|${booth.companyName}|${booth.zoneCode}|${booth.color}|${booth.archetypeId}|${isVisited ? 1 : 0}|${booth.logoUrl || ''}|${uiLocale}`;
     const signTexture = useMemo(() => {
       if (!signKey) return null;
       return getCachedSignTexture(signKey, () =>
@@ -1683,10 +1931,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           booth.color,
           booth.archetypeId,
           isVisited,
-          booth.logoUrl || ''
+          booth.logoUrl || '',
+          uiLocale
         )
       );
-    }, [signKey, booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl]);
+    }, [signKey, booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, uiLocale]);
 
     useEffect(() => {
       if (!signKey) return;
@@ -1695,9 +1944,9 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     }, [signKey]);
 
     const favTexture = useMemo(() => {
-      if (!showSign) return null;
+      if (lodTier === 2) return null;
       return getSignFavoriteTexture(isFavorite, favHovered);
-    }, [isFavorite, favHovered, showSign]);
+    }, [isFavorite, favHovered, lodTier]);
 
     const livePlatform = booth.liveConfig?.livePlatform || 'off';
     const liveStatus = booth.liveConfig?.liveStatus || 'off';
@@ -1710,8 +1959,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       (livePlatform === 'facebook' ? booth.liveConfig?.liveUrl || '' : '');
     const backdropImageUrl = booth.liveConfig?.backdropImageUrl || '';
 
-    const tiktokStandeeKey = `standee-tt-v2::${booth.boothId}::${booth.companyName}::${tiktokUrl}`;
-    const fbStandeeKey = `standee-fb-v2::${booth.boothId}::${booth.companyName}::${liveStatus}::${facebookUrl}`;
+    const tiktokStandeeKey = `standee-tt-v4::${booth.boothId}::${booth.companyName}::${tiktokUrl}::${booth.logoUrl || ''}::${uiLocale}`;
+    const fbStandeeKey = `standee-fb-v4::${booth.boothId}::${booth.companyName}::${liveStatus}::${facebookUrl}::${booth.logoUrl || ''}::${uiLocale}`;
 
     const tiktokStandeeTexture = useMemo(() => {
       if (lodTier === 2) return null;
@@ -1720,22 +1969,36 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           booth.companyName || booth.boothName,
           'tiktok',
           'off',
-          tiktokUrl ? `TikTok: ${tiktokUrl.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}` : 'TikTok Live Studio'
+          tiktokUrl ? `TikTok: ${tiktokUrl.replace(/^https?:\/\/(www\.)?tiktok\.com\//i, '')}` : 'TikTok Live Studio',
+          uiLocale,
+          booth.boothId,
+          booth.logoUrl || ''
         )
       );
-    }, [lodTier, tiktokStandeeKey, booth.companyName, booth.boothName, tiktokUrl]);
+    }, [lodTier, tiktokStandeeKey, booth.boothId, booth.logoUrl, booth.companyName, booth.boothName, tiktokUrl, uiLocale]);
 
     const fbStandeeTexture = useMemo(() => {
       if (lodTier === 2) return null;
+      const cleanFbTitle =
+        !liveTitle || /phiên\s*live/i.test(liveTitle)
+          ? uiLocale === 'en'
+            ? 'Livestream session'
+            : uiLocale === 'zh'
+              ? '直播场次'
+              : 'Phiên livestream'
+          : liveTitle;
       return getCachedSignTexture(fbStandeeKey, () =>
         createStandeeLiveTexture(
           booth.companyName || booth.boothName,
           'facebook',
           facebookUrl && liveStatus === 'live' ? 'live' : 'off',
-          liveTitle || 'Facebook Live'
+          cleanFbTitle,
+          uiLocale,
+          booth.boothId,
+          booth.logoUrl || ''
         )
       );
-    }, [lodTier, fbStandeeKey, booth.companyName, booth.boothName, liveStatus, liveTitle, facebookUrl]);
+    }, [lodTier, fbStandeeKey, booth.boothId, booth.logoUrl, booth.companyName, booth.boothName, liveStatus, liveTitle, facebookUrl, uiLocale]);
 
     useEffect(() => {
       if (lodTier === 2) return;
@@ -1917,12 +2180,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           </mesh>
         )}
 
-        {/* Clean 3D cube booth frame scaled dynamically to exact booth floor & backdrop top */}
-        {lodTier !== 2 &&
-          (booth.archetypeId === 'signature_ring' ||
-            booth.archetypeId === 'organic_flow' ||
-            booth.archetypeId === 'wave_pavilion' ||
-            booth.archetypeId === 'gallery_arch') && (() => {
+        {/* Clean 3D cube booth frame scaled dynamically to exact booth floor & backdrop top (visible at all distances) */}
+        {(booth.archetypeId === 'signature_ring' ||
+          booth.archetypeId === 'organic_flow' ||
+          booth.archetypeId === 'wave_pavilion' ||
+          booth.archetypeId === 'gallery_arch') && (() => {
             const frameW = Math.max(4.8, (booth.footprintWidth || 6.4) - 0.16);
             const frameD = Math.max(3.6, (booth.footprintDepth || 4.8) - 0.16);
             const frameH = 3.31 * instanceScale;
@@ -2013,17 +2275,22 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           </group>
         )}
 
-        {/* Center Red-Cloth Livestream Table & Back Wall Backdrop + 3 Interactive Live Tags */}
-        {lodTier !== 2 && (
-          <group scale={[instanceScale, instanceScale, instanceScale]}>
-            {/* Red-cloth livestream table in center-front of booth */}
-            <group name={`booth-red-table-${booth.boothId}`} position={[0, 0, -0.05]}>
-              <mesh position={[0, 0.38, 0]} geometry={LIVE_TABLE_SKIRT_GEOM} material={RED_CLOTH_MAT} />
-              <mesh position={[0, 0.71, 0]} geometry={LIVE_TABLE_TRIM_GEOM} material={GOLD_TRIM_MAT} />
-              <mesh position={[0, 0.76, 0]} geometry={LIVE_TABLE_TOP_GEOM} material={RED_CLOTH_TOP_MAT} />
-            </group>
+        {/* Center Red-Cloth Livestream Table & Back Wall Backdrop + 3 Interactive Live Tags (visible at all distances) */}
+        <group scale={[instanceScale, instanceScale, instanceScale]}>
+          {/* Red-cloth livestream table in center-front of booth + Way A rear stepped shelf */}
+          <group name={`booth-red-table-${booth.boothId}`} position={[0, 0, -0.05]}>
+            <mesh position={[0, 0.38, 0]} geometry={LIVE_TABLE_SKIRT_GEOM} material={RED_CLOTH_MAT} />
+            <mesh position={[0, 0.71, 0]} geometry={LIVE_TABLE_TRIM_GEOM} material={GOLD_TRIM_MAT} />
+            <mesh position={[0, 0.76, 0]} geometry={LIVE_TABLE_TOP_GEOM} material={RED_CLOTH_TOP_MAT} />
+            {/* Way A: Split left & right raised rear shelf wings leaving center bay open so MC hands are fully visible */}
+            <mesh position={[-1.80, 1.04, -0.32]} geometry={LIVE_TABLE_RISER_GEOM} material={RED_CLOTH_TOP_MAT} />
+            <mesh position={[-1.80, 1.27, -0.32]} geometry={LIVE_TABLE_RISER_TRIM_GEOM} material={GOLD_TRIM_MAT} />
+            <mesh position={[1.80, 1.04, -0.32]} geometry={LIVE_TABLE_RISER_GEOM} material={RED_CLOTH_TOP_MAT} />
+            <mesh position={[1.80, 1.27, -0.32]} geometry={LIVE_TABLE_RISER_TRIM_GEOM} material={GOLD_TRIM_MAT} />
+          </group>
 
-            {/* Back wall Backdrop & 3 clickable tags (AI Live, FB Live, TikTok Live) */}
+          {/* Back wall Backdrop & 3 clickable tags (AI Live, FB Live, TikTok Live) — skip on far lowDetail booths to save VRAM */}
+          {(!lowDetail || lodTier !== 2) && (
             <BackdropWallWithTags
               booth={booth}
               backdropImageUrl={backdropImageUrl}
@@ -2032,8 +2299,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               hasFacebook={Boolean(facebookUrl)}
               onSelectPlatform={(plat) => openLivePlatform(plat)}
             />
-          </group>
-        )}
+          )}
+        </group>
 
         {/* Booth Products arranged directly on the Red-Cloth Livestream Table */}
         {lodTier === 0 && visibleSlotCap > 0 && (
@@ -2045,7 +2312,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                 ...getV28BoothSlotSpec(booth.archetypeId, slot.slotId),
                 position: [0, 0, 0],
                 rotationY: offset[3],
-                scale: 0.44,
+                scale: 0.64,
               };
               const isSlotHighlighted = Boolean(
                 highlightedSlotId &&
@@ -2067,6 +2334,38 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                 </group>
               );
             })}
+            {/* Way A: Rear 2nd tier stepped products visible from outside on near booths (single cached filledSlots filter) */}
+            {visibleSlotCap >= 6 &&
+              (() => {
+                const filledSlots = booth.slots.filter((s) => Boolean(s.product));
+                if (filledSlots.length === 0) return null;
+                return TABLE_REAR_TIER_OFFSETS.map((rearOffset, rIdx) => {
+                  const pick = filledSlots[(rIdx + 2) % filledSlots.length];
+                  if (!pick?.product) return null;
+                  const rearSpec: V28ArchetypeSlotSpec = {
+                    ...getV28BoothSlotSpec(booth.archetypeId, pick.slotId),
+                    position: [0, 0, 0],
+                    rotationY: rearOffset[3],
+                    scale: 0.56,
+                  };
+                  return (
+                    <group
+                      key={`rear-${rIdx}-${pick.slotId}`}
+                      position={[rearOffset[0], rearOffset[1], rearOffset[2] - 0.05]}
+                    >
+                      <ProductDisplaySlot
+                        spec={rearSpec}
+                        product={pick.product}
+                        slotId={pick.slotId}
+                        brandColor={booth.color}
+                        isHighlighted={false}
+                        tabletopOnly={true}
+                        onSelect={handleSelectSlotProduct}
+                      />
+                    </group>
+                  );
+                });
+              })()}
           </group>
         )}
       </group>

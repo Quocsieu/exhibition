@@ -16,6 +16,29 @@ plazaLoader.setDRACOLoader(plazaDracoLoader);
 const plazaProtoPromises = new Map<string, Promise<THREE.Group>>();
 const plazaProtoResolved = new Map<string, THREE.Group>();
 
+// Shared materials for planter-near-ch.glb so mergeStaticPrototypeByMaterial merges 12 meshes -> 3 draw calls (zero Z-fighting!)
+const PLANTER_WOOD_MAT = new THREE.MeshStandardMaterial({
+  color: '#8c532b',
+  roughness: 0.62,
+  metalness: 0.04,
+  side: THREE.FrontSide,
+  polygonOffset: true,
+  polygonOffsetFactor: 1,
+  polygonOffsetUnits: 1,
+});
+const PLANTER_SOIL_MAT = new THREE.MeshStandardMaterial({
+  color: '#2c2219',
+  roughness: 0.95,
+  metalness: 0.0,
+});
+const PLANTER_LEAF_MAT = new THREE.MeshStandardMaterial({
+  color: '#2d6a4f',
+  roughness: 0.68,
+  metalness: 0.0,
+  emissive: new THREE.Color(0.02, 0.05, 0.02),
+  side: THREE.DoubleSide,
+});
+
 /**
  * Merges static meshes sharing the same material inside a loaded plaza/env GLB prototype
  * (e.g. umbrella.glb 42 meshes -> 4, planter-near-ch.glb 12 meshes -> 3) with 100% identical visuals.
@@ -93,10 +116,21 @@ function loadV27PlazaPrototype(url: string): Promise<THREE.Group> {
       url,
       (gltf) => {
         const rawRoot = gltf.scene;
+        const isPlanterBench = url.includes('planter-near-ch.glb');
         rawRoot.traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
-            obj.castShadow = false;
-            obj.receiveShadow = true;
+            const mesh = obj as THREE.Mesh;
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            if (isPlanterBench) {
+              if (mesh.name.startsWith('Component')) {
+                mesh.material = PLANTER_WOOD_MAT;
+              } else if (mesh.name.includes('009')) {
+                mesh.material = PLANTER_SOIL_MAT;
+              } else {
+                mesh.material = PLANTER_LEAF_MAT;
+              }
+            }
           }
         });
         const root = mergeStaticPrototypeByMaterial(rawRoot);
@@ -198,7 +232,7 @@ export const V27PlazaGlb: React.FC<{
   rotation?: [number, number, number];
   targetHeight?: number;
   disableShadows?: boolean;
-  tintMode?: 'coconut_palm' | 'wood_brown' | 'hoian_house' | 'sailboat_coral' | 'sailboat_azure' | 'sailboat_sunny';
+  tintMode?: 'coconut_palm' | 'wood_brown' | 'hoian_house' | 'saigon_apartment' | 'sailboat_coral' | 'sailboat_azure' | 'sailboat_sunny';
   tintColor?: string;
 }> = React.memo(({ url, position = [0, 0, 0], rotation = [0, 0, 0], targetHeight, disableShadows = false, tintMode, tintColor }) => {
   const [group, setGroup] = useState<THREE.Group | null>(() => {
@@ -337,6 +371,53 @@ export const V27PlazaGlb: React.FC<{
           mesh.material = Array.isArray(mesh.material)
             ? mesh.material.map(applyHoiAnTint)
             : applyHoiAnTint(mesh.material);
+        } else if (tintMode === 'saigon_apartment' && mesh.material) {
+          const facadeColor = tintColor || '#cfd6de';
+          const applySaigonTint = (m: THREE.Material) => {
+            const std = m as THREE.MeshStandardMaterial;
+            if (!std || !std.color) return std;
+            if (std.userData?.__saigonTinted === facadeColor) return std;
+            const matName = (std.name || '').toLowerCase();
+            // Keep caooc.glb's own authentic green foliage, water, wood & gray structural materials intact
+            if (matName === 'green' || matName === 'water' || matName === 'brown' || matName === 'darkgrey' || matName === 'grey') {
+              return std;
+            }
+            const cloned = std.clone();
+            cloned.map = null;
+            if (matName === 'cam' || /glass|window/i.test(matName)) {
+              // Turkish 'Cam' = window glass -> crisp sky-blue glass
+              cloned.color.set('#5ca4d6');
+              cloned.roughness = 0.18;
+              cloned.metalness = 0.35;
+              cloned.transparent = false;
+            } else if (matName.includes('kirmizi') || matName.includes('pano')) {
+              // Small facade accent panels -> soft light blue
+              cloned.color.set('#7fb3d5');
+              cloned.roughness = 0.68;
+              cloned.metalness = 0.06;
+            } else if (matName.includes('siyah') || matName.includes('metal')) {
+              // Railings, pipes & dark metal trim -> cool slate gray
+              cloned.color.set('#475569');
+              cloned.roughness = 0.48;
+              cloned.metalness = 0.25;
+            } else if (matName.includes('beyaz') || matName.includes('pvc') || matName.includes('marble')) {
+              // Window frames & crisp trims -> bright cool white-gray
+              cloned.color.set('#e8edf2');
+              cloned.roughness = 0.66;
+              cloned.metalness = 0.04;
+            } else {
+              // Main wall ('Pembe duvar', 'Duvar') -> clean modern gray
+              cloned.color.set(facadeColor);
+              cloned.roughness = 0.78;
+              cloned.metalness = 0.02;
+            }
+            cloned.userData.__saigonTinted = facadeColor;
+            cloned.needsUpdate = true;
+            return cloned;
+          };
+          mesh.material = Array.isArray(mesh.material)
+            ? mesh.material.map(applySaigonTint)
+            : applySaigonTint(mesh.material);
         } else if (
           (tintMode === 'sailboat_coral' || tintMode === 'sailboat_azure' || tintMode === 'sailboat_sunny') &&
           mesh.material

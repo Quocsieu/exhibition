@@ -12,6 +12,7 @@ import { SalesAssistantNpc } from '../scene/SalesAssistantNpc';
 import { computeNpcPlacement } from '../services/npcPresentationService';
 import type { Booth } from '../types/expo';
 import { ZaloCallModal } from '../components/ZaloCallModal';
+import { UiLocaleSelector } from '../components/v28/UiLocaleSelector';
 import {
   AiLiveLanguage,
   V28AiLiveLoopItem,
@@ -433,9 +434,122 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
   const [authorName, setAuthorName] = useState('');
   const [commentText, setCommentText] = useState('');
   const [posting, setPosting] = useState(false);
+  const [isNarrowMobile, setIsNarrowMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 900 : false
+  );
+  useEffect(() => {
+    const onResize = () => setIsNarrowMobile(window.innerWidth < 900);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   // Phase 4: AI Live 24/24 Multilingual MC (auto-synced with web UI locale VI/EN/ZH)
   const [uiLocale] = useUiLocale();
+  const liveT = useMemo(() => {
+    if (uiLocale === 'en') {
+      return {
+        backToExpo: '3D Exhibition',
+        liveNow: '● LIVE NOW',
+        scheduled: 'UPCOMING',
+        room247: '24/7 LIVE ROOM',
+        watching: 'watching',
+        tiktokStudio: 'TikTok Live',
+        tiktokOffline: 'TikTok channel is currently offline',
+        tiktokNotConfigured: 'TikTok link has not been set up yet.',
+        waitingTiktok: 'This channel is not live yet. You can check back later or open TikTok directly below.',
+        openExternalHint: 'Tap below to watch directly on the original platform if embedded playback is unavailable.',
+        stageReady: 'This booth is ready to go live.',
+        openOn: 'Open on',
+        boothLabel: 'Booth',
+        productsCount: 'products',
+        autoAspect: 'Auto',
+        frame169: '16:9 View',
+        frame916: 'Vertical 9:16',
+        openOriginalLive: 'Open Live Link',
+        commentsTab: 'Comments',
+        productsTab: 'Products',
+        noComments: 'No comments yet. Ask the booth anything!',
+        yourName: 'Your name...',
+        writeComment: 'Write a comment or ask about a product...',
+        send: 'Send',
+        askAi: 'Ask AI MC',
+        defaultDesc: 'Genuine product displayed at this booth.',
+        turnOnAiMc: 'Start AI MC 24/7',
+        mcSpeaking: 'AI MC IS PRESENTING',
+        liveStageTitle: 'BOOTH LIVESTREAM',
+        aiMutedBtn: 'Muted (Tap to unmute)',
+        aiSpeakingBtn: 'Audio On 24/7',
+      };
+    }
+    if (uiLocale === 'zh') {
+      return {
+        backToExpo: '3D 展馆',
+        liveNow: '● 正在直播',
+        scheduled: '即将开播',
+        room247: '24小时直播间',
+        watching: '人正在观看',
+        tiktokStudio: 'TikTok 直播',
+        tiktokOffline: 'TikTok 频道目前暂未开播',
+        tiktokNotConfigured: '暂未设置 TikTok 直播链接。',
+        waitingTiktok: '该频道当前尚未开播，您可以稍后再来或点击下方直接前往 TikTok 观看。',
+        openExternalHint: '如无法在此直接播放，请点击下方按钮前往原平台观看。',
+        stageReady: '展位已准备好随时开播。',
+        openOn: '前往',
+        boothLabel: '展位',
+        productsCount: '件展示商品',
+        autoAspect: '自动',
+        frame169: '横屏 16:9',
+        frame916: '竖屏 9:16',
+        openOriginalLive: '打开原直播链接',
+        commentsTab: '评论',
+        productsTab: '商品',
+        noComments: '暂无评论，快来向展位提问吧！',
+        yourName: '您的昵称...',
+        writeComment: '输入评论或咨询商品...',
+        send: '发送',
+        askAi: '咨询 AI 主播',
+        defaultDesc: '本展位正品展示商品。',
+        turnOnAiMc: '开启 AI 主播 24/7',
+        mcSpeaking: 'AI 主播正在介绍',
+        liveStageTitle: '展位直播间',
+        aiMutedBtn: '已静音（点击开启）',
+        aiSpeakingBtn: '24小时语音播报中',
+      };
+    }
+    return {
+      backToExpo: 'Triển lãm 3D',
+      liveNow: '● ĐANG LIVE',
+      scheduled: 'SẮP PHÁT SÓNG',
+      room247: 'PHÒNG LIVE 24/7',
+      watching: 'đang xem',
+      tiktokStudio: 'TikTok Live',
+      tiktokOffline: 'Kênh TikTok hiện chưa phát trực tiếp',
+      tiktokNotConfigured: 'Gian hàng chưa thêm link kênh TikTok.',
+      waitingTiktok: 'Kênh hiện chưa phát trực tiếp. Bạn có thể quay lại sau hoặc bấm nút bên dưới để mở trực tiếp trên TikTok.',
+      openExternalHint: 'Bấm nút bên dưới để mở xem trực tiếp trên nền tảng gốc nếu video không tự phát.',
+      stageReady: 'Gian hàng đã sẵn sàng phát sóng trực tiếp.',
+      openOn: 'Mở trên',
+      boothLabel: 'Gian hàng',
+      productsCount: 'sản phẩm trưng bày',
+      autoAspect: 'Tự động',
+      frame169: 'Khung 16:9',
+      frame916: 'Khung Dọc 9:16',
+      openOriginalLive: 'Mở link Live gốc',
+      commentsTab: 'Bình luận',
+      productsTab: 'Sản phẩm',
+      noComments: 'Chưa có bình luận nào. Hãy đặt câu hỏi cho gian hàng!',
+      yourName: 'Tên của bạn...',
+      writeComment: 'Viết bình luận hoặc hỏi sản phẩm...',
+      send: 'Gửi',
+      askAi: 'Hỏi AI MC',
+      defaultDesc: 'Sản phẩm chính hãng trưng bày tại gian hàng.',
+      turnOnAiMc: 'Bật AI MC 24/7',
+      mcSpeaking: 'MC AI ĐANG GIỚI THIỆU',
+      liveStageTitle: 'PHÒNG LIVESTREAM GIAN HÀNG',
+      aiMutedBtn: 'Đang tắt tiếng (Bấm bật)',
+      aiSpeakingBtn: 'Đang phát tiếng 24/7',
+    };
+  }, [uiLocale]);
   const [aiLang, setAiLang] = useState<AiLiveLanguage>(() =>
     resolveAiLiveLanguageForLocale(getUiLocale(), globalVoiceManager.getSelectedVoice())
   );
@@ -948,10 +1062,13 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
       : liveCfg?.livePlatform || 'off';
   const cfgExtra = (liveCfg?.backdropConfig || {}) as Record<string, unknown>;
   const rawPlatformUrl =
-    (platform === 'tiktok' && typeof cfgExtra.tiktokUrl === 'string' && cfgExtra.tiktokUrl.trim()) ||
-    (platform === 'facebook' && typeof cfgExtra.facebookUrl === 'string' && cfgExtra.facebookUrl.trim()) ||
-    liveCfg?.liveUrl ||
-    '';
+    platform === 'tiktok'
+      ? (typeof cfgExtra.tiktokUrl === 'string' && cfgExtra.tiktokUrl.trim()) ||
+        (liveCfg?.livePlatform === 'tiktok' ? liveCfg?.liveUrl || '' : '')
+      : platform === 'facebook'
+        ? (typeof cfgExtra.facebookUrl === 'string' && cfgExtra.facebookUrl.trim()) ||
+          (liveCfg?.livePlatform === 'facebook' ? liveCfg?.liveUrl || '' : '')
+        : liveCfg?.liveUrl || '';
   const liveUrl = rawPlatformUrl;
   const externalLiveUrl = useMemo(() => {
     const trimmed = liveUrl.trim();
@@ -963,7 +1080,6 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
     }
     return `https://${trimmed}`;
   }, [liveUrl, platform]);
-  const isLive = liveCfg?.liveStatus === 'live';
   const isHlsUrl = /\.m3u8(\?|$)/i.test(liveUrl);
 
   const [tiktokProxyUrl, setTiktokProxyUrl] = useState<string>('');
@@ -1026,8 +1142,16 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
 
   const facebookEmbedUrl = useMemo(() => {
     if (platform !== 'facebook' || !liveUrl) return '';
-    return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(liveUrl)}&show_text=false&autoplay=true`;
+    if (!/^https?:\/\/(www\.|m\.|web\.)?(facebook\.com|fb\.watch)\//i.test(liveUrl.trim())) return '';
+    return `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(liveUrl.trim())}&show_text=false&autoplay=true`;
   }, [platform, liveUrl]);
+
+  const isLive =
+    platform === 'tiktok'
+      ? Boolean(tiktokProxyUrl)
+      : platform === 'facebook'
+        ? Boolean(facebookEmbedUrl && liveCfg?.liveStatus === 'live')
+        : liveCfg?.liveStatus === 'live' && Boolean(liveUrl);
 
   if (loading) {
     return (
@@ -1402,7 +1526,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               cursor: 'pointer',
             }}
           >
-            ← Triển lãm 3D
+            ← {liveT.backToExpo}
           </button>
 
           <div>
@@ -1417,15 +1541,15 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   color: '#fff',
                 }}
               >
-                {isLive ? '● ĐANG LIVE' : liveCfg?.liveStatus === 'scheduled' ? 'SẮP PHÁT SÓNG' : 'PHÒNG LIVE 24/7'}
+                {isLive ? liveT.liveNow : liveCfg?.liveStatus === 'scheduled' ? liveT.scheduled : liveT.room247}
               </span>
               <span style={{ fontSize: 12, color: '#cbd5e1', fontWeight: 600 }}>
                 {platform === 'facebook'
                   ? 'Facebook Live'
                   : platform === 'tiktok'
-                    ? 'TikTok Live Studio'
+                    ? liveT.tiktokStudio
                     : platform === 'hls'
-                      ? 'HLS Stream'
+                      ? 'Video Live'
                       : 'AI Live 24/7'}
               </span>
               <span
@@ -1440,8 +1564,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 }}
                 title="Số người đang xem phòng Live"
               >
-                {viewerCount} đang xem
+                {viewerCount} {liveT.watching}
               </span>
+              <UiLocaleSelector compact darkSurface />
             </div>
             <h1 style={{ margin: '2px 0 0', fontSize: 18, fontWeight: 800 }}>{campaignTitle}</h1>
             <div style={{ fontSize: 12, color: '#e2e8f0' }}>
@@ -1482,9 +1607,9 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
         style={{
           flex: 1,
           display: 'grid',
-          gridTemplateColumns: 'minmax(0, 1fr) 360px',
-          gap: 16,
-          padding: 16,
+          gridTemplateColumns: isNarrowMobile ? '1fr' : 'minmax(0, 1fr) 360px',
+          gap: isNarrowMobile ? 12 : 16,
+          padding: isNarrowMobile ? 10 : 16,
           maxWidth: 1440,
           width: '100%',
           margin: '0 auto',
@@ -1648,15 +1773,19 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 >
                   {aiLoopActive
                     ? aiSpeakingNow
-                      ? `🎙️ MC AI ĐANG GIỚI THIỆU (${(aiLoopIdx % Math.max(1, aiLoopItems.length)) + 1}/${aiLoopItems.length})`
+                      ? `🎙️ ${liveT.mcSpeaking} (${(aiLoopIdx % Math.max(1, aiLoopItems.length)) + 1}/${aiLoopItems.length})`
                       : '🤖 AI LIVE MC 24/24'
                     : platform === 'tiktok'
-                      ? tiktokStatusHint
-                        ? `TIKTOK LIVE STUDIO • ${tiktokStatusHint}`
-                        : 'TIKTOK LIVE STUDIO'
-                      : isLive
-                        ? '● ĐANG PHÁT TRỰC TIẾP'
-                        : 'SÂN KHẤU LIVESTREAM GIAN HÀNG'}
+                      ? liveT.tiktokOffline
+                      : platform === 'facebook' && !facebookEmbedUrl
+                        ? uiLocale === 'en'
+                          ? 'Facebook channel is currently offline'
+                          : uiLocale === 'zh'
+                            ? 'Facebook 频道目前暂未开播'
+                            : 'Kênh Facebook hiện chưa phát trực tiếp'
+                        : isLive
+                          ? liveT.liveNow
+                          : liveT.liveStageTitle}
                 </div>
 
                 {aiLoopActive && aiLoopItems.length > 0 ? (() => {
@@ -1826,14 +1955,14 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                     <h2 style={{ margin: 0, fontSize: 24, fontWeight: 900 }}>{shopName}</h2>
                     <p style={{ margin: '8px 0 16px', fontSize: 14, color: '#e2e8f0', maxWidth: 520 }}>
                       {platform === 'ai_247' && aiLoopItems.length > 0
-                        ? `Sẵn sàng ${aiLoopItems.length} sản phẩm — bấm "▶ Bật AI MC Live 24/24" để MC giới thiệu lần lượt từng sản phẩm bằng giọng nói.`
+                        ? `▶ ${liveT.turnOnAiMc} (${aiLoopItems.length})`
                         : platform === 'tiktok'
                           ? liveUrl
-                            ? 'Đang chờ tín hiệu phát trực tiếp từ TikTok Live Studio hoặc bấm nút bên dưới để mở trực tiếp trên TikTok.'
-                            : 'Chưa cấu hình link kênh TikTok Live Studio.'
+                            ? liveT.waitingTiktok
+                            : liveT.tiktokNotConfigured
                           : liveUrl
-                            ? 'Nhấn nút bên dưới để mở luồng phát trực tiếp trên nền tảng gốc nếu trình phát nhúng bị giới hạn.'
-                            : 'Gian hàng sẵn sàng phát sóng trực tiếp với Backdrop thương hiệu.'}
+                            ? liveT.openExternalHint
+                            : liveT.stageReady}
                     </p>
                     <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
                       {platform === 'ai_247' && aiLoopItems.length > 0 && (
@@ -1885,7 +2014,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                             fontSize: 14,
                           }}
                         >
-                          Mở trên {platform === 'tiktok' ? 'TikTok' : 'Facebook'} ↗
+                          {liveT.openOn} {platform === 'tiktok' ? 'TikTok' : 'Facebook'} ↗
                         </a>
                       )}
                     </div>
@@ -1910,8 +2039,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
             }}
           >
             <div style={{ color: '#cbd5e1' }}>
-              Gian hàng: <strong style={{ color: '#fff' }}>{data?.booth.name}</strong> ·{' '}
-              <span>{data?.products.length || 0} sản phẩm trưng bày</span>
+              {liveT.boothLabel}: <strong style={{ color: '#fff' }}>{data?.booth.name}</strong> ·{' '}
+              <span>{data?.products.length || 0} {liveT.productsCount}</span>
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' }}>
               <button
@@ -1928,7 +2057,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   cursor: 'pointer',
                 }}
               >
-                🔄 Tự động ({effectiveStageAspect})
+                🔄 {liveT.autoAspect} ({effectiveStageAspect})
               </button>
               <button
                 type="button"
@@ -1944,7 +2073,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   cursor: 'pointer',
                 }}
               >
-                📺 Khung 16:9
+                📺 {liveT.frame169}
               </button>
               <button
                 type="button"
@@ -1960,7 +2089,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                   cursor: 'pointer',
                 }}
               >
-                📱 Khung Dọc 9:16
+                📱 {liveT.frame916}
               </button>
               <button
                 type="button"
@@ -1993,7 +2122,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                     fontSize: 12,
                   }}
                 >
-                  Mở liên kết Live gốc ↗
+                  {liveT.openOriginalLive} ↗
                 </a>
               )}
             </div>
@@ -2059,7 +2188,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                     cursor: 'pointer',
                   }}
                 >
-                  {aiMuted ? '🔇 Đang tắt tiếng (Bấm bật)' : '🔊 Đang phát tiếng 24/7'}
+                  {aiMuted ? `🔇 ${liveT.aiMutedBtn}` : `🔊 ${liveT.aiSpeakingBtn}`}
                 </button>
               ) : (
                 <button
@@ -2112,8 +2241,8 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
             border: '1px solid #1e293b',
             display: 'flex',
             flexDirection: 'column',
-            minHeight: 480,
-            maxHeight: 'calc(100dvh - 130px)',
+            minHeight: isNarrowMobile ? 340 : 480,
+            maxHeight: isNarrowMobile ? '460px' : 'calc(100dvh - 130px)',
           }}
         >
           <div style={{ display: 'flex', borderBottom: '1px solid #1e293b' }}>
@@ -2131,7 +2260,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 cursor: 'pointer',
               }}
             >
-              Bình luận ({comments.length})
+              {liveT.commentsTab} ({comments.length})
             </button>
             <button
               type="button"
@@ -2147,7 +2276,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 cursor: 'pointer',
               }}
             >
-              Sản phẩm ({data?.products.length || 0})
+              {liveT.productsTab} ({data?.products.length || 0})
             </button>
           </div>
 
@@ -2165,7 +2294,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               >
                 {comments.length === 0 ? (
                   <div style={{ color: '#64748b', fontSize: 13, textAlign: 'center', marginTop: 24 }}>
-                    Chưa có bình luận nào. Hãy đặt câu hỏi cho gian hàng!
+                    {liveT.noComments}
                   </div>
                 ) : (
                   comments.map((c) => (
@@ -2221,7 +2350,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               >
                 <input
                   type="text"
-                  placeholder="Tên của bạn..."
+                  placeholder={liveT.yourName}
                   value={authorName}
                   onChange={(e) => setAuthorName(e.target.value)}
                   maxLength={60}
@@ -2237,7 +2366,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                 <div style={{ display: 'flex', gap: 6 }}>
                   <input
                     type="text"
-                    placeholder="Viết bình luận hoặc hỏi sản phẩm..."
+                    placeholder={liveT.writeComment}
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     maxLength={400}
@@ -2268,7 +2397,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                       cursor: 'pointer',
                     }}
                   >
-                    {posting ? '...' : 'Gửi'}
+                    {posting ? '...' : liveT.send}
                   </button>
                   {platform === 'ai_247' && (
                   <button
@@ -2286,7 +2415,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
                       cursor: 'pointer',
                     }}
                   >
-                    {askingAi ? '...' : 'Hỏi AI MC'}
+                    {askingAi ? '...' : liveT.askAi}
                   </button>
                   )}
                 </div>
@@ -2417,7 +2546,7 @@ export const BoothLiveRoomPage: React.FC<BoothLiveRoomPageProps> = ({ boothId, o
               {formatPriceVnd(selectedProduct.price, selectedProduct.currency)}
             </div>
             <p style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.5 }}>
-              {selectedProduct.description || 'Sản phẩm chính hãng trưng bày tại gian hàng.'}
+              {selectedProduct.description || liveT.defaultDesc}
             </p>
             {selectedProduct.contactUrl && (
               <a

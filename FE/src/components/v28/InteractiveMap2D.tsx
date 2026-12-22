@@ -5,6 +5,7 @@ import type {
 } from '../../services/v28Api';
 import type { V28PlayerState } from '../../scene/v28/DynamicExhibitionScene';
 import type { GuidedRouteResult } from '../../services/v28NavigationEngine';
+import { useUiLocale } from '../../services/uiLocaleManager';
 import {
   getBoothMapFootprint,
   worldBoundsToLandscapeRect,
@@ -237,6 +238,101 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
     initialDist: 0,
     initialZoom: 1,
   });
+
+  const [uiLocale] = useUiLocale();
+  const mapT =
+    uiLocale === 'en'
+      ? {
+          dialogAria: '2D map and booth directory',
+          title: '2D Map',
+          boothUnit: 'booths',
+          zoneUnit: 'zones',
+          subtitlePrefix: 'Actual U-shape layout · Visited:',
+          closeAria: 'Close map and directory',
+          searchPlaceholder: 'Search booth number (1-100), company, product...',
+          favorites: 'Favorites',
+          liveNow: 'Live',
+          gate: 'ENTRANCE',
+          zonePrefix: 'ZONE',
+          zoneInline: 'Zone',
+          boothInline: 'Booth',
+          pinned: 'Pinned',
+          visited: 'Visited',
+          unvisited: 'Not visited',
+          hoverHint: 'Hover over a booth to view info',
+          tapHint: 'Tap a booth to go there right away',
+          legendGate: 'Entrance',
+          legendAisle: 'Aisle',
+          legendZone: 'Zone',
+          legendPos: 'Position & dir',
+          legendUnvisited: 'Unvisited',
+          legendVisited: 'Visited',
+          legendFavorite: 'Favorite',
+          legendSelected: 'Selected',
+          legendSuggested: 'Suggested',
+          legendRoute: 'Guide route',
+        }
+      : uiLocale === 'zh'
+        ? {
+            dialogAria: '2D地图与展位目录',
+            title: '2D地图',
+            boothUnit: '展位',
+            zoneUnit: '展区',
+            subtitlePrefix: 'U型实际布局 · 已参观：',
+            closeAria: '关闭地图和目录',
+            searchPlaceholder: '搜索展位号 (1-100)、企业、产品...',
+            favorites: '收藏',
+            liveNow: '直播中',
+            gate: '入口',
+            zonePrefix: '展区',
+            zoneInline: '展区',
+            boothInline: '展位',
+            pinned: '已收藏',
+            visited: '已参观',
+            unvisited: '未参观',
+            hoverHint: '悬停展位查看详情',
+            tapHint: '点击展位立即前往',
+            legendGate: '入口',
+            legendAisle: '通道',
+            legendZone: '展区',
+            legendPos: '位置与方向',
+            legendUnvisited: '未参观',
+            legendVisited: '已参观',
+            legendFavorite: '已收藏',
+            legendSelected: '当前选中',
+            legendSuggested: '推荐展位',
+            legendRoute: '导览路线',
+          }
+        : {
+            dialogAria: 'Bản đồ 2D và danh bạ gian hàng',
+            title: 'Bản đồ 2D',
+            boothUnit: 'gian',
+            zoneUnit: 'khu',
+            subtitlePrefix: 'Bố cục chữ U thực tế · Đã tham quan:',
+            closeAria: 'Đóng bản đồ và danh bạ',
+            searchPlaceholder: 'Tìm số gian (1-100), doanh nghiệp, sản phẩm...',
+            favorites: 'Yêu thích',
+            liveNow: 'Đang Live',
+            gate: 'CỔNG VÀO',
+            zonePrefix: 'KHU',
+            zoneInline: 'Khu',
+            boothInline: 'Gian',
+            pinned: 'Đã ghim',
+            visited: 'Đã tham quan',
+            unvisited: 'Chưa tham quan',
+            hoverHint: 'Rê chuột vào gian để xem thông tin',
+            tapHint: 'Chạm trực tiếp vào ô gian để đi tới ngay',
+            legendGate: 'Cổng vào',
+            legendAisle: 'Lối đi',
+            legendZone: 'Khu vực',
+            legendPos: 'Vị trí & hướng',
+            legendUnvisited: 'Chưa tham quan',
+            legendVisited: 'Đã tham quan',
+            legendFavorite: 'Gian yêu thích',
+            legendSelected: 'Đang chọn',
+            legendSuggested: 'Gian gợi ý',
+            legendRoute: 'Tuyến chỉ đường',
+          };
 
   const visitedSet = useMemo(() => visitedBoothIds ?? new Set<string>(), [visitedBoothIds]);
   const favoriteSet = useMemo(() => favoriteBoothIds ?? new Set<string>(), [favoriteBoothIds]);
@@ -549,52 +645,52 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Bản đồ 2D và danh bạ gian hàng"
+        aria-label={mapT.dialogAria}
         data-testid="v28-map-modal"
         onClick={(e) => e.stopPropagation()}
         onPointerDown={(e) => e.stopPropagation()}
         onWheel={(e) => e.stopPropagation()}
         style={{
           pointerEvents: 'auto',
-          width: isMobileUi ? 'calc(100vw - 12px)' : 'min(1160px, 88vw)',
+          width: isMobileUi ? 'calc(100vw - 12px)' : 'min(1160px, 90vw)',
           maxWidth: isMobileUi ? '100%' : 1180,
-          maxHeight: isMobileUi ? '94dvh' : '90vh',
+          height: isMobileUi ? 'auto' : 'min(92vh, 760px)',
+          maxHeight: isMobileUi ? '96dvh' : '94vh',
           background: 'rgba(255, 255, 255, 0.98)',
-          borderRadius: isMobileUi ? 14 : 18,
+          borderRadius: isMobileUi ? 14 : 16,
           boxShadow: '0 24px 60px rgba(15, 23, 42, 0.42)',
           border: '1px solid #cbd5e1',
-          padding: isMobileLandscape ? 10 : isMobileUi ? 12 : 16,
+          padding: isMobileLandscape ? 8 : isMobileUi ? 10 : '10px 14px',
           display: 'flex',
           flexDirection: 'column',
-          gap: isMobileLandscape ? 8 : 10,
-          overflowX: 'hidden',
-          overflowY: 'auto',
+          gap: isMobileLandscape ? 5 : 7,
+          overflow: 'hidden',
           boxSizing: 'border-box',
         }}
       >
       {/* Header */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexShrink: 0 }}>
-        <div style={{ minWidth: 0 }}>
-          <strong style={{ fontSize: 14.5, color: '#0f172a', display: 'block' }}>
-            🗺️ Bản đồ 2D ({filteredBooths.length}/{world.booths.length} gian · {world.zones.length} khu)
+        <div style={{ minWidth: 0, display: 'flex', alignItems: 'baseline', flexWrap: 'wrap', gap: '2px 10px' }}>
+          <strong style={{ fontSize: 14, color: '#0f172a' }}>
+            🗺️ {mapT.title} ({filteredBooths.length}/{world.booths.length} {mapT.boothUnit} · {world.zones.length} {mapT.zoneUnit})
           </strong>
           <span style={{ fontSize: 11, color: '#64748b' }}>
-            Bố cục chữ U thực tế · Đã tham quan: {visitedCount}/{world.booths.length}
+            {mapT.subtitlePrefix} {visitedCount}/{world.booths.length}
           </span>
         </div>
         <button
           type="button"
           onClick={onClose}
-          aria-label="Đóng bản đồ và danh bạ"
+          aria-label={mapT.closeAria}
           style={{
-            minWidth: 44,
-            minHeight: 44,
-            borderRadius: 10,
+            minWidth: isMobileUi ? 36 : 34,
+            minHeight: isMobileUi ? 36 : 34,
+            borderRadius: 9,
             border: '1px solid #cbd5e1',
             background: '#f8fafc',
             color: '#0f172a',
             fontWeight: 700,
-            fontSize: 16,
+            fontSize: 15,
             cursor: 'pointer',
             flexShrink: 0,
           }}
@@ -610,7 +706,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
           aria-label="Tìm gian hàng, số gian, doanh nghiệp, sản phẩm"
           value={searchQuery}
           onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Tìm số gian (1-100), doanh nghiệp, sản phẩm..."
+          placeholder={mapT.searchPlaceholder}
           style={{
             flex: 1,
             minWidth: isMobileUi ? 150 : 0,
@@ -656,7 +752,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
           }}
         >
           <span aria-hidden="true">{favoritesOnly || favoriteEntries.length > 0 ? '♥' : '♡'}</span>
-          Yêu thích ({favoriteEntries.length})
+          {mapT.favorites} ({favoriteEntries.length})
         </button>
         <button
           type="button"
@@ -693,7 +789,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
           }}
         >
           <span aria-hidden="true">●</span>
-          Đang Live ({liveEntries.length})
+          {mapT.liveNow} ({liveEntries.length})
         </button>
         <div
           style={{
@@ -764,22 +860,21 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
         </div>
       </div>
 
-      {/* Favorite / Pinned Booths Quick-Jump Strip */}
-      <div
-        data-testid="v28-map-favorites-list"
-        style={{
-          padding: favoriteEntries.length > 0 ? '8px 10px' : '6px 10px',
-          borderRadius: 10,
-          border: favoriteEntries.length > 0 ? '1px solid #fecdd3' : '1px dashed #cbd5e1',
-          background: favoriteEntries.length > 0 ? '#fff1f2' : '#f8fafc',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 6,
-          flexShrink: 0,
-        }}
-      >
-        {favoriteEntries.length > 0 ? (
-          <>
+      {/* Favorite / Pinned Booths Quick-Jump Strip (shown only when pinned booths exist to keep map zero-scroll) */}
+      {favoriteEntries.length > 0 && (
+        <div
+          data-testid="v28-map-favorites-list"
+          style={{
+            padding: '6px 10px',
+            borderRadius: 10,
+            border: '1px solid #fecdd3',
+            background: '#fff1f2',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 4,
+            flexShrink: 0,
+          }}
+        >
             <div
               style={{
                 display: 'flex',
@@ -915,16 +1010,11 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                 </div>
               ))}
             </div>
-          </>
-        ) : (
-          <div style={{ fontSize: 11.5, color: '#64748b' }}>
-            ♡ Chưa có gian hàng yêu thích — nhấn biểu tượng ♥ trên biển hiệu gian hàng để ghim và đi nhanh từ bản đồ.
-          </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* MAP VIEW */}
-      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: '0 0 auto' }}>
+      <div style={{ position: 'relative', display: 'flex', flexDirection: 'column', flex: '1 1 0', minHeight: 0, gap: 6 }}>
         <svg
           data-testid="v28-interactive-map-svg"
           viewBox={`${vbX.toFixed(2)} ${vbY.toFixed(2)} ${viewW.toFixed(2)} ${viewH.toFixed(2)}`}
@@ -940,10 +1030,11 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
           onPointerCancel={handleSvgPointerEnd}
           style={{
             width: '100%',
-            height: 'auto',
-            aspectRatio: `${mapAspect.toFixed(3)}`,
-            maxHeight: isMobileLandscape ? '56dvh' : isMobileUi ? '46dvh' : '60vh',
-            minHeight: isMobileUi ? 190 : 320,
+            height: isMobileUi ? 'auto' : '100%',
+            flex: isMobileUi ? '0 1 auto' : '1 1 0',
+            aspectRatio: isMobileUi ? `${mapAspect.toFixed(3)}` : undefined,
+            maxHeight: isMobileLandscape ? '52dvh' : isMobileUi ? '46dvh' : '100%',
+            minHeight: isMobileUi ? 160 : 200,
             background: '#0b1220',
             borderRadius: 12,
             border: '1px solid #334155',
@@ -1025,7 +1116,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   fill={activeZone ? '#7dd3fc' : 'rgba(148, 163, 184, 0.72)'}
                   pointerEvents="none"
                 >
-                  KHU {z.code}
+                  {mapT.zonePrefix} {z.code}
                 </text>
               </g>
             );
@@ -1166,7 +1257,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
               fontWeight={900}
               fill="#ffffff"
             >
-              ⛩ CỔNG VÀO
+              ⛩ {mapT.gate}
             </text>
           </g>
 
@@ -1291,14 +1382,14 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   }}
                 >
                   {favoriteSet.has(activePreviewEntry.booth.boothId) && (
-                    <span style={{ color: '#e11d48' }}>♥ Đã ghim</span>
+                    <span style={{ color: '#e11d48' }}>♥ {mapT.pinned}</span>
                   )}
                   <span
                     style={{
                       color: visitedSet.has(activePreviewEntry.booth.boothId) ? '#0369a1' : '#64748b',
                     }}
                   >
-                    {visitedSet.has(activePreviewEntry.booth.boothId) ? '✓ Đã tham quan' : 'Chưa tham quan'}
+                    {visitedSet.has(activePreviewEntry.booth.boothId) ? `✓ ${mapT.visited}` : mapT.unvisited}
                   </span>
                 </span>
               </div>
@@ -1312,7 +1403,7 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                   textOverflow: 'ellipsis',
                 }}
               >
-                Khu {activePreviewEntry.booth.zoneCode} · Gian #{activePreviewEntry.boothNumber}
+                {mapT.zoneInline} {activePreviewEntry.booth.zoneCode} · {mapT.boothInline} #{activePreviewEntry.boothNumber}
               </div>
             </>
           ) : (
@@ -1326,18 +1417,18 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
                 textOverflow: 'ellipsis',
               }}
             >
-              {isMobileUi ? 'Chạm trực tiếp vào ô gian để đi tới ngay' : 'Rê chuột vào gian để xem thông tin'}
+              {isMobileUi ? mapT.tapHint : mapT.hoverHint}
             </div>
           )}
         </div>
 
-          {/* UAT Fix 02: Redesigned Dedicated "Chú thích bản đồ" (3-col Desktop / 2-col Mobile, 13-14px, 16px icons) */}
+          {/* Compact "Chú thích bản đồ" (5-col Desktop = 2 neat rows / 2-col Mobile — zero modal scroll) */}
           <div
             data-testid="v28-map-legend"
             style={{
-              marginTop: 8,
-              padding: isMobileUi ? '10px 10px' : '11px 14px',
-              borderRadius: 12,
+              marginTop: 0,
+              padding: isMobileUi ? '7px 9px' : '7px 12px',
+              borderRadius: 10,
               background: '#f8fafc',
               border: '1px solid #e2e8f0',
               flexShrink: 0,
@@ -1345,64 +1436,54 @@ export const InteractiveMap2D: React.FC<InteractiveMap2DProps> = ({
           >
             <div
               style={{
-                fontSize: isMobileUi ? 12.5 : 13.5,
-                fontWeight: 800,
-                color: '#0f172a',
-                marginBottom: 8,
-              }}
-            >
-              Chú thích bản đồ
-            </div>
-            <div
-              style={{
                 display: 'grid',
-                gridTemplateColumns: isMobileUi ? 'repeat(2, minmax(0, 1fr))' : 'repeat(3, minmax(0, 1fr))',
-                gap: isMobileUi ? '8px 10px' : '8px 18px',
-                fontSize: isMobileUi ? 12.5 : 13.5,
+                gridTemplateColumns: isMobileUi ? 'repeat(2, minmax(0, 1fr))' : 'repeat(5, minmax(0, 1fr))',
+                gap: isMobileUi ? '5px 8px' : '5px 12px',
+                fontSize: isMobileUi ? 11 : 11.5,
                 fontWeight: 600,
                 color: '#1e293b',
                 alignItems: 'center',
               }}
             >
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, borderRadius: 4, background: '#0057b8', color: '#fff', fontSize: 11, flexShrink: 0 }}>⛩</span>
-                Cổng vào
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 4, background: '#0057b8', color: '#fff', fontSize: 10, flexShrink: 0 }}>⛩</span>
+                {mapT.legendGate}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 18, height: 10, borderRadius: 3, background: '#162b4d', border: '1px solid #334155', flexShrink: 0 }} />
-                Lối đi
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 16, height: 9, borderRadius: 3, background: '#162b4d', border: '1px solid #334155', flexShrink: 0 }} />
+                {mapT.legendAisle}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 16, height: 14, borderRadius: 3, background: 'rgba(15, 23, 42, 0.14)', border: '1.5px solid #475569', flexShrink: 0 }} />
-                Khu vực
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 14, height: 12, borderRadius: 3, background: 'rgba(15, 23, 42, 0.14)', border: '1.5px solid #475569', flexShrink: 0 }} />
+                {mapT.legendZone}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 18, height: 18, fontSize: 13, color: '#dc2626', flexShrink: 0 }}>🔴▲</span>
-                Vị trí &amp; hướng của bạn
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, fontSize: 11, color: '#dc2626', flexShrink: 0 }}>🔴▲</span>
+                {mapT.legendPos}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: 4, background: '#1e293b', border: '1.5px solid #475569', flexShrink: 0 }} />
-                Chưa tham quan
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 14, height: 14, borderRadius: 4, background: '#1e293b', border: '1.5px solid #475569', flexShrink: 0 }} />
+                {mapT.legendUnvisited}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: 4, background: '#38bdf8', border: '1.5px solid #0284c7', color: '#082f49', fontSize: 11, fontWeight: 900, flexShrink: 0 }}>✓</span>
-                Đã tham quan
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, borderRadius: 4, background: '#38bdf8', border: '1.5px solid #0284c7', color: '#082f49', fontSize: 10, fontWeight: 900, flexShrink: 0 }}>✓</span>
+                {mapT.legendVisited}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 16, height: 16, borderRadius: '50%', background: '#e11d48', color: '#ffffff', fontSize: 10, fontWeight: 900, flexShrink: 0 }}>♥</span>
-                Gian yêu thích
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 14, height: 14, borderRadius: '50%', background: '#e11d48', color: '#ffffff', fontSize: 9, fontWeight: 900, flexShrink: 0 }}>♥</span>
+                {mapT.legendFavorite}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: 4, background: '#1e293b', border: '2.5px solid #f59e0b', boxSizing: 'border-box', flexShrink: 0 }} />
-                Đang chọn
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 14, height: 14, borderRadius: 4, background: '#1e293b', border: '2px solid #f59e0b', boxSizing: 'border-box', flexShrink: 0 }} />
+                {mapT.legendSelected}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 16, height: 16, borderRadius: '50%', border: '2px dashed #10b981', boxSizing: 'border-box', flexShrink: 0 }} />
-                Gian gợi ý
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 14, height: 14, borderRadius: '50%', border: '2px dashed #10b981', boxSizing: 'border-box', flexShrink: 0 }} />
+                {mapT.legendSuggested}
               </span>
-              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
-                <span style={{ display: 'inline-block', width: 18, height: 0, borderTop: '3px dashed #38bdf8', flexShrink: 0 }} />
-                Tuyến chỉ đường
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                <span style={{ display: 'inline-block', width: 16, height: 0, borderTop: '2.5px dashed #38bdf8', flexShrink: 0 }} />
+                {mapT.legendRoute}
               </span>
             </div>
           </div>

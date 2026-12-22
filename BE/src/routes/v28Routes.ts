@@ -4882,6 +4882,81 @@ export function createV28ApiRoutes(
   // ============================================================================
   // PHASE 4: AI LIVE 24/24 MULTILINGUAL MC
   // ============================================================================
+  // Free cached batch translator (VI -> EN / ZH) for dynamic product/booth/zone text (Nhóm B)
+  const uiTranslateCache = new Map<string, string>();
+  router.post('/translate', async (req: Request, res: Response) => {
+    try {
+      const body = (req.body || {}) as { target?: string; texts?: unknown };
+      const rawTarget = String(body.target || '').trim().toLowerCase();
+      const tl = rawTarget === 'zh' ? 'zh-CN' : rawTarget === 'en' ? 'en' : '';
+      if (!tl || !Array.isArray(body.texts)) {
+        res.status(400).json({ error: 'Invalid target or texts payload.' });
+        return;
+      }
+      const unique = Array.from(
+        new Set(
+          body.texts
+            .slice(0, 40)
+            .map((t) => String(t ?? '').trim())
+            .filter((t) => t.length > 0 && t.length <= 800)
+        )
+      );
+      const translations: Record<string, string> = {};
+      await Promise.all(
+        unique.map(async (text) => {
+          const cacheKey = `${tl}::${text}`;
+          const hit = uiTranslateCache.get(cacheKey);
+          if (hit) {
+            translations[text] = hit;
+            return;
+          }
+          if (process.env.VITEST) {
+            translations[text] = text;
+            return;
+          }
+          try {
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), 7000);
+            const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=vi&tl=${encodeURIComponent(tl)}&dt=t&q=${encodeURIComponent(text)}`;
+            const gRes = await fetch(url, {
+              signal: controller.signal,
+              headers: {
+                'User-Agent': 'Mozilla/5.0 (compatible; GrandExpo/1.0)',
+                Accept: 'application/json',
+              },
+            });
+            clearTimeout(timer);
+            if (!gRes.ok) {
+              translations[text] = text;
+              return;
+            }
+            const json = (await gRes.json()) as unknown;
+            if (Array.isArray(json) && Array.isArray(json[0])) {
+              const out = (json[0] as Array<unknown>)
+                .map((seg) => (Array.isArray(seg) && typeof seg[0] === 'string' ? seg[0] : ''))
+                .join('')
+                .trim();
+              if (out) {
+                if (out !== text) {
+                  if (uiTranslateCache.size > 4000) uiTranslateCache.clear();
+                  uiTranslateCache.set(cacheKey, out);
+                }
+                translations[text] = out;
+                return;
+              }
+            }
+          } catch {
+            // graceful fallback
+          }
+          translations[text] = text;
+        })
+      );
+      res.json({ target: rawTarget, translations });
+    } catch (err) {
+      res.status(500).json({ error: (err as Error).message });
+    }
+  });
+
   router.get('/booths/:boothId/ai-live/loop', async (req: Request, res: Response) => {
     const boothId = getParam(req.params.boothId);
     const lang = typeof req.query.lang === 'string' ? req.query.lang : 'vi-south';

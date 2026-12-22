@@ -120,11 +120,11 @@ export interface V28GraphicsProfile {
 }
 
 const PERFORMANCE_MOBILE_STREAMING: StreamingThresholds = {
-  ring0Enter: 17,
-  ring0Leave: 22,
-  ring1Enter: 32,
-  ring1Leave: 38,
-  maxNearBooths: 6,
+  ring0Enter: 15,
+  ring0Leave: 20,
+  ring1Enter: 22,
+  ring1Leave: 28,
+  maxNearBooths: 4,
 };
 
 /**

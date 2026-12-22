@@ -9,6 +9,7 @@ import {
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUiLocale } from '../../services/uiLocaleManager';
+import { useTranslatedText } from '../../services/uiAutoTranslate';
 
 export interface MobileProductBottomSheetProps {
   booth: V28BoothPlacementView;
@@ -49,9 +50,12 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const swipeStartYRef = useRef<number | null>(null);
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);
-  const [, t] = useUiLocale();
+  const [uiLocale, t] = useUiLocale();
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+  const translatedProductName = useTranslatedText(product.name, uiLocale);
+  const translatedCompanyName = useTranslatedText(booth.companyName, uiLocale);
+  const translatedDescription = useTranslatedText((product.description || '').trim(), uiLocale);
 
   const handleSwipeStart = (e: React.PointerEvent<HTMLElement>, forceHandle = false) => {
     const scrollTop = scrollRef.current?.scrollTop ?? 0;
@@ -184,7 +188,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
               fontWeight: 800,
             }}
           >
-            {product.name}
+            {translatedProductName}
           </h4>
         </div>
         <button
@@ -273,7 +277,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
         </div>
 
         <p style={{ margin: 0, fontSize: 14, color: '#334155', lineHeight: 1.55 }}>
-          {product.description || t.defaultProductDesc}
+          {translatedDescription || t.defaultProductDesc}
         </p>
 
         {/* Admin Sales Website Access Bar */}
@@ -308,7 +312,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
                     textOverflow: 'ellipsis',
                   }}
                 >
-                  {booth.companyName}
+                  {translatedCompanyName}
                 </span>
               </div>
               {salesWebsiteUrl ? (
@@ -454,7 +458,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
               gap: 6,
             }}
           >
-            💬 Chat với AI
+            💬 {t.chatAi}
           </button>
         ) : (
           <button
@@ -479,7 +483,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
               gap: 6,
             }}
           >
-            💬 Chat với AI
+            💬 {t.chatAi}
           </button>
         )}
 
@@ -508,7 +512,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
                 gap: 6,
               }}
             >
-              💬 Chat Zalo
+              💬 {t.chatZalo}
             </a>
           ) : (
             <button
@@ -533,7 +537,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
                 gap: 6,
               }}
             >
-              💬 Chat Zalo
+              💬 {t.chatZalo}
             </button>
           );
         })()}

@@ -1825,13 +1825,24 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       setNpcChatOpen(false);
       setCameraMode('focus');
       if (uiLocale === 'en' || uiLocale === 'zh') {
-        startForeignBoothSequence(booth, uiLocale);
+        if (foreignLiveSpeaking && focusedBooth?.boothId === booth.boothId) {
+          stopForeignAudio();
+        } else {
+          startForeignBoothSequence(booth, uiLocale);
+        }
       } else {
         stopForeignAudio();
-        npcSession.handleNpcClick(booth);
+        if (
+          npcSession.activeBoothId === booth.boothId &&
+          (npcSession.sessionState === 'SPEAKING' || npcSession.sessionState === 'LOADING')
+        ) {
+          npcSession.stopPlaybackOnly();
+        } else {
+          npcSession.handleNpcClick(booth);
+        }
       }
     },
-    [cameraMode, moveAvatarToBoothIfFar, npcSession, uiLocale, stopForeignAudio, startForeignBoothSequence]
+    [cameraMode, focusedBooth, foreignLiveSpeaking, moveAvatarToBoothIfFar, npcSession, uiLocale, stopForeignAudio, startForeignBoothSequence]
   );
 
   // Continuous 24/7 loop while visitor remains focused on a booth (VI only; EN/ZH handled by Edge TTS effect)

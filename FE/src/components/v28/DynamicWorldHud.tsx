@@ -190,7 +190,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   onZoomOut,
 }) => {
   const isMobileUi = isMobileViewport || isMobilePortrait || isMobileLandscape;
-  const [, t] = useUiLocale();
+  const [uiLocale, t] = useUiLocale();
   const [directoryOpen, setDirectoryOpen] = useState<boolean>(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState<boolean>(false);
   const [desktopMoreOpen, setDesktopMoreOpen] = useState<boolean>(false);
@@ -248,11 +248,109 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   const prevZoneIdRef = useRef<string | null>(null);
   const zoneCooldownMapRef = useRef<Map<string, number>>(new Map());
 
+  const [envWelcomeVisible, setEnvWelcomeVisible] = useState<boolean>(false);
+  const [envWelcomeFading, setEnvWelcomeFading] = useState<boolean>(false);
+  const activeEnvTheme = world.environmentTheme || 'indoor_hall';
+  const envWelcomeMeta = useMemo(() => {
+    const map: Record<
+      string,
+      { icon: string; vi: string; en: string; zh: string; subVi: string; subEn: string; subZh: string }
+    > = {
+      indoor_hall: {
+        icon: '🏛️',
+        vi: 'Không gian Triển lãm Trong nhà',
+        en: 'Indoor Exhibition Hall',
+        zh: '室内数字展览馆',
+        subVi: 'Chào mừng bạn khám phá các gian hàng 3D',
+        subEn: 'Welcome to explore our 3D booths',
+        subZh: '欢迎探索 3D 数字展位',
+      },
+      nguyen_hue_street: {
+        icon: '🌆',
+        vi: 'Phố đi bộ Nguyễn Huệ',
+        en: 'Nguyen Hue Walking Street',
+        zh: '阮惠步行街',
+        subVi: 'Không gian đô thị buổi sáng đầy năng động',
+        subEn: 'Vibrant morning urban exhibition space',
+        subZh: '充满活力的都市晨间展区',
+      },
+      nha_trang_beach: {
+        icon: '🏖️',
+        vi: 'Quảng trường Biển Nha Trang',
+        en: 'Nha Trang Beach Square',
+        zh: '芽庄海滨广场',
+        subVi: 'Nắng sáng, biển xanh & hàng dừa nhiệt đới',
+        subEn: 'Sunny beach promenade & tropical palms',
+        subZh: '阳光海滩与热带椰林展区',
+      },
+      countryside_village: {
+        icon: '🌾',
+        vi: 'Khuôn viên Làng quê Việt Nam',
+        en: 'Vietnamese Countryside Village',
+        zh: '越南乡村文化展区',
+        subVi: 'Sân gạch đỏ, cổng làng & nông sản truyền thống',
+        subEn: 'Traditional village yard & local specialties',
+        subZh: '红砖庭院与传统特色农产品',
+      },
+      hoi_an_old_town: {
+        icon: '🏮',
+        vi: 'Phố cổ Hội An',
+        en: 'Hoi An Ancient Town',
+        zh: '会安古镇',
+        subVi: 'Nhà tường vàng, đèn lồng & không gian di sản',
+        subEn: 'Heritage lanterns & yellow-wall architecture',
+        subZh: '灯笼古街与文化遗产氛围',
+      },
+      da_lat_highland: {
+        icon: '🌲',
+        vi: 'Đồi thông Đà Lạt',
+        en: 'Da Lat Pine Highlands',
+        zh: '大叻松林高地',
+        subVi: 'Cao nguyên trong lành giữa rừng thông & hoa',
+        subEn: 'Fresh highland breeze, pines & blossoms',
+        subZh: '清新高原松林与花海展区',
+      },
+      mekong_floating_market: {
+        icon: '⛵',
+        vi: 'Miền Tây Sông Nước',
+        en: 'Mekong Delta Floating Market',
+        zh: '湄公河水上市场',
+        subVi: 'Bến sông miền Tây & đặc sản nông sản vùng miền',
+        subEn: 'Riverside market & regional specialties',
+        subZh: '水乡码头与特色农产好物',
+      },
+    };
+    const item = map[activeEnvTheme] || map.indoor_hall;
+    return {
+      icon: item.icon,
+      title: uiLocale === 'en' ? item.en : uiLocale === 'zh' ? item.zh : item.vi,
+      subtitle: uiLocale === 'en' ? item.subEn : uiLocale === 'zh' ? item.subZh : item.subVi,
+    };
+  }, [activeEnvTheme, uiLocale]);
+
+  useEffect(() => {
+    setEnvWelcomeVisible(true);
+    setEnvWelcomeFading(false);
+    const fadeTimer = window.setTimeout(() => setEnvWelcomeFading(true), 2900);
+    const hideTimer = window.setTimeout(() => setEnvWelcomeVisible(false), 3550);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(hideTimer);
+    };
+  }, [activeEnvTheme]);
+
   useEffect(() => {
     const nextZone = zoneGuidance.currentZone;
     const nextId = nextZone?.id ?? null;
     if (shouldEmitZoneTransition(prevZoneIdRef.current, nextId, zoneCooldownMapRef.current, Date.now(), 8000) && nextZone) {
-      setZoneToastText(`Khu ${nextZone.code} — ${formatZoneNavigationSubtitle(nextZone)}`);
+      const sub = formatZoneNavigationSubtitle(nextZone);
+      setZoneToastText(
+        uiLocale === 'en'
+          ? `Zone ${nextZone.code} — ${sub}`
+          : uiLocale === 'zh'
+            ? `展区 ${nextZone.code} — ${sub}`
+            : `Khu ${nextZone.code} — ${sub}`
+      );
       const t = window.setTimeout(() => setZoneToastText(null), 3200);
       prevZoneIdRef.current = nextId;
       return () => window.clearTimeout(t);
@@ -297,10 +395,34 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
     setZaloModalOpen(false);
   }, [focusedBooth?.boothId, cameraMode]);
   const focusedTotalSlots = Math.max(1, focusedBooth?.slots?.length || 6);
-  const focusedCategoryLabel =
+  const rawFocusedCategory =
     (focusedBooth?.zoneCategoryTag && focusedBooth.zoneCategoryTag !== 'Chưa phân bổ'
       ? focusedBooth.zoneCategoryTag
       : focusedBooth?.category) || 'Triển lãm V28';
+  const hudZonePrefix = uiLocale === 'en' ? 'Zone' : uiLocale === 'zh' ? '展区' : 'Khu';
+  const hudProductUnit = uiLocale === 'en' ? 'items' : uiLocale === 'zh' ? '件商品' : 'SP';
+  const hudVisitedLabel = uiLocale === 'en' ? 'Visited' : uiLocale === 'zh' ? '已访问' : 'Đã xem';
+  const hudQualityLabels =
+    uiLocale === 'en'
+      ? { title: '3D Graphics Quality', auto: 'Auto', performance: 'Smooth', quality: 'High' }
+      : uiLocale === 'zh'
+        ? { title: '3D画质设置', auto: '自动', performance: '流畅', quality: '高清' }
+        : { title: 'Chất lượng đồ họa 3D', auto: 'Tự động', performance: 'Mượt', quality: 'Đẹp' };
+  const CATEGORY_I18N: Record<string, { en: string; zh: string }> = {
+    'Sản phẩm xanh': { en: 'Green Products', zh: '绿色产品' },
+    'Công nghệ & Điện tử': { en: 'Tech & Electronics', zh: '科技与电子' },
+    'Nông nghiệp': { en: 'Agriculture', zh: '农业' },
+    'Thực phẩm & Đồ uống': { en: 'Food & Beverage', zh: '食品与饮料' },
+    'Thủ công mỹ nghệ': { en: 'Handicrafts', zh: '手工艺品' },
+    'Du lịch': { en: 'Tourism', zh: '旅游' },
+    'Thương mại điện tử': { en: 'E-Commerce', zh: '电子商务' },
+    'Khu chung': { en: 'General Zone', zh: '综合区' },
+    'Triển lãm V28': { en: '3D Expo', zh: '3D展览' },
+  };
+  const focusedCategoryLabel =
+    uiLocale === 'vi'
+      ? rawFocusedCategory
+      : CATEGORY_I18N[rawFocusedCategory]?.[uiLocale] ?? rawFocusedCategory;
 
   // Close collapsible menus when entering booth focus or selecting a product
   useEffect(() => {
@@ -378,7 +500,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   whiteSpace: 'nowrap',
                 }}
               >
-                ← Quay lại
+                ← {t.backToExpo}
               </button>
 
               {/* Phase 6.2: Compact non-duplicate context pill (full business name is prominently shown on 3D booth signage) */}
@@ -395,7 +517,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                     minWidth: 0,
                   }}
                 >
-                  #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · Khu {focusedBooth.zoneCode} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} SP
+                  #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · {hudZonePrefix} {focusedBooth.zoneCode} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} {hudProductUnit}
                 </div>
                 {isFocusedVisited && (
                   <span
@@ -607,7 +729,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               aria-label="Quay lại khu triển lãm"
               style={{ padding: '6px 12px', fontSize: 13, minHeight: 34 }}
             >
-              ← Quay lại <kbd>Esc</kbd>
+              ← {t.backToExpo} <kbd>Esc</kbd>
             </button>
 
             {/* Phase 6.2: Compact non-duplicate badge (business name lives cleanly on the 3D Booth Signage Board) */}
@@ -621,13 +743,13 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 className="expo-dialog__badge"
                 style={{ backgroundColor: focusedBooth.color || '#0ea5e9', flexShrink: 0, fontSize: 11, padding: '2px 7px' }}
               >
-                #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · Khu {focusedBooth.zoneCode}
+                #{Math.max(1, (focusedBooth.slotIndex ?? 0) + 1)} · {hudZonePrefix} {focusedBooth.zoneCode}
               </span>
               <span
                 className="shop-showcase-booth-banner__sub"
                 style={{ fontSize: 12, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', flex: 1 }}
               >
-                {focusedCategoryLabel} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} SP
+                {focusedCategoryLabel} · {focusedBooth.assignedSlotCount}/{focusedTotalSlots} {hudProductUnit}
               </span>
               <span
                 style={{
@@ -1157,7 +1279,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   >
                     <span className="avatar-dot" style={{ backgroundColor: playerColor }} />
                     <span style={{ flex: 1, textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      Hồ sơ: {playerName}
+                      {t.profile}: {playerName}
                     </span>
                     <V28SvgIcon name="edit" size={13} style={{ opacity: 0.8 }} />
                   </button>
@@ -1176,7 +1298,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                     }}
                   >
                     <V28SvgIcon name="walk" size={14} />
-                    Trở về đường chính
+                    {t.returnMainAvenue}
                   </button>
                 )}
 
@@ -1192,7 +1314,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                     }}
                   >
                     <V28SvgIcon name="compass" size={14} />
-                    Về sảnh trung tâm
+                    {t.returnCenterHall}
                   </button>
                 )}
 
@@ -1208,20 +1330,20 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   }}
                 >
                   <V28SvgIcon name="gamepad" size={14} />
-                  Hướng dẫn điều khiển
+                  {t.controlGuide}
                 </button>
 
                 {onChangeGraphicsQuality && (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingTop: 4, borderTop: '1px solid rgba(148,163,184,0.18)' }}>
                     <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                       <V28SvgIcon name="bolt" size={12} style={{ color: '#fbbf24' }} />
-                      Đồ họa 3D
+                      {t.graphics3d}
                     </span>
                     <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 4 }}>
                       {([
-                        ['auto', 'Tự động'],
-                        ['performance', 'Mượt'],
-                        ['quality', 'Đẹp'],
+                        ['auto', hudQualityLabels.auto],
+                        ['performance', hudQualityLabels.performance],
+                        ['quality', hudQualityLabels.quality],
                       ] as const).map(([mode, label]) => (
                         <button
                           key={mode}
@@ -1348,14 +1470,14 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: '#cbd5e1' }}>
               <span data-testid="v28-visit-progress-mobile" style={{ color: '#38bdf8', fontWeight: 700 }}>
-                Đã tham quan:{' '}
+                {t.visited}:{' '}
                 {journeyStatus === 'loading'
                   ? '...'
                   : `${Math.min(world.booths.length, visitedBoothIds?.size ?? 0)}/${world.booths.length}`}
               </span>
               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
                 <span className="status-dot status-dot--online" />
-                {onlineCount} trực tuyến
+                {onlineCount} {t.online}
                 {overflowVisitorCount > 0 && ` (+${overflowVisitorCount})`}
               </span>
             </div>
@@ -1494,14 +1616,14 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
           >
             <div style={{ fontSize: 12, fontWeight: 700, color: '#cbd5e1', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <V28SvgIcon name="bolt" size={13} style={{ color: '#fbbf24' }} />
-              Chất lượng đồ họa 3D
+              {hudQualityLabels.title}
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 6 }}>
               {(
                 [
-                  { id: 'auto', label: 'Tự động' },
-                  { id: 'performance', label: 'Mượt' },
-                  { id: 'quality', label: 'Đẹp' },
+                  { id: 'auto', label: hudQualityLabels.auto },
+                  { id: 'performance', label: hudQualityLabels.performance },
+                  { id: 'quality', label: hudQualityLabels.quality },
                 ] as const
               ).map((opt) => {
                 const active = graphicsQuality === opt.id;
@@ -1677,6 +1799,104 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         onTeleportToBooth={onTeleportToBooth}
         onCancelGuide={() => onCancelGuide?.()}
       />
+
+      {/* Persistent compact Environment Identity Badge (always visible while exploring) */}
+      {!isBoothFocusActive && !selectedProduct && (
+        <div
+          data-testid="v28-env-persistent-badge"
+          style={{
+            position: 'fixed',
+            top: isMobileUi ? 'max(60px, calc(env(safe-area-inset-top, 10px) + 50px))' : 14,
+            left: isMobileUi ? 'max(10px, env(safe-area-inset-left, 10px))' : 16,
+            pointerEvents: 'none',
+            zIndex: 32,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: isMobileUi ? 5 : 8,
+            height: isMobileUi ? 30 : 38,
+            padding: isMobileUi ? '0 9px' : '0 13px',
+            borderRadius: 12,
+            background: 'rgba(15, 23, 42, 0.78)',
+            backdropFilter: 'blur(8px)',
+            border: '1px solid rgba(56, 189, 248, 0.36)',
+            boxShadow: '0 6px 18px rgba(15, 23, 42, 0.24)',
+            color: '#f8fafc',
+            maxWidth: isMobileUi ? 'calc(100vw - 20px)' : '300px',
+          }}
+        >
+          <span style={{ fontSize: isMobileUi ? 15 : 17, lineHeight: 1 }} aria-hidden="true">
+            {envWelcomeMeta.icon}
+          </span>
+          <span
+            style={{
+              fontSize: isMobileUi ? 11.5 : 12.5,
+              fontWeight: 700,
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+            }}
+          >
+            {envWelcomeMeta.title}
+          </span>
+        </div>
+      )}
+
+      {/* Compact 3.5s auto-fading Environment Welcome Banner on entry or theme switch */}
+      {envWelcomeVisible && !isBoothFocusActive && !selectedProduct && (
+        <div
+          data-testid="v28-env-welcome-banner"
+          style={{
+            position: 'fixed',
+            top: isMobileUi ? 68 : 74,
+            left: '50%',
+            transform: envWelcomeFading ? 'translate(-50%, -8px)' : 'translate(-50%, 0)',
+            opacity: envWelcomeFading ? 0 : 1,
+            transition: 'opacity 550ms ease, transform 550ms ease',
+            pointerEvents: 'none',
+            zIndex: 38,
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: isMobileUi ? '7px 14px' : '9px 18px',
+            borderRadius: 999,
+            background: 'rgba(15, 23, 42, 0.86)',
+            backdropFilter: 'blur(10px)',
+            border: '1px solid rgba(56, 189, 248, 0.42)',
+            boxShadow: '0 10px 28px rgba(2, 6, 23, 0.4)',
+            color: '#f8fafc',
+            maxWidth: '90vw',
+          }}
+        >
+          <span style={{ fontSize: isMobileUi ? 18 : 21, lineHeight: 1 }} aria-hidden="true">
+            {envWelcomeMeta.icon}
+          </span>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
+            <span
+              style={{
+                fontSize: isMobileUi ? 12.5 : 13.5,
+                fontWeight: 800,
+                letterSpacing: '0.01em',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {envWelcomeMeta.title}
+            </span>
+            <span
+              style={{
+                fontSize: isMobileUi ? 10.5 : 11.5,
+                color: '#cbd5e1',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {envWelcomeMeta.subtitle}
+            </span>
+          </div>
+        </div>
+      )}
 
       {/* PHASE 3 & PHASE 8 + H1: COMPACT BOTTOM-LEFT NEARBY BOOTH DISCOVERY (Collapsed by default on Desktop & Mobile) */}
       <NearbyDiscoveryWidget
@@ -1943,7 +2163,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               }}
             >
               <span>
-                Trang {boothPagination.currentPage}/{boothPagination.totalPages}
+                {t.pageLabel} {boothPagination.currentPage}/{boothPagination.totalPages}
               </span>
               <span style={{ opacity: 0.45 }} aria-hidden="true">|</span>
               <span style={{ color: '#93c5fd', fontWeight: 600 }}>
@@ -2224,10 +2444,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                               color: '#475569',
                             }}
                           >
-                            Khu {booth.zoneCode}
+                            {hudZonePrefix} {booth.zoneCode}
                           </span>
                           <span style={{ fontSize: 11, color: '#64748b' }}>
-                            · {booth.assignedSlotCount}/6 SP
+                            · {booth.assignedSlotCount}/6 {hudProductUnit}
                           </span>
                           {isVisited && (
                             <span
@@ -2241,7 +2461,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                                 padding: '0 6px',
                               }}
                             >
-                              Đã xem
+                              {hudVisitedLabel}
                             </span>
                           )}
                         </div>

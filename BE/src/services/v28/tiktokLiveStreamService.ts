@@ -222,9 +222,9 @@ export async function resolveTikTokLiveStream(
         viewerCount: Number(liveRoom?.liveRoomStats?.userCount || 0),
         hlsUrl,
         reason: !isLive
-          ? 'Kênh TikTok hiện chưa bật phiên Live (status !== 2).'
+          ? 'Kênh TikTok hiện chưa phát trực tiếp.'
           : !hlsUrl
-            ? 'Không tìm thấy luồng HLS từ phiên Live TikTok.'
+            ? 'Hiện chưa lấy được video trực tiếp từ TikTok.'
             : undefined,
       };
 
@@ -243,7 +243,7 @@ export async function resolveTikTokLiveStream(
         coverUrl: null,
         viewerCount: 0,
         hlsUrl: null,
-        reason: err instanceof Error ? err.message : 'Lỗi kết nối TikTok Live API.',
+        reason: err instanceof Error ? err.message : 'Tạm thời chưa kết nối được với TikTok.',
       };
       resolveCache.set(cacheKey, {
         expiresAt: Date.now() + RESOLVE_OFFLINE_TTL_MS,

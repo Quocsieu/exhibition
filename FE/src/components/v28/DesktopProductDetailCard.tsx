@@ -9,6 +9,7 @@ import {
 import { V28SvgIcon } from './V28SvgIcon';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUiLocale } from '../../services/uiLocaleManager';
+import { useTranslatedText } from '../../services/uiAutoTranslate';
 
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
 
@@ -74,9 +75,14 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
     setFailedUrls((prev) => (prev.includes(failedUrl) ? prev : [...prev, failedUrl]));
   };
 
-  const [, t] = useUiLocale();
+  const [uiLocale, t] = useUiLocale();
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
   const [orderModalOpen, setOrderModalOpen] = useState(false);
+
+  const translatedProductName = useTranslatedText(product.name, uiLocale);
+  const translatedCompanyName = useTranslatedText(booth.companyName, uiLocale);
+  const rawDescription = (product.description || '').trim();
+  const translatedDescription = useTranslatedText(rawDescription, uiLocale);
 
   const formattedPrice =
     product.price > 0
@@ -84,7 +90,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
       : t.contactForPrice;
 
   const descriptionText =
-    (product.description || '').trim() || t.defaultProductDesc;
+    translatedDescription || t.defaultProductDesc;
 
   const salesWebsiteUrl = useMemo(
     () => getSafeV28HttpUrl(booth.contactUrl || product.contactUrl || product.sourceUrl),
@@ -179,7 +185,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               textOverflow: 'ellipsis',
             }}
           >
-            {booth.companyName} · {slotId}
+            {translatedCompanyName} · {slotId}
           </div>
           <h4
             style={{
@@ -190,7 +196,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               lineHeight: 1.35,
             }}
           >
-            {product.name}
+            {translatedProductName}
           </h4>
         </div>
         <button
@@ -354,7 +360,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               letterSpacing: '0.04em',
             }}
           >
-            Mô tả sản phẩm
+            {uiLocale === 'en' ? 'Product description' : uiLocale === 'zh' ? '产品描述' : 'Mô tả sản phẩm'}
           </div>
           <p
             data-testid="v28-desktop-product-description"
@@ -386,7 +392,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
         >
           <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
             <span style={{ fontSize: 11.5, fontWeight: 700, color: '#0369a1' }}>
-              🌐 Trang web bán hàng
+              🌐 {t.salesWebsite}
             </span>
             <span
               style={{
@@ -397,7 +403,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
                 textOverflow: 'ellipsis',
               }}
             >
-              {booth.companyName}
+              {translatedCompanyName}
             </span>
           </div>
           {salesWebsiteUrl ? (
@@ -423,11 +429,11 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
                 flexShrink: 0,
               }}
             >
-              Truy cập web ↗
+              {t.visitWeb}
             </a>
           ) : (
             <span style={{ fontSize: 11, color: '#64748b', flexShrink: 0 }}>
-              Chưa có website
+              {t.noWebsite}
             </span>
           )}
         </div>
@@ -513,7 +519,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               gap: 6,
             }}
           >
-            💬 Chat với AI
+            💬 {t.chatAi}
           </button>
         )}
         {zaloChatUrl ? (
@@ -539,7 +545,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               gap: 6,
             }}
           >
-            💬 Chat Zalo
+            💬 {t.chatZalo}
           </a>
         ) : (
           <button
@@ -564,7 +570,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
               gap: 6,
             }}
           >
-            💬 Chat Zalo
+            💬 {t.chatZalo}
           </button>
         )}
       </div>

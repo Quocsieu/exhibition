@@ -44,6 +44,22 @@ export interface UiLocaleStrings {
   more: string;
   graphics3d: string;
   aiConsultant: string;
+  mapLabel: string;
+  visited: string;
+  online: string;
+  profile: string;
+  returnMainAvenue: string;
+  returnCenterHall: string;
+  pageLabel: string;
+  prevPage: string;
+  nextPage: string;
+  chatAi: string;
+  chatZalo: string;
+  productDescTitle: string;
+  liveOffline: string;
+  liveOnline: string;
+  enterLiveRoom: string;
+  featuringBadge: string;
 }
 
 const DICT: Record<UiLocale, UiLocaleStrings> = {
@@ -79,6 +95,22 @@ const DICT: Record<UiLocale, UiLocaleStrings> = {
     more: 'Thêm',
     graphics3d: 'Đồ họa 3D',
     aiConsultant: 'Tư vấn AI',
+    mapLabel: 'Bản đồ',
+    visited: 'Đã tham quan',
+    online: 'trực tuyến',
+    profile: 'Hồ sơ',
+    returnMainAvenue: 'Trở về đường chính',
+    returnCenterHall: 'Về sảnh trung tâm',
+    pageLabel: 'Trang',
+    prevPage: 'Trang trước',
+    nextPage: 'Trang tiếp',
+    chatAi: 'Chat với AI',
+    chatZalo: 'Chat Zalo',
+    productDescTitle: 'MÔ TẢ SẢN PHẨM',
+    liveOffline: 'CHƯA CÓ PHIÊN LIVE',
+    liveOnline: '● ĐANG LIVE',
+    enterLiveRoom: 'VÀO PHÒNG LIVE →',
+    featuringBadge: '★ Đang giới thiệu',
   },
   en: {
     backToExpo: 'Back',
@@ -112,6 +144,22 @@ const DICT: Record<UiLocale, UiLocaleStrings> = {
     more: 'More',
     graphics3d: '3D Graphics',
     aiConsultant: 'AI Advisor',
+    mapLabel: 'Map',
+    visited: 'Visited',
+    online: 'online',
+    profile: 'Profile',
+    returnMainAvenue: 'Back to Main Road',
+    returnCenterHall: 'Center Hall',
+    pageLabel: 'Page',
+    prevPage: 'Previous page',
+    nextPage: 'Next page',
+    chatAi: 'AI Chat',
+    chatZalo: 'Zalo Chat',
+    productDescTitle: 'DESCRIPTION',
+    liveOffline: 'NO LIVE SESSION',
+    liveOnline: '● LIVE NOW',
+    enterLiveRoom: 'JOIN LIVE ROOM →',
+    featuringBadge: '★ Now Featuring',
   },
   zh: {
     backToExpo: '返回',
@@ -145,6 +193,22 @@ const DICT: Record<UiLocale, UiLocaleStrings> = {
     more: '更多',
     graphics3d: '3D画质',
     aiConsultant: 'AI顾问',
+    mapLabel: '地图',
+    visited: '已参观',
+    online: '在线',
+    profile: '资料',
+    returnMainAvenue: '返回主干道',
+    returnCenterHall: '返回中心厅',
+    pageLabel: '第',
+    prevPage: '上一页',
+    nextPage: '下一页',
+    chatAi: 'AI咨询',
+    chatZalo: 'Zalo聊天',
+    productDescTitle: '商品详情',
+    liveOffline: '暂无直播',
+    liveOnline: '● 直播中',
+    enterLiveRoom: '进入直播间 →',
+    featuringBadge: '★ 正在推荐',
   },
 };
 

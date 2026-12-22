@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useUiLocale } from '../services/uiLocaleManager';
 
 export function normalizeZaloCallInfo(rawInput: string): {
   raw: string;
@@ -40,6 +41,40 @@ export const ZaloCallModal: React.FC<{
   onClose: () => void;
 }> = ({ open, shopName, rawPhoneOrUrl, onClose }) => {
   const [copied, setCopied] = useState(false);
+  const [uiLocale] = useUiLocale();
+  const zt =
+    uiLocale === 'en'
+      ? {
+          title: 'Call Store via Zalo',
+          close: 'Close',
+          label: 'Zalo / Hotline',
+          copy: '📋 Copy Number',
+          copied: '✓ Copied',
+          openZalo: '📞 Open Zalo to Call ↗',
+          directCall: '📱 Call via Phone',
+          noPhone: 'This booth has not added a Zalo / Hotline number yet. You can leave a comment or ask in the chat box!',
+        }
+      : uiLocale === 'zh'
+        ? {
+            title: '通过 Zalo 联系商家',
+            close: '关闭',
+            label: 'Zalo / 热线电话',
+            copy: '📋 复制号码',
+            copied: '✓ 已复制',
+            openZalo: '📞 打开 Zalo 立即通话 ↗',
+            directCall: '📱 直接拨打电话',
+            noPhone: '该展位暂未填写 Zalo / 热线电话。您可以在评论区或聊天框直接提问！',
+          }
+        : {
+            title: 'Gọi Zalo cửa hàng',
+            close: 'Đóng',
+            label: 'Số Zalo / Hotline',
+            copy: '📋 Copy SĐT',
+            copied: '✓ Đã copy',
+            openZalo: '📞 Mở Zalo để gọi ngay ↗',
+            directCall: '📱 Gọi trực tiếp qua điện thoại',
+            noPhone: 'Gian hàng chưa cập nhật số Zalo / Hotline liên hệ. Bạn có thể để lại bình luận hoặc hỏi trực tiếp trên khung chat nhé!',
+          };
 
   useEffect(() => {
     if (!open) return;
@@ -119,13 +154,13 @@ export const ZaloCallModal: React.FC<{
               Z
             </span>
             <div>
-              <div style={{ fontSize: 15, fontWeight: 800 }}>Gọi Zalo cửa hàng</div>
+              <div style={{ fontSize: 15, fontWeight: 800 }}>{zt.title}</div>
               <div style={{ fontSize: 12, color: '#94a3b8' }}>{shopName}</div>
             </div>
           </div>
           <button
             type="button"
-            aria-label="Đóng"
+            aria-label={zt.close}
             onClick={(e) => {
               e.stopPropagation();
               onClose();
@@ -161,7 +196,7 @@ export const ZaloCallModal: React.FC<{
               }}
             >
               <div>
-                <div style={{ fontSize: 11, color: '#94a3b8' }}>Số Zalo / Hotline</div>
+                <div style={{ fontSize: 11, color: '#94a3b8' }}>{zt.label}</div>
                 <div style={{ fontSize: 16, fontWeight: 800, color: '#38bdf8' }}>{info.phoneDisplay}</div>
               </div>
               <button
@@ -178,7 +213,7 @@ export const ZaloCallModal: React.FC<{
                   cursor: 'pointer',
                 }}
               >
-                {copied ? '✓ Đã copy' : '📋 Copy SĐT'}
+                {copied ? zt.copied : zt.copy}
               </button>
             </div>
 
@@ -198,7 +233,7 @@ export const ZaloCallModal: React.FC<{
                 fontSize: 14,
               }}
             >
-              📞 Mở Zalo để gọi ngay ↗
+              {zt.openZalo}
             </a>
 
             {info.telUrl && (
@@ -216,7 +251,7 @@ export const ZaloCallModal: React.FC<{
                   fontSize: 13,
                 }}
               >
-                📱 Gọi trực tiếp qua điện thoại
+                {zt.directCall}
               </a>
             )}
           </div>
@@ -232,7 +267,7 @@ export const ZaloCallModal: React.FC<{
               lineHeight: 1.5,
             }}
           >
-            Gian hàng chưa cập nhật số Zalo / Hotline liên hệ. Bạn có thể để lại bình luận hoặc hỏi trực tiếp trên khung chat nhé!
+            {zt.noPhone}
           </div>
         )}
       </div>

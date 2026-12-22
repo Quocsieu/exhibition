@@ -58,6 +58,7 @@ import { API_BASE_URL } from '../../config/apiConfig';
 import { globalVoiceManager, useGlobalVoiceSnapshot, type LogicalVoiceId } from '../../services/globalVoiceManager';
 import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
 import { useUiLocale } from '../../services/uiLocaleManager';
+import { useTranslatedText } from '../../services/uiAutoTranslate';
 import type { Booth as LegacyBooth } from '../../types/expo';
 import type { NpcAnimationClipName } from '../../services/npcPresentationService';
 import {
@@ -238,7 +239,7 @@ function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId)
   return tex;
 }
 
-const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.62, 2.88);
+const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.84, 3.28);
 const HUMAN_MC_PILL_GEOM = new THREE.PlaneGeometry(1.22, 0.31);
 
 type McBgMode = 'arch' | 'transparent' | 'chroma' | 'segmented';
@@ -314,7 +315,7 @@ function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMater
     toneMapped: false,
     uniforms: {
       uMap: { value: initialMap },
-      uBrightness: { value: 0.42 },
+      uBrightness: { value: 0.39 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -407,10 +408,10 @@ function createFallbackMcTexture(): THREE.CanvasTexture {
 const MC_VOICE_OPEN_THRESHOLD = 0.055;
 const MC_VOICE_CLOSE_THRESHOLD = 0.032;
 const MC_SILENCE_HOLD_SEC = 0.12;
-const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.65;
+const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.04;
 const MC_TALK_RATE_MIN = 0.56;
 const MC_TALK_RATE_MAX = 0.78;
-const MC_TALK_RATE_FALLBACK = 0.64;
+const MC_TALK_RATE_FALLBACK = 0.68;
 
 let cachedMcBackdropShadowTex: THREE.CanvasTexture | null = null;
 function getMcBackdropShadowTexture(): THREE.CanvasTexture {
@@ -461,6 +462,7 @@ const HumanAiMc3D: React.FC<{
   onActivate: () => void;
 }> = React.memo(({ portraitUrl, talkingVideoUrl, lipSyncVideoUrl, isSpeaking, lookTargetLocalX = null, tintColor = '#ffffff', onActivate }) => {
   const voiceSnapshot = useGlobalVoiceSnapshot();
+  const [uiLocale] = useUiLocale();
   const [portraitTex, setPortraitTex] = useState<THREE.Texture | null>(null);
   const [mcBgMode, setMcBgMode] = useState<McBgMode>('arch');
   const portraitTexRef = useRef<THREE.Texture | null>(null);
@@ -680,8 +682,8 @@ const HumanAiMc3D: React.FC<{
       if (cMat.uniforms.uMap.value !== tex) {
         cMat.uniforms.uMap.value = tex;
       }
-      const isVideoTex = tex === videoTexRef.current || tex === videoCutoutTexRef.current;
-      cMat.uniforms.uBrightness.value = isVideoTex ? 0.37 : 0.42;
+      // Keep consistent natural brightness between portrait & talking video to prevent color jump on stop
+      cMat.uniforms.uBrightness.value = 0.39;
     }
   };
 
@@ -704,27 +706,29 @@ const HumanAiMc3D: React.FC<{
           ? THREE.MathUtils.clamp(lookTargetLocalX * 0.04, -0.09, 0.09)
           : 0;
       const lookAlpha = 1 - Math.exp(-3.8 * safeDelta);
+      const motionAlpha = 1 - Math.exp(-5.0 * safeDelta);
       mg.rotation.y = THREE.MathUtils.lerp(mg.rotation.y, targetRotY, lookAlpha);
       mg.position.x = THREE.MathUtils.lerp(mg.position.x, targetPosX, lookAlpha);
-      mg.rotation.z = sway * (speakingMotion ? 0.015 : 0.0085);
-      mg.position.y = 2.24 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.008 : breath * 0.003);
 
-      // Soft cross-fade/settle pulse on idle <-> talking transitions (~150ms)
-      if (speakingMotion !== lastTalkingActiveRef.current) {
-        lastTalkingActiveRef.current = speakingMotion;
-        transitionPulseRef.current = 0.86;
-      }
+      const targetRotZ = sway * (speakingMotion ? 0.014 : 0.008);
+      const targetPosY = 2.44 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.007 : breath * 0.003);
+      mg.rotation.z = THREE.MathUtils.lerp(mg.rotation.z, targetRotZ, motionAlpha);
+      mg.position.y = THREE.MathUtils.lerp(mg.position.y, targetPosY, motionAlpha);
+
+      // Keep opacity steady so stopping speech never causes a sudden flash/jerk
+      lastTalkingActiveRef.current = speakingMotion;
       transitionPulseRef.current = THREE.MathUtils.lerp(
         transitionPulseRef.current,
         1.0,
-        1 - Math.exp(-16 * safeDelta)
+        1 - Math.exp(-12 * safeDelta)
       );
       if (matRef.current) {
         matRef.current.opacity = transitionPulseRef.current;
       }
 
-      const breathScaleY = 1 + breath * (speakingMotion ? 0.011 : 0.0075);
-      mg.scale.set(1, breathScaleY, 1);
+      const targetScaleY = 1 + breath * (speakingMotion ? 0.010 : 0.007);
+      const nextScaleY = THREE.MathUtils.lerp(mg.scale.y, targetScaleY, motionAlpha);
+      mg.scale.set(1, nextScaleY, 1);
     }
 
     if (!matRef.current && !chromaMatRef.current) return;
@@ -735,12 +739,14 @@ const HumanAiMc3D: React.FC<{
       fallbackTex;
     const vid = videoElRef.current;
     const vTex = videoTexRef.current;
+    // Stay locked on the paused video frame once loaded so stopping/pausing NEVER shifts color or pose!
+    const steadyPausedTex = videoReadyRef.current && vTex ? vTex : idleTex;
 
     if (!isSpeaking || !vid || !vTex || !videoReadyRef.current) {
       if (vid && !vid.paused) {
         vid.pause();
       }
-      applyMcTexture(idleTex);
+      applyMcTexture(steadyPausedTex);
       return;
     }
 
@@ -771,7 +777,7 @@ const HumanAiMc3D: React.FC<{
       if (!vid.paused) {
         vid.pause();
       }
-      applyMcTexture(idleTex);
+      applyMcTexture(steadyPausedTex);
       return;
     }
 
@@ -795,11 +801,14 @@ const HumanAiMc3D: React.FC<{
         }
       }
 
+      const localeLipSpeedMult = uiLocale === 'en' ? 2.10 : uiLocale === 'zh' ? 1.72 : 1.22;
+
       if (voiceActiveRef.current) {
-        const targetRate = Math.max(
+        const baseTargetRate = Math.max(
           MC_TALK_RATE_MIN,
           Math.min(MC_TALK_RATE_MAX, MC_TALK_RATE_MIN + Math.min(1, amp * 1.25) * (MC_TALK_RATE_MAX - MC_TALK_RATE_MIN))
         );
+        const targetRate = Math.min(2.2, baseTargetRate * localeLipSpeedMult);
         if (Math.abs(vid.playbackRate - targetRate) > 0.03) {
           vid.playbackRate = targetRate;
         }
@@ -811,16 +820,16 @@ const HumanAiMc3D: React.FC<{
         if (!vid.paused) {
           vid.pause();
         }
-        applyMcTexture(idleTex);
+        applyMcTexture(steadyPausedTex);
       }
     } else {
-      // During brief gaps between clips, keep mouth closed (portrait).
-      // Only fall back to continuous talking video if Web Audio stays inactive
-      // (e.g. muted audio, HTMLAudioElement fallback, or browser WebSpeech).
+      // Fall back to talking video almost immediately when audio runs via HTMLAudioElement (EN/ZH/KO/TH)
+      const localeLipSpeedMult = uiLocale === 'en' ? 2.10 : uiLocale === 'zh' ? 1.72 : 1.22;
       noWebAudioTimerRef.current += delta;
       if (noWebAudioTimerRef.current >= MC_NO_WEBAUDIO_FALLBACK_SEC) {
-        if (Math.abs(vid.playbackRate - MC_TALK_RATE_FALLBACK) > 0.03) {
-          vid.playbackRate = MC_TALK_RATE_FALLBACK;
+        const fallbackRate = Math.min(2.2, MC_TALK_RATE_FALLBACK * localeLipSpeedMult);
+        if (Math.abs(vid.playbackRate - fallbackRate) > 0.03) {
+          vid.playbackRate = fallbackRate;
         }
         if (vid.paused) {
           vid.play().catch(() => {});
@@ -830,7 +839,7 @@ const HumanAiMc3D: React.FC<{
         if (!vid.paused) {
           vid.pause();
         }
-        applyMcTexture(idleTex);
+        applyMcTexture(steadyPausedTex);
       }
     }
   });
@@ -858,13 +867,12 @@ const HumanAiMc3D: React.FC<{
     };
   }, [chromaShaderMat, fallbackTex]);
 
-  const [uiLocale] = useUiLocale();
   return (
     <group>
       {/* Human AI MC Presenter behind the red-cloth table (auto cutout + breathing + look-at + backdrop shadow) */}
       <group
         ref={mcMotionGroupRef}
-        position={[0, 2.24, -0.84]}
+        position={[0, 2.44, -0.84]}
         onClick={(e) => {
           e.stopPropagation();
           onActivate();
@@ -952,24 +960,96 @@ function createZoneBannerTexture(code: string, displayName: string): THREE.Canva
   ctx.textBaseline = 'middle';
   ctx.fillText(code, 56, 64);
   ctx.textAlign = 'left';
-  ctx.font = 'bold 34px system-ui, sans-serif';
-  const label = displayName.length > 20 ? `${displayName.slice(0, 19)}…` : displayName;
+  let fontSize = 34;
+  const maxW = 356;
+  const raw = (displayName || '').trim();
+  ctx.font = `bold ${fontSize}px system-ui, sans-serif`;
+  while (fontSize > 22 && ctx.measureText(raw).width > maxW) {
+    fontSize -= 2;
+    ctx.font = `bold ${fontSize}px system-ui, sans-serif`;
+  }
+  let label = raw;
+  if (ctx.measureText(label).width > maxW) {
+    while (label.length > 4 && ctx.measureText(`${label}…`).width > maxW) {
+      label = label.slice(0, -1).trimEnd();
+    }
+    label = `${label}…`;
+  }
   ctx.fillText(label, 134, 64);
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 2;
+  tex.needsUpdate = true;
   return tex;
 }
 
+const ZONE_BANNER_BACK_GEOM = new THREE.BoxGeometry(5.44, 1.39, 0.04);
+const ZONE_BANNER_FACE_GEOM = new THREE.PlaneGeometry(5.4, 1.35);
+const ZONE_BANNER_BACK_MAT = new THREE.MeshBasicMaterial({ color: '#0f172a', toneMapped: false });
+
+const ZONE_NAME_I18N: Record<string, { en: string; zh: string }> = {
+  'khu nông nghiệp': { en: 'Agriculture Zone', zh: '农业区' },
+  'nông nghiệp': { en: 'Agriculture', zh: '农业' },
+  'khu thực phẩm & đồ uống': { en: 'Food & Beverage Zone', zh: '食品饮料区' },
+  'thực phẩm & đồ uống': { en: 'Food & Beverage', zh: '食品饮料' },
+  'khu thủ công mỹ nghệ': { en: 'Handicrafts Zone', zh: '手工艺品区' },
+  'thủ công mỹ nghệ': { en: 'Handicrafts', zh: '手工艺品' },
+  'khu đặc sản vùng miền': { en: 'Regional Specialties Zone', zh: '地方特产区' },
+  'đặc sản vùng miền': { en: 'Regional Specialties', zh: '地方特产' },
+  'khu thương mại điện tử': { en: 'E-Commerce Zone', zh: '电商展区' },
+  'thương mại điện tử': { en: 'E-Commerce', zh: '电商' },
+  'khu công nghệ': { en: 'Technology Zone', zh: '科技展区' },
+  'công nghệ': { en: 'Technology', zh: '科技' },
+  'khu thời trang': { en: 'Fashion Zone', zh: '时尚展区' },
+  'thời trang': { en: 'Fashion', zh: '时尚' },
+  'khu sức khỏe & làm đẹp': { en: 'Health & Beauty Zone', zh: '健康美容区' },
+  'sức khỏe & làm đẹp': { en: 'Health & Beauty', zh: '健康美容' },
+  'khu gia dụng': { en: 'Home & Living Zone', zh: '家居生活区' },
+  'gia dụng': { en: 'Home & Living', zh: '家居生活' },
+  'khu ocop': { en: 'OCOP Zone', zh: '一乡一品区' },
+  'khu du lịch': { en: 'Tourism Zone', zh: '旅游展区' },
+  'du lịch': { en: 'Tourism', zh: '旅游' },
+  'khu giáo dục': { en: 'Education Zone', zh: '教育展区' },
+  'giáo dục': { en: 'Education', zh: '教育' },
+  'khu năng lượng': { en: 'Energy Zone', zh: '能源展区' },
+  'khu xanh': { en: 'Green Zone', zh: '绿色展区' },
+};
+
+function translateZoneNameFast(displayName: string, locale: string): string {
+  if (locale === 'vi') return displayName;
+  const key = displayName.trim().toLowerCase();
+  const hit = ZONE_NAME_I18N[key];
+  if (hit) return locale === 'zh' ? hit.zh : hit.en;
+  // Also match without leading "Khu "
+  const stripped = key.replace(/^khu\s+/i, '');
+  const hit2 = ZONE_NAME_I18N[stripped];
+  if (hit2) return locale === 'zh' ? `${hit2.zh}区` : `${hit2.en} Zone`;
+  return '';
+}
+
 const ZoneBanner: React.FC<{ zone: V28ZoneRecord }> = React.memo(({ zone }) => {
-  const tex = useMemo(() => createZoneBannerTexture(zone.code, zone.displayName), [zone.code, zone.displayName]);
+  const [uiLocale] = useUiLocale();
+  const fastName = translateZoneNameFast(zone.displayName, uiLocale);
+  const autoTranslated = useTranslatedText(fastName ? '' : zone.displayName, uiLocale);
+  const finalLabel =
+    uiLocale === 'vi' ? zone.displayName : fastName || autoTranslated || zone.displayName;
+  const tex = useMemo(
+    () => createZoneBannerTexture(zone.code, finalLabel),
+    [zone.code, finalLabel]
+  );
   useEffect(() => () => tex.dispose(), [tex]);
   const cx = (zone.bounds.minX + zone.bounds.maxX) / 2;
   const cz = (zone.bounds.minZ + zone.bounds.maxZ) / 2;
+  const matKey = `${zone.id}:${uiLocale}:${finalLabel}`;
   return (
     <group position={[cx, 6.2, cz]}>
-      <mesh>
-        <planeGeometry args={[5.4, 1.35]} />
-        <meshBasicMaterial map={tex} side={THREE.DoubleSide} toneMapped={false} />
+      {/* Thin backing slab so both front and back faces read forward without mirroring */}
+      <mesh geometry={ZONE_BANNER_BACK_GEOM} material={ZONE_BANNER_BACK_MAT} />
+      <mesh position={[0, 0, 0.025]} geometry={ZONE_BANNER_FACE_GEOM}>
+        <meshBasicMaterial key={`f:${matKey}`} map={tex} toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0, -0.025]} rotation={[0, Math.PI, 0]} geometry={ZONE_BANNER_FACE_GEOM}>
+        <meshBasicMaterial key={`b:${matKey}`} map={tex} toneMapped={false} />
       </mesh>
     </group>
   );
@@ -1889,7 +1969,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         }}
       >
         <planeGeometry args={[world.hallWidth, world.hallDepth]} />
-        {world.environmentTheme === 'nha_trang_beach' ? (
+        {world.environmentTheme === 'nha_trang_beach' || world.environmentTheme === 'countryside_village' ? (
           <meshStandardMaterial color={envLighting.floorTint} roughness={0.94} metalness={0.0} />
         ) : (
           <meshStandardMaterial
@@ -1947,6 +2027,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             key={booth.boothId}
             booth={effectiveBooth}
             lodTier={boothLodMap ? (boothLodMap[booth.boothId] ?? 0) : 0}
+            lowDetail={graphicsProfile.resolvedTier === 'performance'}
             isFocused={focusedBooth?.boothId === booth.boothId}
             isVisited={Boolean(visitedBoothIds?.has(booth.boothId))}
             isFavorite={Boolean(favoriteBoothIds?.has(booth.boothId))}

@@ -5,6 +5,8 @@ import type {
   V28Product,
 } from '../../services/v28Api';
 import type { V28PlayerState } from '../../scene/v28/DynamicExhibitionScene';
+import { useUiLocale } from '../../services/uiLocaleManager';
+import { useTranslatedText } from '../../services/uiAutoTranslate';
 import {
   buildNearbyDiscoveryIndex,
   findNearbyBooths,
@@ -51,6 +53,37 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
   onGuideToBooth,
   onSelectProduct,
 }) => {
+  const [uiLocale] = useUiLocale();
+  const nt = useMemo(() => {
+    if (uiLocale === 'en') {
+      return {
+        visited: '✓ Visited',
+        goTo: 'Go here',
+        nearbyTitle: 'Nearby Booths',
+        maxHint: 'Up to 3 closest booths',
+        collapse: 'Collapse ▾',
+        zonePrefix: 'Zone',
+      };
+    }
+    if (uiLocale === 'zh') {
+      return {
+        visited: '✓ 已浏览',
+        goTo: '前往',
+        nearbyTitle: '附近展位',
+        maxHint: '最多显示最近的 3 个展位',
+        collapse: '收起 ▾',
+        zonePrefix: '展区',
+      };
+    }
+    return {
+      visited: '✓ Đã xem qua',
+      goTo: 'Đi tới',
+      nearbyTitle: 'Gian hàng gần bạn',
+      maxHint: 'Tối đa 3 gian hàng gần vị trí của bạn',
+      collapse: 'Thu gọn ▾',
+      zonePrefix: 'Khu',
+    };
+  }, [uiLocale]);
   const index = useMemo(() => buildNearbyDiscoveryIndex(world), [world]);
   const [matches, setMatches] = useState<NearbyBoothMatch[]>([]);
   // H1: Default collapsed on BOTH Desktop and Mobile to maximize 3D viewport
@@ -126,8 +159,12 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
     (dismissedState.key === currentTopKey ||
       Math.hypot(playerPos.x - dismissedState.x, playerPos.z - dismissedState.z) < NEARBY_DISMISS_REOPEN_MOVE_M);
 
+  const closest = matches[0] || null;
+  const rawShortTitle = closest ? closest.booth.companyName || closest.booth.boothName : '';
+  const translatedShortTitle = useTranslatedText(rawShortTitle, uiLocale);
+
   // True dismissal: completely hides the notification until visitor walks to a new booth cluster
-  if (suppressed || matches.length === 0 || isDismissed) {
+  if (suppressed || !closest || isDismissed) {
     return null;
   }
 
@@ -136,9 +173,8 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
     setExpanded(false);
   };
 
-  const closest = matches[0];
   const isClosestVisited = Boolean(visitedBoothIds?.has(closest.booth.boothId));
-  const shortTitle = closest.booth.companyName || closest.booth.boothName;
+  const shortTitle = translatedShortTitle || rawShortTitle;
   const bottomOffset = isMobileUi ? 'max(10px, env(safe-area-inset-bottom, 10px))' : 14;
   const leftOffset = isMobileUi ? 'max(10px, env(safe-area-inset-left, 10px))' : 16;
 
@@ -253,7 +289,7 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
                 color: '#a7f3d0',
               }}
             >
-              ✓ Đã xem qua
+              {nt.visited}
             </span>
           </div>
         )}
@@ -279,7 +315,7 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            Đi tới
+            {nt.goTo}
           </button>
           <button
             type="button"
@@ -349,10 +385,10 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
         <div style={{ minWidth: 0 }}>
           <strong style={{ fontSize: 13, color: '#0f172a', display: 'block' }}>
-            📍 Gian hàng gần bạn ({matches.length})
+            📍 {nt.nearbyTitle} ({matches.length})
           </strong>
           <span style={{ fontSize: 10.5, color: '#64748b' }}>
-            Tối đa 3 gian hàng gần vị trí của bạn
+            {nt.maxHint}
           </span>
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 4, flexShrink: 0 }}>
@@ -374,7 +410,7 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
               cursor: 'pointer',
             }}
           >
-            Thu gọn ▾
+            {nt.collapse}
           </button>
           <button
             type="button"
@@ -444,6 +480,8 @@ const NearbyBoothCard: React.FC<NearbyBoothCardProps> = ({
   onSelectProduct,
 }) => {
   const { booth, boothNumber, approachDistanceM, products } = match;
+  const [cardLocale] = useUiLocale();
+  const zonePrefixLabel = cardLocale === 'en' ? 'Zone' : cardLocale === 'zh' ? '展区' : 'Khu';
   const visibleProducts = products.slice(0, 2);
 
   return (
@@ -476,7 +514,7 @@ const NearbyBoothCard: React.FC<NearbyBoothCardProps> = ({
               #{boothNumber}
             </span>
             <span style={{ fontSize: 11, fontWeight: 700, color: '#0369a1' }}>
-              Khu {booth.zoneCode}
+              {zonePrefixLabel} {booth.zoneCode}
             </span>
             <span style={{ fontSize: 10.5, color: '#64748b' }}>
               ~{Math.round(approachDistanceM)}m
@@ -494,7 +532,7 @@ const NearbyBoothCard: React.FC<NearbyBoothCardProps> = ({
                   color: '#047857',
                 }}
               >
-                ✓ Đã xem qua
+                {cardLocale === 'en' ? '✓ Visited' : cardLocale === 'zh' ? '✓ 已浏览' : '✓ Đã xem qua'}
               </span>
             )}
           </div>
@@ -531,7 +569,7 @@ const NearbyBoothCard: React.FC<NearbyBoothCardProps> = ({
               whiteSpace: 'nowrap',
             }}
           >
-            Đi tới →
+            {cardLocale === 'en' ? 'Go here' : cardLocale === 'zh' ? '前往' : 'Đi tới'} →
           </button>
         </div>
       </div>

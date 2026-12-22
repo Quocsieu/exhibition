@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import * as THREE from 'three';
 import type { V28ExhibitionVersionDetail } from '../../services/v28Api';
+import { useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
 
 export interface YouthArchPlacementSpec {
   x: number;
@@ -61,7 +62,13 @@ export function computeYouthArchPlacement(
 export const OFFICIAL_ARCH_TITLE = 'CON ĐƯỜNG NÔNG SẢN';
 export const OFFICIAL_ARCH_SUBTITLE = 'TRIỂN LÃM 3D THANH NIÊN KHỞI NGHIỆP';
 
-function createArchSignageTexture(_exhibitionName: string): THREE.CanvasTexture {
+const ARCH_TEXT_BY_LOCALE: Record<UiLocale, { title: string; subtitle: string; titleFont: number }> = {
+  vi: { title: OFFICIAL_ARCH_TITLE, subtitle: OFFICIAL_ARCH_SUBTITLE, titleFont: 94 },
+  en: { title: 'AGRICULTURAL ROAD', subtitle: '3D YOUTH STARTUP EXHIBITION', titleFont: 90 },
+  zh: { title: '农产品大道', subtitle: '青年创业 3D 展览', titleFont: 102 },
+};
+
+function createArchSignageTexture(_exhibitionName: string, locale: UiLocale = 'vi'): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
   canvas.width = 1536;
   canvas.height = 320;
@@ -120,15 +127,16 @@ function createArchSignageTexture(_exhibitionName: string): THREE.CanvasTexture 
     ctx.shadowColor = 'rgba(15, 23, 42, 0.45)';
     ctx.shadowBlur = 14;
     ctx.shadowOffsetY = 4;
+    const archText = ARCH_TEXT_BY_LOCALE[locale] || ARCH_TEXT_BY_LOCALE.vi;
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 94px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
-    ctx.fillText(OFFICIAL_ARCH_TITLE, 768, 134);
+    ctx.font = `800 ${archText.titleFont}px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif`;
+    ctx.fillText(archText.title, 768, 134);
 
     // Refined gold-white subtitle ribbon
     ctx.shadowBlur = 6;
     ctx.fillStyle = '#fef08a';
     ctx.font = '700 32px "Segoe UI", system-ui, -apple-system, Roboto, sans-serif';
-    ctx.fillText(OFFICIAL_ARCH_SUBTITLE, 768, 236);
+    ctx.fillText(archText.subtitle, 768, 236);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -300,10 +308,11 @@ const HARVEST_GOLD_MAT = new THREE.MeshStandardMaterial({
  */
 export const YouthEntranceArch3D: React.FC<YouthEntranceArch3DProps> = React.memo(
   ({ world, leftLogoUrl = null, rightLogoUrl = null }) => {
+    const [uiLocale] = useUiLocale();
     const spec = useMemo(() => computeYouthArchPlacement(world), [world]);
     const signageTex = useMemo(
-      () => createArchSignageTexture(world.exhibitionName),
-      [world.exhibitionName]
+      () => createArchSignageTexture(world.exhibitionName, uiLocale),
+      [world.exhibitionName, uiLocale]
     );
 
     useEffect(() => () => signageTex.dispose(), [signageTex]);

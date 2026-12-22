@@ -7,6 +7,7 @@ import type {
 } from '../../services/v28Api';
 import type { V28PlayerState } from '../../scene/v28/DynamicExhibitionScene';
 import type { GuidedRouteResult } from '../../services/v28NavigationEngine';
+import { useUiLocale } from '../../services/uiLocaleManager';
 import {
   getBoothMapFootprint,
   worldBoundsToLandscapeRect,
@@ -211,7 +212,8 @@ export interface WorldMinimapTopRightProps {
 export const WorldMinimapTopRight: React.FC<WorldMinimapTopRightProps> = React.memo(
   ({ world, playerPos, visitedBoothIds, guidedRoute, isMobileUi, highlight = false, onOpenFullMap }) => {
     const viewBox = useMemo(() => computeMinimapViewBox(world.hallBounds, 8), [world.hallBounds]);
-    const visitedCount = visitedBoothIds?.size ?? 0;
+    const [, t] = useUiLocale();
+  const visitedCount = visitedBoothIds?.size ?? 0;
 
     // Dynamic avatar coordinates & heading angle in landscape SVG space
     const avatarPt = worldToLandscapeMapPoint(playerPos.x, playerPos.z);
@@ -350,7 +352,7 @@ export const WorldMinimapTopRight: React.FC<WorldMinimapTopRightProps> = React.m
             pointerEvents: 'none',
           }}
         >
-          {isMobileUi ? '2D ↗' : `Bản đồ · ${Math.min(world.booths.length, visitedCount)}/${world.booths.length}`}
+          {isMobileUi ? '2D ↗' : `${t.mapLabel} · ${Math.min(world.booths.length, visitedCount)}/${world.booths.length}`}
         </span>
       </button>
     );
