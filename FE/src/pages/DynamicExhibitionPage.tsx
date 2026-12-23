@@ -1561,6 +1561,50 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     [npcSession, stopForeignAudio, playForeignAudioUrl]
   );
 
+  const [autoSpeakProduct, setAutoSpeakProduct] = useState<boolean>(() => {
+    try {
+      return window.localStorage.getItem('v28_auto_speak_product') !== '0';
+    } catch {
+      return true;
+    }
+  });
+
+  const handleToggleAutoSpeakProduct = useCallback(() => {
+    setAutoSpeakProduct((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem('v28_auto_speak_product', next ? '1' : '0');
+      } catch {
+        // ignore storage errors
+      }
+      if (!next) {
+        stopForeignAudio();
+        npcSession.stopPlaybackOnly();
+      } else if (selectedProduct) {
+        void import('../services/npcWebAudioPlayer').then(({ npcWebAudioPlayer }) => {
+          npcWebAudioPlayer.unlockFromUserGesture();
+        });
+        if (uiLocale === 'en' || uiLocale === 'zh') {
+          playForeignProduct(
+            selectedProduct.booth,
+            selectedProduct.product,
+            selectedProduct.slotId,
+            uiLocale
+          );
+        } else {
+          stopForeignAudio();
+          npcSession.startProductConsultation(
+            selectedProduct.booth,
+            selectedProduct.product,
+            selectedProduct.slotId,
+            { forceReplay: true }
+          );
+        }
+      }
+      return next;
+    });
+  }, [npcSession, selectedProduct, uiLocale, stopForeignAudio, playForeignProduct]);
+
   const handleSelectProduct = useCallback(
     (booth: V28BoothPlacementView, product: V28Product, slotId: string) => {
       if (cameraMode === 'overview' || cameraMode === 'explore') {
@@ -1572,6 +1616,11 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       setNpcChatOpen(false);
       setChatAnimState('idle');
       setCameraMode('focus');
+      if (!autoSpeakProduct) {
+        stopForeignAudio();
+        npcSession.stopPlaybackOnly();
+        return;
+      }
       if (uiLocale === 'en' || uiLocale === 'zh') {
         playForeignProduct(booth, product, slotId, uiLocale);
       } else {
@@ -1579,7 +1628,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         npcSession.startProductConsultation(booth, product, slotId);
       }
     },
-    [cameraMode, npcSession, moveAvatarToBoothIfFar, uiLocale, stopForeignAudio, playForeignProduct]
+    [cameraMode, npcSession, moveAvatarToBoothIfFar, uiLocale, stopForeignAudio, playForeignProduct, autoSpeakProduct]
   );
 
   // Sync 3D booth AI Live voice when user switches VI / EN / 中文 (identical flow across all languages)
@@ -1588,6 +1637,11 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     prevUiLocaleRef.current = uiLocale;
 
     if (cameraMode !== 'focus' || !focusedBooth) {
+      stopForeignAudio();
+      return;
+    }
+
+    if (selectedProduct && !autoSpeakProduct) {
       stopForeignAudio();
       return;
     }
@@ -1901,7 +1955,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         }}
       >
         <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.01em' }}>
-          Đang tải Grand Expo World V28...
+          Đang tải Triển Lãm 3D...
         </div>
         <div style={{ fontSize: 13, color: '#bae6fd' }}>
           Đang chuẩn bị không gian triển lãm 3D 100 gian hàng
@@ -2118,6 +2172,8 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
           setChatAnimState('idle');
         }}
         onToggleNpcMute={npcSession.toggleMute}
+        autoSpeakProduct={autoSpeakProduct}
+        onToggleAutoSpeakProduct={handleToggleAutoSpeakProduct}
         onReplayProductConsultation={() => {
           if (selectedProduct) {
             npcSession.startProductConsultation(

@@ -68,6 +68,7 @@ const SIGN_BACK_GEOM = (() => {
 
 const SIGN_FAV_SIZE = 0.34;
 const SIGN_FAV_OFFSET_X = SIGN_WIDTH / 2 + SIGN_FAV_SIZE / 2 + 0.06;
+const SIGN_SHARE_OFFSET_X = SIGN_FAV_OFFSET_X + SIGN_FAV_SIZE + 0.06;
 const SIGN_FAV_PLANE_GEOM = new THREE.PlaneGeometry(SIGN_FAV_SIZE, SIGN_FAV_SIZE);
 const SIGN_FAV_BACK_GEOM = (() => {
   const pad = 0.022;
@@ -1197,6 +1198,100 @@ function getSignFavoriteTexture(isFavorite: boolean, hovered: boolean): THREE.Ca
   return tex;
 }
 
+const signShareTextureCache = new Map<string, THREE.CanvasTexture>();
+function getSignShareTexture(copied: boolean, hovered: boolean): THREE.CanvasTexture {
+  const key = `${copied ? 1 : 0}_${hovered ? 1 : 0}`;
+  const hit = signShareTextureCache.get(key);
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 160;
+  canvas.height = 160;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const w = canvas.width;
+    const h = canvas.height;
+    const cx = w / 2;
+    const cy = h / 2;
+    const radius = w / 2 - 5;
+    ctx.clearRect(0, 0, w, h);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.clip();
+
+    const bg = ctx.createLinearGradient(0, 0, w, h);
+    if (copied) {
+      bg.addColorStop(0, '#10b981');
+      bg.addColorStop(1, '#047857');
+    } else {
+      bg.addColorStop(0, hovered ? '#0369a1' : '#0f172a');
+      bg.addColorStop(1, hovered ? '#0284c7' : '#0f2942');
+    }
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, w, h);
+    ctx.restore();
+
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 1, 0, Math.PI * 2);
+    ctx.strokeStyle = copied
+      ? 'rgba(209, 250, 229, 0.9)'
+      : hovered
+        ? 'rgba(125, 211, 252, 0.95)'
+        : 'rgba(45, 212, 191, 0.65)';
+    ctx.lineWidth = 4.5;
+    ctx.stroke();
+
+    ctx.save();
+    ctx.strokeStyle = '#f8fafc';
+    ctx.fillStyle = '#f8fafc';
+    ctx.lineWidth = 8.5;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    if (copied) {
+      // Crisp checkmark when link copied
+      ctx.beginPath();
+      ctx.moveTo(cx - 26, cy + 2);
+      ctx.lineTo(cx - 7, cy + 21);
+      ctx.lineTo(cx + 28, cy - 18);
+      ctx.stroke();
+    } else {
+      // Crisp 3-node share icon
+      const lx = cx - 22;
+      const ly = cy;
+      const rx = cx + 22;
+      const ty = cy - 22;
+      const by = cy + 22;
+
+      ctx.beginPath();
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(rx, ty);
+      ctx.moveTo(lx, ly);
+      ctx.lineTo(rx, by);
+      ctx.stroke();
+
+      for (const [px, py] of [
+        [lx, ly],
+        [rx, ty],
+        [rx, by],
+      ]) {
+        ctx.beginPath();
+        ctx.arc(px, py, 11, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  signShareTextureCache.set(key, tex);
+  return tex;
+}
+
 const highlightTagTexCache = new Map<string, THREE.CanvasTexture>();
 function getHighlightTagTexture(locale: UiLocale = 'vi'): THREE.CanvasTexture {
   const strings = getUiStrings(locale);
@@ -1886,6 +1981,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     onOpenLiveRoom,
   }) => {
     const [favHovered, setFavHovered] = useState(false);
+    const [shareHovered, setShareHovered] = useState(false);
+    const [shareCopied, setShareCopied] = useState(false);
     const [modelGroup, setModelGroup] = useState<THREE.Group | null>(() => {
       const cached = getCachedArchetypePrototype(booth.archetypeId);
       return cached ? cloneArchetypeShared(cached) : null;
@@ -1947,6 +2044,38 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       if (lodTier === 2) return null;
       return getSignFavoriteTexture(isFavorite, favHovered);
     }, [isFavorite, favHovered, lodTier]);
+
+    const shareTexture = useMemo(() => {
+      if (lodTier === 2) return null;
+      return getSignShareTexture(shareCopied, shareHovered);
+    }, [shareCopied, shareHovered, lodTier]);
+
+    const handleShareBoothClick = async () => {
+      const shareUrl = `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}`;
+      const shareTitle = booth.companyName || booth.boothName || 'Triển Lãm 3D';
+      try {
+        if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+          await navigator.share({ title: shareTitle, url: shareUrl });
+          return;
+        }
+        if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(shareUrl);
+        } else {
+          const textarea = document.createElement('textarea');
+          textarea.value = shareUrl;
+          textarea.style.position = 'fixed';
+          textarea.style.opacity = '0';
+          document.body.appendChild(textarea);
+          textarea.select();
+          document.execCommand('copy');
+          document.body.removeChild(textarea);
+        }
+        setShareCopied(true);
+        window.setTimeout(() => setShareCopied(false), 2000);
+      } catch {
+        // ignore user cancel / share errors
+      }
+    };
 
     const livePlatform = booth.liveConfig?.livePlatform || 'off';
     const liveStatus = booth.liveConfig?.liveStatus || 'off';
@@ -2080,6 +2209,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
     const signY = signTheme.signY * instanceScale;
     const favScale = favHovered ? 1.1 : 1;
+    const shareScale = shareHovered ? 1.1 : 1;
 
     // Incremental 2->4->6 slot mount over 2 rAFs when entering lodTier 0 to avoid 6x CanvasTexture spike in 1 frame
     const [visibleSlotCap, setVisibleSlotCap] = useState<number>(() => (lodTier === 0 ? 2 : 0));
@@ -2159,6 +2289,39 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
                 </mesh>
                 <mesh position={[0, 0, -0.026]} rotation={[0, Math.PI, 0]} geometry={SIGN_FAV_PLANE_GEOM}>
                   <meshBasicMaterial map={favTexture} transparent alphaTest={0.05} toneMapped={false} />
+                </mesh>
+              </group>
+            )}
+
+            {shareTexture && (
+              <group
+                name={`booth-sign-share-${booth.boothId}`}
+                position={[SIGN_SHARE_OFFSET_X, 0, 0]}
+                scale={[shareScale, shareScale, shareScale]}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  void handleShareBoothClick();
+                }}
+                onPointerOver={(e) => {
+                  e.stopPropagation();
+                  setShareHovered(true);
+                  document.body.style.cursor = 'pointer';
+                }}
+                onPointerOut={(e) => {
+                  e.stopPropagation();
+                  setShareHovered(false);
+                  document.body.style.cursor = 'auto';
+                }}
+              >
+                <mesh
+                  geometry={SIGN_FAV_BACK_GEOM}
+                  material={SIGN_BACK_MAT}
+                />
+                <mesh position={[0, 0, 0.026]} geometry={SIGN_FAV_PLANE_GEOM}>
+                  <meshBasicMaterial map={shareTexture} transparent alphaTest={0.05} toneMapped={false} />
+                </mesh>
+                <mesh position={[0, 0, -0.026]} rotation={[0, Math.PI, 0]} geometry={SIGN_FAV_PLANE_GEOM}>
+                  <meshBasicMaterial map={shareTexture} transparent alphaTest={0.05} toneMapped={false} />
                 </mesh>
               </group>
             )}

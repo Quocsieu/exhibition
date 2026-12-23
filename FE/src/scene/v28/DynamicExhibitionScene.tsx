@@ -405,13 +405,14 @@ function createFallbackMcTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const MC_VOICE_OPEN_THRESHOLD = 0.055;
-const MC_VOICE_CLOSE_THRESHOLD = 0.032;
-const MC_SILENCE_HOLD_SEC = 0.12;
+const MC_VOICE_OPEN_THRESHOLD = 0.038;
+const MC_VOICE_CLOSE_THRESHOLD = 0.022;
+const MC_SILENCE_HOLD_SEC = 0.11;
 const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.04;
-const MC_TALK_RATE_MIN = 0.56;
-const MC_TALK_RATE_MAX = 0.78;
-const MC_TALK_RATE_FALLBACK = 0.68;
+const MC_MOUTH_LEAD_IN_SEC = 0.36;
+const MC_TALK_RATE_MIN = 0.72;
+const MC_TALK_RATE_MAX = 1.14;
+const MC_TALK_RATE_FALLBACK = 0.92;
 
 let cachedMcBackdropShadowTex: THREE.CanvasTexture | null = null;
 function getMcBackdropShadowTexture(): THREE.CanvasTexture {
@@ -592,6 +593,13 @@ const HumanAiMc3D: React.FC<{
 
     const markReady = () => {
       if (!cancelled) {
+        if (!exactMode && Number.isFinite(vid.duration) && vid.duration > MC_MOUTH_LEAD_IN_SEC + 0.5) {
+          try {
+            vid.currentTime = MC_MOUTH_LEAD_IN_SEC;
+          } catch {
+            // ignore seek error
+          }
+        }
         videoReadyRef.current = true;
       }
     };
@@ -691,27 +699,37 @@ const HumanAiMc3D: React.FC<{
     const elapsed = clock.getElapsedTime();
     const safeDelta = Math.min(Math.max(rawDelta, 0.001), 0.1);
 
-    // Group 1 Naturalism: Idle breathing, subtle sway, smooth product look-at & soft switch settle
+    // Group 1 Naturalism: Voice-reactive emphasis, layered organic sway/breath & product look-at
     const mg = mcMotionGroupRef.current;
     if (mg) {
       const speakingMotion = isSpeaking && voiceActiveRef.current;
-      const breath = Math.sin(elapsed * 1.9);
-      const sway = Math.sin(elapsed * 1.15);
+      const liveAmp = speakingMotion ? THREE.MathUtils.clamp(smoothedAmpRef.current, 0, 1) : 0;
+      const ampEnergy = Math.min(1, liveAmp * 1.8);
+      const breath = Math.sin(elapsed * 1.9) * 0.75 + Math.sin(elapsed * 0.83 + 0.6) * 0.25;
+      const sway = Math.sin(elapsed * 1.15) * 0.7 + Math.sin(elapsed * 0.47 + 1.3) * 0.3;
+      const microTilt = Math.sin(elapsed * 2.7 + 0.4) * ampEnergy;
       const targetRotY =
         speakingMotion && lookTargetLocalX !== null
-          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.075, -0.14, 0.14)
-          : 0;
+          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.14, -0.26, 0.26)
+          : sway * 0.04;
       const targetPosX =
         speakingMotion && lookTargetLocalX !== null
-          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.04, -0.09, 0.09)
-          : 0;
-      const lookAlpha = 1 - Math.exp(-3.8 * safeDelta);
-      const motionAlpha = 1 - Math.exp(-5.0 * safeDelta);
+          ? THREE.MathUtils.clamp(lookTargetLocalX * 0.08, -0.16, 0.16)
+          : sway * 0.015;
+      const lookAlpha = 1 - Math.exp(-4.6 * safeDelta);
+      const motionAlpha = 1 - Math.exp(-6.5 * safeDelta);
       mg.rotation.y = THREE.MathUtils.lerp(mg.rotation.y, targetRotY, lookAlpha);
       mg.position.x = THREE.MathUtils.lerp(mg.position.x, targetPosX, lookAlpha);
 
-      const targetRotZ = sway * (speakingMotion ? 0.014 : 0.008);
-      const targetPosY = 2.44 + (speakingMotion ? Math.sin(elapsed * 3.1) * 0.007 : breath * 0.003);
+      const targetRotX = speakingMotion ? -0.03 * ampEnergy + Math.sin(elapsed * 3.4) * 0.02 * ampEnergy : 0;
+      const targetRotZ =
+        sway * (speakingMotion ? 0.042 : 0.018) + microTilt * 0.03;
+      const targetPosY =
+        2.44 +
+        (speakingMotion
+          ? Math.sin(elapsed * 2.8) * 0.014 + ampEnergy * 0.03
+          : breath * 0.01);
+      mg.rotation.x = THREE.MathUtils.lerp(mg.rotation.x, targetRotX, motionAlpha);
       mg.rotation.z = THREE.MathUtils.lerp(mg.rotation.z, targetRotZ, motionAlpha);
       mg.position.y = THREE.MathUtils.lerp(mg.position.y, targetPosY, motionAlpha);
 
@@ -726,7 +744,7 @@ const HumanAiMc3D: React.FC<{
         matRef.current.opacity = transitionPulseRef.current;
       }
 
-      const targetScaleY = 1 + breath * (speakingMotion ? 0.010 : 0.007);
+      const targetScaleY = 1 + breath * (speakingMotion ? 0.022 : 0.014) + ampEnergy * 0.02;
       const nextScaleY = THREE.MathUtils.lerp(mg.scale.y, targetScaleY, motionAlpha);
       mg.scale.set(1, nextScaleY, 1);
     }
@@ -785,13 +803,14 @@ const HumanAiMc3D: React.FC<{
 
     if (audioState.hasActiveSource && !audioState.muted) {
       noWebAudioTimerRef.current = 0;
-      const rawAmp = npcWebAudioPlayer.getAudioAmplitude();
-      const smoothRate = rawAmp > smoothedAmpRef.current ? 24 : 12;
+      const inPreRoll = npcWebAudioPlayer.isInPreRoll();
+      const rawAmp = inPreRoll ? 0.35 : npcWebAudioPlayer.getAudioAmplitude();
+      const smoothRate = rawAmp > smoothedAmpRef.current ? 36 : 14;
       const alpha = Math.min(1, delta * smoothRate);
       const amp = smoothedAmpRef.current + (rawAmp - smoothedAmpRef.current) * alpha;
       smoothedAmpRef.current = amp;
 
-      if (amp >= MC_VOICE_OPEN_THRESHOLD) {
+      if (inPreRoll || amp >= MC_VOICE_OPEN_THRESHOLD) {
         silenceTimerRef.current = 0;
         voiceActiveRef.current = true;
       } else if (amp <= MC_VOICE_CLOSE_THRESHOLD) {
@@ -801,16 +820,22 @@ const HumanAiMc3D: React.FC<{
         }
       }
 
-      const localeLipSpeedMult = uiLocale === 'en' ? 2.10 : uiLocale === 'zh' ? 1.72 : 1.22;
+      const localeLipSpeedMult = uiLocale === 'en' ? 1.50 : uiLocale === 'zh' ? 1.38 : 1.22;
 
       if (voiceActiveRef.current) {
+        const energyNorm = Math.pow(Math.min(1, amp * 1.35), 0.85);
         const baseTargetRate = Math.max(
           MC_TALK_RATE_MIN,
-          Math.min(MC_TALK_RATE_MAX, MC_TALK_RATE_MIN + Math.min(1, amp * 1.25) * (MC_TALK_RATE_MAX - MC_TALK_RATE_MIN))
+          Math.min(MC_TALK_RATE_MAX, MC_TALK_RATE_MIN + energyNorm * (MC_TALK_RATE_MAX - MC_TALK_RATE_MIN))
         );
         const targetRate = Math.min(2.2, baseTargetRate * localeLipSpeedMult);
-        if (Math.abs(vid.playbackRate - targetRate) > 0.03) {
-          vid.playbackRate = targetRate;
+        const smoothedRate = THREE.MathUtils.lerp(
+          vid.playbackRate,
+          targetRate,
+          1 - Math.exp(-8.5 * delta)
+        );
+        if (Math.abs(vid.playbackRate - smoothedRate) > 0.015) {
+          vid.playbackRate = smoothedRate;
         }
         if (vid.paused) {
           vid.play().catch(() => {});
@@ -824,7 +849,7 @@ const HumanAiMc3D: React.FC<{
       }
     } else {
       // Fall back to talking video almost immediately when audio runs via HTMLAudioElement (EN/ZH/KO/TH)
-      const localeLipSpeedMult = uiLocale === 'en' ? 2.10 : uiLocale === 'zh' ? 1.72 : 1.22;
+      const localeLipSpeedMult = uiLocale === 'en' ? 1.50 : uiLocale === 'zh' ? 1.38 : 1.22;
       noWebAudioTimerRef.current += delta;
       if (noWebAudioTimerRef.current >= MC_NO_WEBAUDIO_FALLBACK_SEC) {
         const fallbackRate = Math.min(2.2, MC_TALK_RATE_FALLBACK * localeLipSpeedMult);

@@ -26,6 +26,15 @@ import pinUrl from '../../assets/icons/v28/pin.svg';
 import boxUrl from '../../assets/icons/v28/box.svg';
 import buildingUrl from '../../assets/icons/v28/building.svg';
 import trashUrl from '../../assets/icons/v28/trash.svg';
+import userUrl from '../../assets/icons/v28/user.svg';
+import phoneUrl from '../../assets/icons/v28/phone.svg';
+import envIndoorUrl from '../../assets/icons/v28/env-indoor.svg';
+import envStreetUrl from '../../assets/icons/v28/env-street.svg';
+import envBeachUrl from '../../assets/icons/v28/env-beach.svg';
+import envVillageUrl from '../../assets/icons/v28/env-village.svg';
+import envHoiAnUrl from '../../assets/icons/v28/env-hoian.svg';
+import envDaLatUrl from '../../assets/icons/v28/env-dalat.svg';
+import envMekongUrl from '../../assets/icons/v28/env-mekong.svg';
 
 export type V28IconName =
   | 'audio-on'
@@ -40,6 +49,13 @@ export type V28IconName =
   | 'compass'
   | 'dashboard'
   | 'edit'
+  | 'env-beach'
+  | 'env-dalat'
+  | 'env-hoian'
+  | 'env-indoor'
+  | 'env-mekong'
+  | 'env-street'
+  | 'env-village'
   | 'gamepad'
   | 'gift'
   | 'globe'
@@ -49,10 +65,12 @@ export type V28IconName =
   | 'logout'
   | 'map'
   | 'menu'
+  | 'phone'
   | 'pin'
   | 'search'
   | 'sparkles'
   | 'trash'
+  | 'user'
   | 'walk'
   | 'warning';
 
@@ -69,6 +87,13 @@ export const V28_ICON_ASSET_URLS: Record<V28IconName, string> = {
   compass: compassUrl,
   dashboard: dashboardUrl,
   edit: editUrl,
+  'env-beach': envBeachUrl,
+  'env-dalat': envDaLatUrl,
+  'env-hoian': envHoiAnUrl,
+  'env-indoor': envIndoorUrl,
+  'env-mekong': envMekongUrl,
+  'env-street': envStreetUrl,
+  'env-village': envVillageUrl,
   gamepad: gamepadUrl,
   gift: giftUrl,
   globe: globeUrl,
@@ -78,10 +103,12 @@ export const V28_ICON_ASSET_URLS: Record<V28IconName, string> = {
   logout: logoutUrl,
   map: mapUrl,
   menu: menuUrl,
+  phone: phoneUrl,
   pin: pinUrl,
   search: searchUrl,
   sparkles: sparklesUrl,
   trash: trashUrl,
+  user: userUrl,
   walk: walkUrl,
   warning: warningUrl,
 };

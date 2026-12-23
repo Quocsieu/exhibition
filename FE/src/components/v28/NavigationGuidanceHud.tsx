@@ -46,16 +46,16 @@ export const NavigationGuidanceHud: React.FC<NavigationGuidanceHudProps> = ({
       style={{
         pointerEvents: 'none',
         position: 'fixed',
-        top: isMobileUi ? 10 : 14,
+        top: isMobileUi ? 108 : 66,
         left: isMobileUi ? 10 : '50%',
         transform: isMobileUi ? 'none' : 'translateX(-50%)',
-        zIndex: 23,
+        zIndex: 32,
         display: 'flex',
         flexDirection: 'column',
         alignItems: isMobileUi ? 'flex-start' : 'center',
         gap: 6,
-        width: isMobileUi ? 'calc(100vw - 180px)' : 'auto',
-        maxWidth: isMobileUi ? 320 : 540,
+        width: isMobileUi ? 'calc(100vw - 20px)' : 'auto',
+        maxWidth: isMobileUi ? 360 : 540,
       }}
     >
       {/* Active Guided Route Banner */}

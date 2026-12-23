@@ -12,6 +12,8 @@ import { RewardRedemptionAdmin } from '../components/adminV28/RewardRedemptionAd
 import { AudioManagementPanel } from '../components/adminV28/AudioManagementPanel';
 import { EmptyBoothManager } from '../components/adminV28/EmptyBoothManager';
 import { AdminMultiShopView, ExhibitorPortalView } from '../components/adminV28/MultiShopManagerCard';
+import { ExhibitorOrdersPanel } from '../components/adminV28/ExhibitorOrdersPanel';
+import { BoothRegistrationForm } from '../components/adminV28/BoothRegistrationForm';
 import { V28SvgIcon } from '../components/v28/V28SvgIcon';
 import './adminV28.css';
 
@@ -35,12 +37,13 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
   const [password, setPassword] = useState<string>('');
   const [authError, setAuthError] = useState<string>('');
   const [loggingIn, setLoggingIn] = useState<boolean>(false);
+  const [showRegisterForm, setShowRegisterForm] = useState<boolean>(false);
   const [demoConfig, setDemoConfig] = useState<{ demoEnabled: boolean; label?: string; username?: string; password?: string }>({
     demoEnabled: false,
   });
 
   const [activeSection, setActiveSection] = useState<
-    'overview' | 'wizard' | 'products' | 'company' | 'rewards' | 'audio' | 'multishop' | 'exhibitor'
+    'overview' | 'wizard' | 'products' | 'company' | 'rewards' | 'audio' | 'multishop' | 'exhibitor' | 'exhibitor_orders'
   >('overview');
   const [userRole, setUserRole] = useState<'admin' | 'exhibitor'>('admin');
   const [exhibitorCompanyId, setExhibitorCompanyId] = useState<string>('');
@@ -180,6 +183,9 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
           fontFamily: 'system-ui, -apple-system, sans-serif',
         }}
       >
+        {showRegisterForm ? (
+          <BoothRegistrationForm onBackToLogin={() => setShowRegisterForm(false)} />
+        ) : (
         <form
           onSubmit={handleLogin}
           style={{
@@ -304,6 +310,23 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
           </button>
           <button
             type="button"
+            data-testid="v28-open-booth-register-btn"
+            onClick={() => setShowRegisterForm(true)}
+            style={{
+              padding: '9px 14px',
+              borderRadius: 10,
+              border: '1px solid #0284c7',
+              background: '#f0f9ff',
+              color: '#0369a1',
+              fontWeight: 700,
+              cursor: 'pointer',
+              fontSize: 13,
+            }}
+          >
+            🏪 Chưa có gian hàng? Đăng ký mở gian
+          </button>
+          <button
+            type="button"
             onClick={onOpenDynamicWorld}
             style={{
               padding: '9px 14px',
@@ -318,6 +341,7 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
             ← Quay lại triển lãm 3D
           </button>
         </form>
+        )}
       </div>
     );
   }
@@ -423,6 +447,18 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
                   >
                     <V28SvgIcon name="sparkles" size={16} />
                     <span>Kho sản phẩm</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="v28-exhibitor-nav-orders"
+                    className={`v28-nav-item ${activeSection === 'exhibitor_orders' ? 'v28-nav-item--active' : ''}`}
+                    onClick={() => {
+                      setActiveSection('exhibitor_orders');
+                      setMobileNavOpen(false);
+                    }}
+                  >
+                    <V28SvgIcon name="box" size={16} />
+                    <span>Đơn hàng</span>
                   </button>
                 </>
               ) : (
@@ -597,6 +633,10 @@ export const AdminV28Page: React.FC<AdminV28PageProps> = ({
                 setActiveSection('products');
               }}
             />
+          )}
+
+          {userRole === 'exhibitor' && activeSection === 'exhibitor_orders' && authToken && (
+            <ExhibitorOrdersPanel authToken={authToken} />
           )}
 
           {/* Phase 5: Admin Reward Redemption Verification Workspace */}

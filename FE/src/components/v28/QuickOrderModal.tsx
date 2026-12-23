@@ -1,29 +1,12 @@
 import React, { useState } from 'react';
-import type { V28BoothPlacementView, V28Product } from '../../services/v28Api';
+import { buildZaloChatUrl, type V28BoothPlacementView, type V28Product } from '../../services/v28Api';
+import { createV28Order, type V28OrderRecord } from '../../services/v28OrderApi';
 import { useUiLocale } from '../../services/uiLocaleManager';
 
 export interface QuickOrderModalProps {
   booth: V28BoothPlacementView;
   product: V28Product;
   onClose: () => void;
-}
-
-const ORDERS_STORAGE_KEY = 'grand-expo.quick-orders.v1';
-
-interface SavedOrder {
-  orderCode: string;
-  createdAt: string;
-  boothId: string;
-  boothName: string;
-  productId: string;
-  productName: string;
-  unitPrice: number;
-  quantity: number;
-  totalPrice: number;
-  customerName: string;
-  customerPhone: string;
-  shippingAddress: string;
-  note: string;
 }
 
 export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
@@ -38,17 +21,19 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
   const [quantity, setQuantity] = useState(1);
   const [note, setNote] = useState('');
   const [error, setError] = useState('');
-  const [submittedOrder, setSubmittedOrder] = useState<SavedOrder | null>(null);
+  const [submitting, setSubmitting] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const [submittedOrder, setSubmittedOrder] = useState<V28OrderRecord | null>(null);
 
   const labels =
     locale === 'en'
       ? {
           title: 'Delivery Information',
-          name: 'Full name',
+          name: 'Full name (optional)',
           namePh: 'Enter your name',
-          phone: 'Phone number',
-          phonePh: 'e.g. 0901234567',
-          address: 'Delivery address',
+          phone: 'Phone / Zalo number',
+          phonePh: 'e.g. 0901234567 (Zalo preferred)',
+          address: 'Delivery address (optional)',
           addressPh: 'Street, ward, district, city',
           qty: 'Quantity',
           note: 'Note (optional)',
@@ -56,7 +41,7 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
           total: 'Total',
           submit: 'Confirm Order',
           cancel: 'Close',
-          errRequired: 'Please enter your name, phone number, and delivery address.',
+          errRequired: 'Please enter a valid phone / Zalo number (at least 8 digits).',
           successTitle: 'Order placed successfully!',
           successSub: 'Order code',
           done: 'Done',
@@ -65,11 +50,11 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
       : locale === 'zh'
         ? {
             title: '填写收货信息',
-            name: '收货人姓名',
+            name: '收货人姓名（选填）',
             namePh: '请输入姓名',
-            phone: '联系电话',
-            phonePh: '例如 0901234567',
-            address: '收货地址',
+            phone: '手机号 / Zalo',
+            phonePh: '例如 0901234567（优先 Zalo）',
+            address: '收货地址（选填）',
             addressPh: '省市区及详细地址',
             qty: '数量',
             note: '备注（选填）',
@@ -77,19 +62,19 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
             total: '合计',
             submit: '提交订单',
             cancel: '关闭',
-            errRequired: '请填写姓名、电话和收货地址。',
+            errRequired: '请输入有效的手机号 / Zalo（至少 8 位数字）。',
             successTitle: '下单成功！',
             successSub: '订单编号',
             done: '完成',
             contactPrice: '联系询价',
           }
         : {
-            title: 'Thông tin đặt hàng & giao hàng',
-            name: 'Họ và tên',
+            title: 'Thông tin đặt hàng & liên hệ',
+            name: 'Họ và tên (không bắt buộc)',
             namePh: 'Nhập họ tên người nhận',
-            phone: 'Số điện thoại',
-            phonePh: 'VD: 0901234567',
-            address: 'Địa chỉ giao hàng',
+            phone: 'Số điện thoại / Zalo',
+            phonePh: 'VD: 0901234567 (ưu tiên số có Zalo)',
+            address: 'Địa chỉ giao hàng (không bắt buộc)',
             addressPh: 'Số nhà, đường, phường/xã, quận/huyện, tỉnh/thành',
             qty: 'Số lượng',
             note: 'Ghi chú (không bắt buộc)',
@@ -97,7 +82,7 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
             total: 'Tạm tính',
             submit: 'Xác nhận đặt hàng',
             cancel: 'Đóng',
-            errRequired: 'Vui lòng nhập đầy đủ họ tên, số điện thoại và địa chỉ giao hàng.',
+            errRequired: 'Vui lòng nhập số điện thoại / Zalo hợp lệ (tối thiểu 8 chữ số).',
             successTitle: 'Đặt hàng thành công!',
             successSub: 'Mã đơn hàng',
             done: 'Hoàn tất',
@@ -108,41 +93,40 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
   const totalPrice = unitPrice * quantity;
   const currency = product.currency || 'VND';
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = customerName.trim();
     const cleanPhone = customerPhone.trim();
     const cleanAddr = shippingAddress.trim();
-    if (!cleanName || cleanPhone.length < 8 || !cleanAddr) {
+    if (cleanPhone.replace(/\D+/g, '').length < 8) {
       setError(labels.errRequired);
       return;
     }
     setError('');
-    const order: SavedOrder = {
-      orderCode: `DH-${Date.now().toString(36).toUpperCase().slice(-6)}`,
-      createdAt: new Date().toISOString(),
-      boothId: booth.boothId,
-      boothName: booth.boothName,
-      productId: product.id,
-      productName: product.name,
-      unitPrice,
-      quantity,
-      totalPrice,
-      customerName: cleanName,
-      customerPhone: cleanPhone,
-      shippingAddress: cleanAddr,
-      note: note.trim(),
-    };
+    setSubmitting(true);
     try {
-      const raw = window.localStorage.getItem(ORDERS_STORAGE_KEY);
-      const list = raw ? (JSON.parse(raw) as SavedOrder[]) : [];
-      list.unshift(order);
-      window.localStorage.setItem(ORDERS_STORAGE_KEY, JSON.stringify(list.slice(0, 50)));
-    } catch {
-      // ignore storage quota errors
+      const { order } = await createV28Order({
+        boothId: booth.boothId,
+        boothName: booth.companyName || booth.boothName,
+        productId: product.id,
+        productName: product.name,
+        unitPrice,
+        currency,
+        quantity,
+        customerName: cleanName,
+        customerPhone: cleanPhone,
+        shippingAddress: cleanAddr,
+        note: note.trim(),
+      });
+      setSubmittedOrder(order);
+    } catch (err) {
+      setError((err as Error).message || 'Không thể gửi đơn hàng. Vui lòng thử lại.');
+    } finally {
+      setSubmitting(false);
     }
-    setSubmittedOrder(order);
   };
+
+  const zaloUrl = buildZaloChatUrl(booth.contactPhone);
 
   return (
     <div
@@ -169,36 +153,44 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{
+          pointerEvents: 'auto',
           width: '100%',
-          maxWidth: 420,
+          maxWidth: 400,
           maxHeight: '90dvh',
           overflowY: 'auto',
           background: '#ffffff',
-          borderRadius: 16,
-          boxShadow: '0 24px 60px rgba(15, 23, 42, 0.35)',
-          padding: 18,
+          borderRadius: 18,
+          boxShadow: '0 20px 50px rgba(15, 23, 42, 0.24)',
+          border: '1px solid #e2e8f0',
+          padding: '18px 20px',
           color: '#0f172a',
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 14,
         }}
       >
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-          <h3 style={{ margin: 0, fontSize: 16, fontWeight: 800 }}>🛒 {labels.title}</h3>
+          <h3 style={{ margin: 0, fontSize: 16.5, fontWeight: 800, letterSpacing: '-0.01em' }}>
+            {labels.title}
+          </h3>
           <button
             type="button"
-            onClick={onClose}
+            onClick={(e) => {
+              e.stopPropagation();
+              onClose();
+            }}
             aria-label={labels.cancel}
             style={{
-              width: 32,
-              height: 32,
+              width: 30,
+              height: 30,
               borderRadius: 8,
               border: '1px solid #e2e8f0',
               background: '#f8fafc',
               cursor: 'pointer',
-              fontSize: 16,
-              fontWeight: 700,
-              color: '#334155',
+              fontSize: 17,
+              lineHeight: 1,
+              fontWeight: 600,
+              color: '#475569',
             }}
           >
             ×
@@ -209,16 +201,29 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
           style={{
             background: '#f8fafc',
             border: '1px solid #e2e8f0',
-            borderRadius: 10,
+            borderRadius: 12,
             padding: '10px 12px',
             display: 'flex',
-            flexDirection: 'column',
-            gap: 2,
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
           }}
         >
-          <strong style={{ fontSize: 13.5, color: '#0f172a' }}>{product.name}</strong>
-          <span style={{ fontSize: 12, color: '#475569' }}>{booth.companyName}</span>
-          <span style={{ fontSize: 13.5, fontWeight: 800, color: '#ea580c', marginTop: 2 }}>
+          <div style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 1 }}>
+            <strong
+              style={{
+                fontSize: 13.5,
+                color: '#0f172a',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+              }}
+            >
+              {product.name}
+            </strong>
+            <span style={{ fontSize: 11.5, color: '#64748b' }}>{booth.companyName}</span>
+          </div>
+          <span style={{ fontSize: 13.5, fontWeight: 800, color: '#ea580c', whiteSpace: 'nowrap', flexShrink: 0 }}>
             {unitPrice > 0 ? `${unitPrice.toLocaleString('vi-VN')} ${currency}` : labels.contactPrice}
           </span>
         </div>
@@ -240,6 +245,27 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
               <strong style={{ fontSize: 15 }}>✅ {labels.successTitle}</strong>
               <span style={{ fontSize: 13 }}>
                 {labels.successSub}: <strong>{submittedOrder.orderCode}</strong>
+                <button
+                  type="button"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(submittedOrder.orderCode).catch(() => {});
+                    setCopiedCode(true);
+                    window.setTimeout(() => setCopiedCode(false), 1800);
+                  }}
+                  style={{
+                    marginLeft: 8,
+                    padding: '2px 8px',
+                    borderRadius: 6,
+                    border: '1px solid #10b981',
+                    background: '#ffffff',
+                    color: '#047857',
+                    fontSize: 11,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {copiedCode ? '✓' : 'Copy'}
+                </button>
               </span>
               <span style={{ fontSize: 12.5 }}>
                 {submittedOrder.customerName} · {submittedOrder.customerPhone}
@@ -252,6 +278,28 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
                   : labels.contactPrice}
               </span>
             </div>
+            {zaloUrl && (
+              <a
+                href={zaloUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{
+                  minHeight: 40,
+                  borderRadius: 10,
+                  border: 'none',
+                  background: '#0068ff',
+                  color: '#ffffff',
+                  fontWeight: 800,
+                  fontSize: 13.5,
+                  textDecoration: 'none',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                💬 Zalo ({submittedOrder.orderCode})
+              </a>
+            )}
             <button
               type="button"
               onClick={onClose}
@@ -270,39 +318,28 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
             </button>
           </div>
         ) : (
-          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 700 }}>
-              <span>{labels.name} *</span>
-              <input
-                type="text"
-                value={customerName}
-                onChange={(e) => setCustomerName(e.target.value)}
-                placeholder={labels.namePh}
-                style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13.5 }}
-              />
-            </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 700 }}>
-              <span>{labels.phone} *</span>
+          <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12.5, fontWeight: 700 }}>
+              <span>{labels.phone} <span style={{ color: '#dc2626' }}>*</span></span>
               <input
                 type="tel"
+                required
                 value={customerPhone}
                 onChange={(e) => setCustomerPhone(e.target.value)}
                 placeholder={labels.phonePh}
-                style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13.5 }}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  border: '1.5px solid #bae6fd',
+                  fontSize: 14,
+                  background: '#f8fcff',
+                  outline: 'none',
+                }}
               />
             </label>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 700 }}>
-              <span>{labels.address} *</span>
-              <textarea
-                rows={2}
-                value={shippingAddress}
-                onChange={(e) => setShippingAddress(e.target.value)}
-                placeholder={labels.addressPh}
-                style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13.5, resize: 'vertical' }}
-              />
-            </label>
+
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 700 }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, fontWeight: 600, color: '#334155' }}>
                 <span>{labels.qty}</span>
                 <input
                   type="number"
@@ -310,23 +347,53 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
                   max={99}
                   value={quantity}
                   onChange={(e) => setQuantity(Math.max(1, Math.min(99, Number(e.target.value) || 1)))}
-                  style={{ width: 64, padding: '6px 8px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, textAlign: 'center' }}
+                  style={{ width: 60, padding: '6px 8px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13.5, textAlign: 'center' }}
                 />
               </label>
               <span style={{ fontSize: 13.5, fontWeight: 800, color: '#ea580c' }}>
                 {labels.total}: {totalPrice > 0 ? `${totalPrice.toLocaleString('vi-VN')} ${currency}` : labels.contactPrice}
               </span>
             </div>
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 700 }}>
-              <span>{labels.note}</span>
-              <input
-                type="text"
-                value={note}
-                onChange={(e) => setNote(e.target.value)}
-                placeholder={labels.notePh}
-                style={{ padding: '9px 11px', borderRadius: 9, border: '1px solid #cbd5e1', fontSize: 13.5 }}
-              />
-            </label>
+
+            <details
+              style={{
+                borderRadius: 10,
+                border: '1px solid #e2e8f0',
+                background: '#f8fafc',
+                padding: '8px 11px',
+              }}
+            >
+              <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: '#475569' }}>
+                {locale === 'en'
+                  ? '+ Add name, address & note (optional)'
+                  : locale === 'zh'
+                    ? '+ 填写姓名、地址与备注（选填）'
+                    : '+ Thêm tên, địa chỉ & ghi chú (tùy chọn)'}
+              </summary>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 9, marginTop: 10 }}>
+                <input
+                  type="text"
+                  value={customerName}
+                  onChange={(e) => setCustomerName(e.target.value)}
+                  placeholder={labels.namePh}
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
+                />
+                <textarea
+                  rows={2}
+                  value={shippingAddress}
+                  onChange={(e) => setShippingAddress(e.target.value)}
+                  placeholder={labels.addressPh}
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, resize: 'vertical', background: '#fff' }}
+                />
+                <input
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder={labels.notePh}
+                  style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, background: '#fff' }}
+                />
+              </div>
+            </details>
 
             {error && (
               <div style={{ fontSize: 12.5, color: '#b91c1c', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, padding: '7px 10px' }}>
@@ -354,6 +421,7 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
               </button>
               <button
                 type="submit"
+                disabled={submitting}
                 data-testid="v28-quick-order-submit"
                 style={{
                   flex: 1.3,
@@ -364,10 +432,11 @@ export const QuickOrderModal: React.FC<QuickOrderModalProps> = ({
                   color: '#ffffff',
                   fontWeight: 800,
                   fontSize: 13.5,
-                  cursor: 'pointer',
+                  cursor: submitting ? 'wait' : 'pointer',
+                  opacity: submitting ? 0.7 : 1,
                 }}
               >
-                {labels.submit}
+                {submitting ? '...' : labels.submit}
               </button>
             </div>
           </form>

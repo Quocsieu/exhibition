@@ -212,27 +212,13 @@ export const LiveBackdropStudio: React.FC<{
         </div>
       )}
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: 10 }}>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Nền tảng / Chế độ Live
-          <select
-            value={livePlatform}
-            onChange={(e) => setLivePlatform(e.target.value as typeof livePlatform)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          >
-            <option value="off">Tắt Livestream</option>
-            <option value="facebook">Facebook Live (Link bài live)</option>
-            <option value="tiktok">TikTok Live Studio (Link kênh/live)</option>
-            <option value="hls">Phần mềm khác (OBS, vMix... / .m3u8)</option>
-            <option value="ai_247">AI MC Live 24/24 (Đa ngôn ngữ)</option>
-          </select>
-        </label>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(250px, 100%), 1fr))', gap: 12 }}>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
           Trạng thái phát
           <select
             value={liveStatus}
             onChange={(e) => setLiveStatus(e.target.value as typeof liveStatus)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
           >
             <option value="off">Chưa phát</option>
             <option value="scheduled">Sắp diễn ra</option>
@@ -244,7 +230,16 @@ export const LiveBackdropStudio: React.FC<{
           <input
             value={liveTitle}
             onChange={(e) => setLiveTitle(e.target.value)}
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
+          />
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          SĐT / Link Zalo Call
+          <input
+            value={zaloPhone}
+            onChange={(e) => setZaloPhone(e.target.value)}
+            placeholder="vd: 0901234567 hoặc https://zalo.me/..."
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
           />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -256,7 +251,7 @@ export const LiveBackdropStudio: React.FC<{
               if (livePlatform === 'tiktok') setLiveUrl(e.target.value);
             }}
             placeholder="vd: nguyenquoc_sieu hoặc https://www.tiktok.com/@..."
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
           />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -268,27 +263,7 @@ export const LiveBackdropStudio: React.FC<{
               if (livePlatform === 'facebook') setLiveUrl(e.target.value);
             }}
             placeholder="https://www.facebook.com/<page>/videos/<id>"
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
-        {livePlatform === 'hls' && (
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Link HLS (.m3u8) / OBS
-          <input
-            value={liveUrl}
-            onChange={(e) => setLiveUrl(e.target.value)}
-            placeholder="https://.../stream.m3u8"
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
-          />
-        </label>
-        )}
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          SĐT / Link Zalo Call
-          <input
-            value={zaloPhone}
-            onChange={(e) => setZaloPhone(e.target.value)}
-            placeholder="vd: 0901234567 hoặc https://zalo.me/..."
-            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
           />
         </label>
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -300,7 +275,7 @@ export const LiveBackdropStudio: React.FC<{
               const f = e.target.files?.[0];
               if (f) void handleUploadCustomBackdrop(f);
             }}
-            style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc' }}
+            style={{ padding: '5px 8px', borderRadius: 8, border: '1px solid #cbd5e1', background: '#f8fafc', width: '100%' }}
           />
         </label>
       </div>

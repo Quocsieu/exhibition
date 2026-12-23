@@ -24,9 +24,10 @@ import { DesktopProductDetailCard } from './DesktopProductDetailCard';
 import { WorldMinimapTopRight } from './WorldMinimapTopRight';
 import { NearbyDiscoveryWidget } from './NearbyDiscoveryWidget';
 import { ZaloCallModal } from '../ZaloCallModal';
-import { V28SvgIcon } from './V28SvgIcon';
+import { V28SvgIcon, type V28IconName } from './V28SvgIcon';
 import { GlobalVoiceSelector } from './GlobalVoiceSelector';
 import { UiLocaleSelector } from './UiLocaleSelector';
+import { OrderLookupModal } from './OrderLookupModal';
 import { useUiLocale } from '../../services/uiLocaleManager';
 import { resolveFavoriteBoothEntries } from '../../services/v28FavoriteBooths';
 
@@ -106,6 +107,8 @@ export interface DynamicWorldHudProps {
   onOpenNpcChat?: () => void;
   onCloseNpcChat?: () => void;
   onToggleNpcMute?: () => void;
+  autoSpeakProduct?: boolean;
+  onToggleAutoSpeakProduct?: () => void;
   onReplayProductConsultation?: () => void;
   onDismissSimilarBooths?: () => void;
   onNpcAnimStateChange: (state: V28NpcAnimState) => void;
@@ -183,6 +186,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   onOpenNpcChat,
   onCloseNpcChat,
   onToggleNpcMute,
+  autoSpeakProduct = true,
+  onToggleAutoSpeakProduct,
   onReplayProductConsultation,
   onDismissSimilarBooths,
   onNpcAnimStateChange,
@@ -198,6 +203,60 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   const [rewardModalOpen, setRewardModalOpen] = useState<boolean>(false);
   const [controlsGuideOpen, setControlsGuideOpen] = useState<boolean>(false);
   const [desktopGuideModalOpen, setDesktopGuideModalOpen] = useState<boolean>(false);
+  const [orderLookupOpen, setOrderLookupOpen] = useState<boolean>(false);
+  const [boothShareFeedback, setBoothShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
+  const orderLookupLabel =
+    uiLocale === 'en' ? 'Track Orders' : uiLocale === 'zh' ? '查询订单' : 'Tra cứu đơn hàng';
+  const boothShareLabel =
+    boothShareFeedback === 'copied'
+      ? uiLocale === 'en'
+        ? 'Copied'
+        : uiLocale === 'zh'
+          ? '已复制'
+          : 'Đã chép'
+      : boothShareFeedback === 'error'
+        ? uiLocale === 'en'
+          ? 'Failed'
+          : uiLocale === 'zh'
+            ? '失败'
+            : 'Lỗi'
+        : uiLocale === 'en'
+          ? 'Share'
+          : uiLocale === 'zh'
+            ? '分享'
+            : 'Chia sẻ';
+
+  const handleShareFocusedBooth = async () => {
+    if (!focusedBooth) return;
+    const shareUrl = `${window.location.origin}/?booth=${encodeURIComponent(focusedBooth.boothId)}`;
+    const shareTitle = focusedBooth.companyName || focusedBooth.boothName || 'Triển Lãm 3D';
+    try {
+      if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        await navigator.share({ title: shareTitle, url: shareUrl });
+        return;
+      }
+      if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(shareUrl);
+        setBoothShareFeedback('copied');
+        window.setTimeout(() => setBoothShareFeedback('idle'), 2000);
+        return;
+      }
+      const textarea = document.createElement('textarea');
+      textarea.value = shareUrl;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setBoothShareFeedback('copied');
+      window.setTimeout(() => setBoothShareFeedback('idle'), 2000);
+    } catch (err) {
+      if ((err as Error)?.name === 'AbortError') return;
+      setBoothShareFeedback('error');
+      window.setTimeout(() => setBoothShareFeedback('idle'), 2000);
+    }
+  };
   const defaultControlGuideMode = resolveControlGuideMode({ isMobileUi, isMobileLandscape });
   const isBoothFocusActive = cameraMode === 'focus' && Boolean(focusedBooth);
   const isFocusedVisited = Boolean(focusedBooth && visitedBoothIds?.has(focusedBooth.boothId));
@@ -254,10 +313,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
   const envWelcomeMeta = useMemo(() => {
     const map: Record<
       string,
-      { icon: string; vi: string; en: string; zh: string; subVi: string; subEn: string; subZh: string }
+      { icon: V28IconName; vi: string; en: string; zh: string; subVi: string; subEn: string; subZh: string }
     > = {
       indoor_hall: {
-        icon: '🏛️',
+        icon: 'env-indoor',
         vi: 'Không gian Triển lãm Trong nhà',
         en: 'Indoor Exhibition Hall',
         zh: '室内数字展览馆',
@@ -266,7 +325,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '欢迎探索 3D 数字展位',
       },
       nguyen_hue_street: {
-        icon: '🌆',
+        icon: 'env-street',
         vi: 'Phố đi bộ Nguyễn Huệ',
         en: 'Nguyen Hue Walking Street',
         zh: '阮惠步行街',
@@ -275,7 +334,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '充满活力的都市晨间展区',
       },
       nha_trang_beach: {
-        icon: '🏖️',
+        icon: 'env-beach',
         vi: 'Quảng trường Biển Nha Trang',
         en: 'Nha Trang Beach Square',
         zh: '芽庄海滨广场',
@@ -284,7 +343,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '阳光海滩与热带椰林展区',
       },
       countryside_village: {
-        icon: '🌾',
+        icon: 'env-village',
         vi: 'Khuôn viên Làng quê Việt Nam',
         en: 'Vietnamese Countryside Village',
         zh: '越南乡村文化展区',
@@ -293,7 +352,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '红砖庭院与传统特色农产品',
       },
       hoi_an_old_town: {
-        icon: '🏮',
+        icon: 'env-hoian',
         vi: 'Phố cổ Hội An',
         en: 'Hoi An Ancient Town',
         zh: '会安古镇',
@@ -302,7 +361,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '灯笼古街与文化遗产氛围',
       },
       da_lat_highland: {
-        icon: '🌲',
+        icon: 'env-dalat',
         vi: 'Đồi thông Đà Lạt',
         en: 'Da Lat Pine Highlands',
         zh: '大叻松林高地',
@@ -311,7 +370,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         subZh: '清新高原松林与花海展区',
       },
       mekong_floating_market: {
-        icon: '⛵',
+        icon: 'env-mekong',
         vi: 'Miền Tây Sông Nước',
         en: 'Mekong Delta Floating Market',
         zh: '湄公河水上市场',
@@ -644,6 +703,48 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
 
               <button
                 type="button"
+                data-testid="v28-focus-share-btn"
+                onClick={() => void handleShareFocusedBooth()}
+                aria-label={boothShareLabel}
+                title={boothShareLabel}
+                style={{
+                  minWidth: 38,
+                  minHeight: 36,
+                  padding: '0 8px',
+                  borderRadius: 9,
+                  border:
+                    boothShareFeedback === 'copied'
+                      ? '1px solid #34d399'
+                      : '1px solid rgba(148, 163, 184, 0.35)',
+                  background:
+                    boothShareFeedback === 'copied'
+                      ? 'rgba(16, 185, 129, 0.25)'
+                      : 'rgba(255, 255, 255, 0.1)',
+                  color: boothShareFeedback === 'copied' ? '#6ee7b7' : '#fff',
+                  cursor: 'pointer',
+                  flexShrink: 0,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                {boothShareFeedback === 'copied' ? (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M20 6L9 17l-5-5" />
+                  </svg>
+                ) : (
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="18" cy="5" r="3" />
+                    <circle cx="6" cy="12" r="3" />
+                    <circle cx="18" cy="19" r="3" />
+                    <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                    <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                  </svg>
+                )}
+              </button>
+
+              <button
+                type="button"
                 data-testid="v28-focus-zalo-btn"
                 onClick={() => setZaloModalOpen(true)}
                 aria-label="Gọi Zalo cửa hàng"
@@ -666,7 +767,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   gap: 4,
                 }}
               >
-                📞 Zalo Call
+                <V28SvgIcon name="phone" size={14} /> Zalo Call
               </button>
 
               {focusedWebsiteUrl && (
@@ -727,7 +828,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               onClick={onCloseFocus}
               title="Thoát gian hàng và quay lại khu triển lãm (Phím Esc)"
               aria-label="Quay lại khu triển lãm"
-              style={{ padding: '6px 12px', fontSize: 13, minHeight: 34 }}
+              style={{ padding: '6px 12px', fontSize: 13, minHeight: 34, minWidth: 168, justifyContent: 'center' }}
             >
               ← {t.backToExpo} <kbd>Esc</kbd>
             </button>
@@ -737,7 +838,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               className="shop-showcase-booth-banner"
               data-testid="v28-focus-compact-meta"
               title={`${focusedBooth.companyName || focusedBooth.boothName} · ${focusedCategoryLabel} · ${focusedBooth.assignedSlotCount}/${focusedTotalSlots} sản phẩm`}
-              style={{ minWidth: 320, maxWidth: 460, padding: '4px 10px', minHeight: 34, flexWrap: 'nowrap' }}
+              style={{ minWidth: 410, maxWidth: 460, padding: '4px 10px', minHeight: 34, flexWrap: 'nowrap' }}
             >
               <span
                 className="expo-dialog__badge"
@@ -813,11 +914,13 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   title={`Xem danh sách gian hàng yêu thích (${favoriteEntries.length})`}
                   style={{
                     minHeight: 28,
+                    minWidth: 100,
                     padding: '3px 8px',
                     fontSize: 12,
                     borderRadius: 7,
                     display: 'inline-flex',
                     alignItems: 'center',
+                    justifyContent: 'center',
                     gap: 4,
                     whiteSpace: 'nowrap',
                     borderColor: favoritesListOpen || favoriteEntries.length > 0 ? '#e11d48' : 'rgba(148, 163, 184, 0.45)',
@@ -916,7 +1019,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 gap: 5,
               }}
             >
-              📞 Zalo Call
+              <V28SvgIcon name="phone" size={14} /> Zalo Call
             </button>
 
             {focusedWebsiteUrl && (
@@ -940,7 +1043,11 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   }}
                 >
                   <V28SvgIcon name="globe" size={13} />
-                  Web ↗
+                  <span>Web</span>
+                  <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0 }}>
+                    <path d="M7 17L17 7" />
+                    <path d="M8 7h9v9" />
+                  </svg>
                 </a>
               )}
             </div>
@@ -989,6 +1096,16 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             </span>
           )}
 
+          {/* Global Dual Voice Selector (placed before view toggle so status changes don't shift other buttons) */}
+          <div style={{ pointerEvents: 'auto' }}>
+            <GlobalVoiceSelector
+              compact
+              darkSurface
+              npcSessionState={npcSessionState}
+              onRetryAudio={onOpenNpcPanel}
+            />
+          </div>
+
           {/* First-Person / Third-Person View Toggle (phím V) */}
           {onToggleFirstPerson && (
             <button
@@ -1000,8 +1117,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 pointerEvents: 'auto',
                 display: 'inline-flex',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: 6,
                 height: isMobileUi ? 40 : 38,
+                minWidth: isMobileUi ? undefined : 132,
                 padding: '0 12px',
                 borderRadius: 12,
                 border: firstPersonMode ? '1px solid #38bdf8' : '1px solid rgba(148,163,184,0.35)',
@@ -1041,8 +1160,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 pointerEvents: 'auto',
                 display: 'inline-flex',
                 alignItems: 'center',
+                justifyContent: 'center',
                 gap: 5,
                 height: isMobileUi ? 40 : 38,
+                minWidth: isMobileUi ? undefined : 122,
                 padding: isMobileUi ? '0 10px' : '0 12px',
                 borderRadius: 12,
                 border: '1px solid rgba(56, 189, 248, 0.48)',
@@ -1065,16 +1186,6 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             <UiLocaleSelector compact darkSurface />
           </div>
 
-          {/* Global Dual Voice Selector (always accessible in Overview & Explore modes) */}
-          <div style={{ pointerEvents: 'auto' }}>
-            <GlobalVoiceSelector
-              compact
-              darkSurface
-              npcSessionState={npcSessionState}
-              onRetryAudio={onOpenNpcPanel}
-            />
-          </div>
-
           {/* Compact ⋯ Secondary Controls Menu Button */}
           <div style={{ position: 'relative', pointerEvents: 'auto' }}>
             <button
@@ -1093,6 +1204,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               }}
               style={{
                 position: 'relative',
+                zIndex: 41,
                 minWidth: isMobileUi ? 40 : 38,
                 minHeight: isMobileUi ? 40 : 38,
                 padding: '0 10px',
@@ -1136,14 +1248,29 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             </button>
 
             {!isMobileUi && desktopMoreOpen && (
-              <div
-                data-testid="v28-hud-more-menu"
-                onPointerDown={(e) => e.stopPropagation()}
-                style={{
-                  position: 'absolute',
-                  top: 'calc(100% + 8px)',
-                  right: 0,
-                  width: 288,
+              <>
+                <div
+                  aria-hidden="true"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setDesktopMoreOpen(false);
+                  }}
+                  style={{
+                    position: 'fixed',
+                    inset: 0,
+                    zIndex: 1,
+                    pointerEvents: 'auto',
+                    background: 'transparent',
+                  }}
+                />
+                <div
+                  data-testid="v28-hud-more-menu"
+                  onPointerDown={(e) => e.stopPropagation()}
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 8px)',
+                    right: 0,
+                    width: 288,
                   background: 'rgba(15, 23, 42, 0.96)',
                   backdropFilter: 'blur(14px)',
                   borderRadius: 14,
@@ -1168,7 +1295,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   }}
                 >
                   <div style={{ fontSize: 13, fontWeight: 800, color: '#f8fafc', lineHeight: 1.25 }}>
-                    {world.exhibitionName || 'Grand Expo World V28'}
+                    {world.exhibitionName && world.exhibitionName !== 'Grand Expo World V28' ? world.exhibitionName : 'Triển Lãm 3D'}
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: '#cbd5e1' }}>
                     <strong
@@ -1302,6 +1429,21 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   </button>
                 )}
 
+                {/* Order Lookup */}
+                <button
+                  type="button"
+                  data-testid="v28-desktop-order-lookup-btn"
+                  className="btn btn--secondary btn--sm"
+                  style={{ width: '100%', justifyContent: 'flex-start', display: 'inline-flex', alignItems: 'center', gap: 7 }}
+                  onClick={() => {
+                    setDesktopMoreOpen(false);
+                    setOrderLookupOpen(true);
+                  }}
+                >
+                  <V28SvgIcon name="box" size={14} />
+                  {orderLookupLabel}
+                </button>
+
                 {/* Return to Center */}
                 {onReturnToCenter && (
                   <button
@@ -1367,6 +1509,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                   </div>
                 )}
               </div>
+              </>
             )}
           </div>
 
@@ -1466,7 +1609,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             }}
           >
             <div style={{ fontSize: 13.5, fontWeight: 800, color: '#fff' }}>
-              {world.exhibitionName || 'Grand Expo World V28'}
+              {world.exhibitionName && world.exhibitionName !== 'Grand Expo World V28' ? world.exhibitionName : 'Triển Lãm 3D'}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: 11.5, color: '#cbd5e1' }}>
               <span data-testid="v28-visit-progress-mobile" style={{ color: '#38bdf8', fontWeight: 700 }}>
@@ -1570,6 +1713,34 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             >
               <V28SvgIcon name="compass" size={15} />
               Về trung tâm
+            </button>
+
+            <button
+              type="button"
+              data-testid="v28-mobile-order-lookup-btn"
+              onClick={() => {
+                setMobileMenuOpen(false);
+                setOrderLookupOpen(true);
+              }}
+              style={{
+                gridColumn: '1 / -1',
+                minHeight: 42,
+                padding: '8px 12px',
+                borderRadius: 10,
+                border: '1px solid rgba(251, 191, 36, 0.45)',
+                background: 'rgba(245, 158, 11, 0.18)',
+                color: '#fef3c7',
+                fontWeight: 700,
+                fontSize: 13,
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 6,
+              }}
+            >
+              <V28SvgIcon name="box" size={15} />
+              {orderLookupLabel}
             </button>
 
             {onReturnToMainAvenue && (
@@ -1824,8 +1995,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             maxWidth: isMobileUi ? 'calc(100vw - 20px)' : '300px',
           }}
         >
-          <span style={{ fontSize: isMobileUi ? 15 : 17, lineHeight: 1 }} aria-hidden="true">
-            {envWelcomeMeta.icon}
+          <span style={{ display: 'inline-flex', alignItems: 'center', color: '#38bdf8' }} aria-hidden="true">
+            <V28SvgIcon name={envWelcomeMeta.icon} size={isMobileUi ? 15 : 16} />
           </span>
           <span
             style={{
@@ -1867,8 +2038,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             maxWidth: '90vw',
           }}
         >
-          <span style={{ fontSize: isMobileUi ? 18 : 21, lineHeight: 1 }} aria-hidden="true">
-            {envWelcomeMeta.icon}
+          <span style={{ display: 'inline-flex', alignItems: 'center', color: '#38bdf8' }} aria-hidden="true">
+            <V28SvgIcon name={envWelcomeMeta.icon} size={isMobileUi ? 18 : 20} />
           </span>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
             <span
@@ -2245,6 +2416,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
               npcSubtitle={npcSubtitle}
               npcIsMuted={npcIsMuted}
               onToggleMute={onToggleNpcMute}
+              autoSpeakProduct={autoSpeakProduct}
+              onToggleAutoSpeakProduct={onToggleAutoSpeakProduct}
               onReplayConsultation={onReplayProductConsultation}
               onOpenChat={onOpenNpcChat}
               onClose={onCloseProduct}
@@ -2561,6 +2734,8 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
           npcSubtitle={npcSubtitle}
           npcIsMuted={npcIsMuted}
           onToggleMute={onToggleNpcMute}
+          autoSpeakProduct={autoSpeakProduct}
+          onToggleAutoSpeakProduct={onToggleAutoSpeakProduct}
           onReplayConsultation={onReplayProductConsultation}
           onOpenChat={onOpenNpcChat}
           onClose={onCloseProduct}
@@ -2573,6 +2748,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         defaultMode={defaultControlGuideMode}
         onClose={() => setDesktopGuideModalOpen(false)}
       />
+
+      {orderLookupOpen && (
+        <OrderLookupModal onClose={() => setOrderLookupOpen(false)} />
+      )}
 
       {focusedBooth && (
         <ZaloCallModal

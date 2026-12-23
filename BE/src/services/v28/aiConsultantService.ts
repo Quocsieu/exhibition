@@ -95,6 +95,8 @@ export class V28AiConsultantService {
   private readonly activeVoiceSessions = new Map<string, VoiceSessionInfo>();
   private readonly userVoiceHistory = new Map<string, number[]>(); // userId -> timestamps (ms)
   private readonly userChatHistory = new Map<string, number[]>(); // userId -> timestamps (ms)
+  private readonly chatReplyCache = new Map<string, { reply: string; modelId: string; ts: number }>();
+  private dailyGeminiCalls: { day: string; count: number } = { day: '', count: 0 };
 
   constructor(
     private readonly v28Db: V28CatalogDatabase,
@@ -245,19 +247,64 @@ export class V28AiConsultantService {
       }
     }
 
-    const reply = this.generateGroundedMockReply(ctx, cleanMsg, focusedProduct);
+    const apiKey = (process.env.GEMINI_API_KEY || '').trim();
+    const todayKey = new Date().toISOString().slice(0, 10);
+    if (this.dailyGeminiCalls.day !== todayKey) {
+      this.dailyGeminiCalls = { day: todayKey, count: 0 };
+    }
+    const maxDailyCalls = Math.max(0, Number(process.env.V28_CHAT_MAX_DAILY_CALLS || 200));
 
-    const promptTokens = Math.ceil((cleanMsg.length + JSON.stringify(ctx).length) / 4);
-    const outputTokens = Math.ceil(reply.length / 4);
-    const estimatedCostUsd = 0; // Zero-cost grounded mock provider
+    let reply = '';
+    let provider: 'grounded_mock' | 'gemini_live' = 'grounded_mock';
+    let modelId = `${VERIFIED_GEMINI_MODELS.chat}:grounded-mock`;
+    let liveGeminiVerified = false;
+    let fromCache = false;
+
+    const securityBlocked = /(đổi giá|xóa sản phẩm|publish|admin|cập nhật database|sửa giá)/i.test(cleanMsg);
+    const cacheKey = `${ctx.boothId}|${focusedProduct?.id || ''}|${cleanMsg.toLowerCase()}`;
+    const cachedHit = this.chatReplyCache.get(cacheKey);
+    if (!securityBlocked && cachedHit && Date.now() - cachedHit.ts < 5 * 60_000) {
+      reply = cachedHit.reply;
+      provider = 'gemini_live';
+      modelId = cachedHit.modelId;
+      liveGeminiVerified = true;
+      fromCache = true;
+    } else if (
+      !securityBlocked &&
+      !process.env.VITEST &&
+      apiKey.length > 10 &&
+      this.dailyGeminiCalls.count < maxDailyCalls
+    ) {
+      const liveRes = await this.tryGenerateGeminiLiveReply(apiKey, ctx, cleanMsg, focusedProduct);
+      if (liveRes) {
+        reply = liveRes.reply;
+        provider = 'gemini_live';
+        modelId = liveRes.modelId;
+        liveGeminiVerified = true;
+        this.dailyGeminiCalls.count += 1;
+        if (this.chatReplyCache.size >= 200) {
+          const oldestKey = this.chatReplyCache.keys().next().value;
+          if (oldestKey) this.chatReplyCache.delete(oldestKey);
+        }
+        this.chatReplyCache.set(cacheKey, { reply, modelId, ts: Date.now() });
+      }
+    }
+
+    if (!reply) {
+      reply = this.generateGroundedMockReply(ctx, cleanMsg, focusedProduct);
+    }
+
+    const promptTokens = fromCache ? 0 : Math.ceil((cleanMsg.length + JSON.stringify(ctx).length) / 4);
+    const outputTokens = fromCache ? 0 : Math.ceil(reply.length / 4);
+    const estimatedCostUsd = 0; // Free-tier / quota-capped Gemini Flash
 
     this.logUsage({
       boothId: ctx.boothId,
       companyId: ctx.companyId,
       sessionId: `chat-${params.userId}`,
       mode: 'chat',
-      provider: 'grounded_mock',
-      modelId: `${VERIFIED_GEMINI_MODELS.chat}:grounded-mock`,
+      provider,
+      modelId,
       promptTokens,
       outputTokens,
       durationSec: 0,
@@ -266,9 +313,9 @@ export class V28AiConsultantService {
 
     return {
       reply,
-      provider: 'grounded_mock',
-      modelId: `${VERIFIED_GEMINI_MODELS.chat}:grounded-mock`,
-      liveGeminiVerified: false,
+      provider,
+      modelId,
+      liveGeminiVerified,
       groundedBoothId: ctx.boothId,
       groundedCompanyId: ctx.companyId,
       groundedProductId: focusedProduct?.id,
@@ -279,6 +326,72 @@ export class V28AiConsultantService {
         ? `Bạn đang trò chuyện với Trợ lý AI tư vấn cho sản phẩm "${focusedProduct.name}" (dữ liệu thực tế từ gian hàng).`
         : 'Bạn đang trò chuyện với Trợ lý AI tư vấn (dữ liệu thực tế từ hồ sơ gian hàng).',
     };
+  }
+
+  private async tryGenerateGeminiLiveReply(
+    apiKey: string,
+    ctx: GroundedBoothContext,
+    question: string,
+    focusedProduct?: GroundedBoothContext['displayedProducts'][number] | null
+  ): Promise<{ reply: string; modelId: string } | null> {
+    const productLines = ctx.displayedProducts.slice(0, 8).map((p) => {
+      const priceText =
+        p.price > 0 ? `${p.price.toLocaleString('vi-VN')} ${p.currency}` : 'Liên hệ báo giá';
+      return `- ${p.name} | Giá: ${priceText} | ${p.inStock ? 'Còn hàng' : 'Tạm hết'}${p.description ? ` | Mô tả: ${p.description.slice(0, 180)}` : ''}`;
+    });
+    const focusBlock = focusedProduct
+      ? `\nSản phẩm khách đang xem trực tiếp:\n- Tên: ${focusedProduct.name}\n- Giá: ${focusedProduct.price > 0 ? `${focusedProduct.price.toLocaleString('vi-VN')} ${focusedProduct.currency}` : 'Liên hệ báo giá'}\n- Tình trạng: ${focusedProduct.inStock ? 'Còn hàng' : 'Tạm hết'}\n- Mô tả: ${focusedProduct.description || 'Chưa có mô tả chi tiết'}\n- SKU: ${focusedProduct.sku || '—'}`
+      : '';
+
+    const systemInstruction = [
+      `Bạn là nhân viên tư vấn bán hàng thân thiện của gian hàng "${ctx.boothName}" (${ctx.companyName}) tại triển lãm 3D.`,
+      `Cách nói chuyện: tự nhiên, gần gũi như người thật (xưng "em" và gọi khách là "anh/chị" khi trả lời tiếng Việt; trả lời đúng ngôn ngữ khách đang hỏi nếu là tiếng Anh hoặc tiếng Trung).`,
+      `Độ dài: ngắn gọn 2–4 câu, dễ đọc, biết gợi ý tự nhiên hoặc hỏi thăm nhu cầu khách.`,
+      `QUY TẮC BẮT BUỘC: CHỈ dùng thông tin có thật bên dưới. Tuyệt đối KHÔNG tự bịa giá, khuyến mãi, chính sách bảo hành hay thông số không có. Nếu thiếu thông tin, nói khéo là em chưa có thông tin đó và mời anh/chị liên hệ gian hàng (${ctx.contactEmail || ctx.contactUrl || ctx.companyName}).`,
+      `Thông tin gian hàng: ${ctx.companyName} — ${ctx.companyDescription || 'Gian hàng triển lãm'}.`,
+      focusBlock,
+      productLines.length ? `Một số sản phẩm đang trưng bày:\n${productLines.join('\n')}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const modelId = (process.env.V28_CHAT_GEMINI_MODEL || 'gemini-2.0-flash').trim();
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: 'user', parts: [{ text: question }] }],
+          generationConfig: {
+            temperature: 0.65,
+            maxOutputTokens: 280,
+          },
+        }),
+      });
+      if (!res.ok) {
+        console.warn(`[V28 AI Chat] Gemini HTTP ${res.status} (${modelId}) — fallback to grounded_mock`);
+        return null;
+      }
+      const data = (await res.json()) as {
+        candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }>;
+      };
+      const text = (data.candidates?.[0]?.content?.parts || [])
+        .map((p) => p.text || '')
+        .join('')
+        .trim();
+      if (!text) return null;
+      return { reply: text, modelId };
+    } catch (err) {
+      console.warn('[V28 AI Chat] Gemini error — fallback to grounded_mock:', (err as Error).message);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private generateGroundedMockReply(

@@ -1,5 +1,6 @@
 import React from 'react';
 import { UI_LOCALE_OPTIONS, useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
+import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
 
 export interface UiLocaleSelectorProps {
   compact?: boolean;
@@ -79,6 +80,7 @@ export const UiLocaleSelector: React.FC<UiLocaleSelectorProps> = ({
 
   const handleClick = (next: UiLocale, e: React.MouseEvent) => {
     e.stopPropagation();
+    npcWebAudioPlayer.unlockFromUserGesture();
     setLocale(next);
   };
 

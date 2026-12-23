@@ -22,6 +22,8 @@ function resolveAssetUrl(raw: string): string {
   return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
 }
 
+const SHOW_ADVANCED_LIPSYNC_PANEL = false;
+
 const MC_FEMALE_PRESET = {
   portraitUrl: '/mc/mc-female-portrait.jpg',
   idleVideoUrl: '',
@@ -243,354 +245,514 @@ export const McAvatarSetupCard: React.FC<McAvatarSetupCardProps> = ({ boothId })
   const hasHumanClips = Boolean(config.talkingVideoUrl || config.portraitUrl);
   const portraitSrc = resolveAssetUrl(config.portraitUrl);
   const talkingSrc = resolveAssetUrl(config.talkingVideoUrl);
+  const isUsingDefaultFemale =
+    config.mode === 'human_avatar' &&
+    (config.presetGender === 'female' || !config.presetGender) &&
+    (!config.portraitUrl || config.portraitUrl.includes('/mc/mc-female-portrait')) &&
+    (!config.talkingVideoUrl || config.talkingVideoUrl.includes('/mc/mc-female-talking'));
+
+  const statusBadge = isUsingDefaultFemale
+    ? { text: 'MC mặc định · Sẵn sàng', bg: '#dcfce7', color: '#166534' }
+    : { text: 'MC riêng của gian', bg: '#e0f2fe', color: '#075985' };
 
   return (
-    <div style={{ marginTop: 18, paddingTop: 16, borderTop: '1px solid #e2e8f0' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
+    <div style={{ display: 'grid', gap: 10 }}>
+      {/* Compact Header */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
         <div>
-          <strong style={{ fontSize: 15 }}>Nhân viên tư vấn ảo (MC Live)</strong>
-          <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-            Tải ảnh chân dung và video đang nói của nhân viên. Hệ thống tự tách nền và phát đúng lúc đọc giới thiệu sản phẩm.
+          <strong style={{ fontSize: 15, color: '#0f172a' }}>Nhân viên tư vấn ảo (MC Live)</strong>
+          <div style={{ fontSize: 12, color: '#64748b', marginTop: 1 }}>
+            MC tự động giới thiệu sản phẩm của gian bằng giọng AI Bắc/Nam (0đ).
           </div>
         </div>
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSave('human_avatar', 'female', MC_FEMALE_PRESET)}
-            className={`v28-btn ${
-              config.mode === 'human_avatar'
-                ? 'v28-btn--primary'
-                : 'v28-btn--secondary'
-            }`}
-            style={{ fontSize: 12 }}
-          >
-            👩 MC người thật (Mặc định)
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void handleSave('3d_npc')}
-            className={`v28-btn ${config.mode === '3d_npc' ? 'v28-btn--primary' : 'v28-btn--secondary'}`}
-            style={{ fontSize: 12 }}
-          >
-            🤖 Nhân vật 3D
-          </button>
-        </div>
+        <span
+          style={{
+            fontSize: 11,
+            fontWeight: 700,
+            padding: '4px 9px',
+            borderRadius: 999,
+            background: statusBadge.bg,
+            color: statusBadge.color,
+            whiteSpace: 'nowrap',
+          }}
+        >
+          {statusBadge.text}
+        </span>
       </div>
 
-      <div
-        style={{
-          marginTop: 12,
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
-          gap: 12,
-          padding: 12,
-          borderRadius: 10,
-          background: '#f8fafc',
-          border: '1px solid #e2e8f0',
-        }}
-      >
-        <div style={{ display: 'grid', gap: 10 }}>
-          {/* Portrait */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              className="v28-input"
-              placeholder="Link ảnh chân dung MC (tuỳ chọn)..."
-              value={config.portraitUrl}
-              onChange={(e) => setConfig((prev) => ({ ...prev, portraitUrl: e.target.value }))}
-              style={{ flex: 1, minWidth: 160 }}
-            />
-            <button
-              type="button"
-              disabled={!config.portraitUrl.trim() || busy}
-              onClick={() => void handleCutoutExistingPortrait()}
-              style={{
-                padding: '7px 10px',
-                borderRadius: 8,
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: !config.portraitUrl.trim() || busy ? 'not-allowed' : 'pointer',
-                whiteSpace: 'nowrap',
-              }}
-              title="Dùng AI tách nền ảnh MC hiện tại (tự động lưu PNG trong suốt)"
-            >
-              {cutoutBusyText || 'Tách nền'}
-            </button>
-            <label
-              style={{
-                padding: '7px 10px',
-                borderRadius: 8,
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              ⬆ Tải ảnh MC
-              <input
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                onChange={(e) => void handleUpload('portrait', e)}
-                style={{ display: 'none' }}
-              />
-            </label>
-          </div>
-          <label
+      {/* Compact single-screen 2-column layout (controls left + slim preview right; stacks cleanly on mobile) */}
+      <div className="v28-mc-layout-grid">
+        {/* Left column: Default info + collapsible custom upload + collapsible advanced lip-sync */}
+        <div style={{ display: 'grid', gap: 8 }}>
+          {/* Default MC active card */}
+          <div
             style={{
-              display: 'inline-flex',
+              display: 'flex',
               alignItems: 'center',
-              gap: 6,
-              fontSize: 12,
-              color: '#475569',
-              cursor: 'pointer',
-              userSelect: 'none',
+              justifyContent: 'space-between',
+              gap: 10,
+              flexWrap: 'wrap',
+              padding: '10px 12px',
+              borderRadius: 10,
+              background: '#f0f9ff',
+              border: '1px solid #bae6fd',
             }}
           >
-            <input
-              type="checkbox"
-              checked={autoCutoutPortrait}
-              onChange={(e) => setAutoCutoutPortrait(e.target.checked)}
-            />
-            Tự động tách nền AI khi tải ảnh hoặc video nhân viên (không cần chỉnh bằng CapCut)
-          </label>
-
-          {/* TALKING video */}
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <input
-              type="text"
-              className="v28-input"
-              placeholder="Link video nhân viên đang nói (MP4 / WebM)..."
-              value={config.talkingVideoUrl}
-              onChange={(e) => setConfig((prev) => ({ ...prev, talkingVideoUrl: e.target.value }))}
-              style={{ flex: 1, minWidth: 160 }}
-            />
-            <label
-              style={{
-                padding: '7px 10px',
-                borderRadius: 8,
-                border: '1px solid #cbd5e1',
-                background: '#fff',
-                fontSize: 12,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              ⬆ Tải video nói
-              <input
-                type="file"
-                accept="video/mp4,video/webm"
-                onChange={(e) => void handleUpload('talking', e)}
-                style={{ display: 'none' }}
-              />
-            </label>
-          </div>
-
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleSave()}
-              className="v28-btn v28-btn--primary"
-              style={{ fontSize: 12 }}
-            >
-              {busy ? 'Đang lưu...' : '💾 Lưu nhân viên MC'}
-            </button>
-            {hasHumanClips && (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span
+                style={{
+                  width: 34,
+                  height: 34,
+                  borderRadius: 9,
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  flexShrink: 0,
+                }}
+              >
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <circle cx="12" cy="8" r="4" />
+                  <path d="M5 20a7 7 0 0 1 14 0" />
+                </svg>
+              </span>
+              <div>
+                <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+                  MC người thật (Mặc định)
+                </div>
+                <div style={{ fontSize: 11.5, color: '#0369a1' }}>
+                  {isUsingDefaultFemale
+                    ? 'Đang hoạt động sẵn — bạn không cần cài đặt thêm gì.'
+                    : 'Đang dùng ảnh/video riêng của shop.'}
+                </div>
+              </div>
+            </div>
+            {!isUsingDefaultFemale && (
               <button
                 type="button"
-                onClick={() => setPreviewTalking((p) => !p)}
-                className="v28-btn v28-btn--secondary"
-                style={{ fontSize: 12 }}
+                disabled={busy}
+                onClick={() => void handleSave('human_avatar', 'female', MC_FEMALE_PRESET)}
+                style={{
+                  padding: '5px 10px',
+                  borderRadius: 7,
+                  border: '1px solid #0284c7',
+                  background: '#ffffff',
+                  color: '#0369a1',
+                  fontSize: 11.5,
+                  fontWeight: 700,
+                  cursor: busy ? 'wait' : 'pointer',
+                  whiteSpace: 'nowrap',
+                }}
               >
-                {previewTalking ? '⏸ Xem lúc đứng chờ' : '▶ Xem thử lúc đang nói'}
+                Dùng lại mặc định
               </button>
             )}
           </div>
+
+          {/* Collapsible: Custom MC Upload */}
+          <details
+            style={{
+              borderRadius: 10,
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+              overflow: 'hidden',
+            }}
+          >
+            <summary
+              style={{
+                padding: '9px 12px',
+                cursor: 'pointer',
+                fontSize: 12.5,
+                fontWeight: 700,
+                color: '#0f172a',
+                background: '#f8fafc',
+                listStyle: 'none',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 8,
+              }}
+            >
+              <span>Tùy chọn · Thay bằng MC riêng của shop</span>
+              <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Mở để tải lên</span>
+            </summary>
+
+            <div style={{ padding: 12, display: 'grid', gap: 9, borderTop: '1px solid #e2e8f0' }}>
+              <div
+                style={{
+                  padding: '7px 10px',
+                  borderRadius: 7,
+                  background: '#f0f9ff',
+                  border: '1px solid #bae6fd',
+                  fontSize: 11.5,
+                  color: '#0c4a6e',
+                }}
+              >
+                <strong>Mẹo quay:</strong> Đứng chính diện, ánh sáng đều, nền trơn/xanh lá, <strong>không zoom</strong>, dài 10–15s.
+              </div>
+
+              {/* Portrait Upload */}
+              <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    border: '1px solid #0284c7',
+                    background: '#e0f2fe',
+                    color: '#0369a1',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+                  </svg>
+                  Tải ảnh (≤5MB)
+                  <input
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp"
+                    onChange={(e) => void handleUpload('portrait', e)}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  disabled={!config.portraitUrl.trim() || busy}
+                  onClick={() => void handleCutoutExistingPortrait()}
+                  style={{
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    border: '1px solid #cbd5e1',
+                    background: '#fff',
+                    fontSize: 12,
+                    fontWeight: 600,
+                    cursor: !config.portraitUrl.trim() || busy ? 'not-allowed' : 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title="Dùng AI tách nền ảnh MC hiện tại"
+                >
+                  {cutoutBusyText || 'Tách nền'}
+                </button>
+                <input
+                  type="text"
+                  className="v28-input"
+                  placeholder="Hoặc dán link ảnh..."
+                  value={config.portraitUrl}
+                  onChange={(e) => setConfig((prev) => ({ ...prev, portraitUrl: e.target.value }))}
+                  style={{ flex: 1, minWidth: 140, padding: '6px 9px', fontSize: 12 }}
+                />
+              </div>
+
+              {/* Talking Video Upload */}
+              <div style={{ display: 'flex', gap: 7, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 5,
+                    padding: '6px 10px',
+                    borderRadius: 7,
+                    border: '1px solid #0284c7',
+                    background: '#e0f2fe',
+                    color: '#0369a1',
+                    fontSize: 12,
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                >
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 16V4M7 9l5-5 5 5M4 20h16" />
+                  </svg>
+                  Tải video (≤50MB)
+                  <input
+                    type="file"
+                    accept="video/mp4,video/webm"
+                    onChange={(e) => void handleUpload('talking', e)}
+                    style={{ display: 'none' }}
+                  />
+                </label>
+                <input
+                  type="text"
+                  className="v28-input"
+                  placeholder="Hoặc dán link MP4 / WebM..."
+                  value={config.talkingVideoUrl}
+                  onChange={(e) => setConfig((prev) => ({ ...prev, talkingVideoUrl: e.target.value }))}
+                  style={{ flex: 1, minWidth: 140, padding: '6px 9px', fontSize: 12 }}
+                />
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <label
+                  style={{
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    gap: 6,
+                    fontSize: 12,
+                    color: '#475569',
+                    cursor: 'pointer',
+                    userSelect: 'none',
+                  }}
+                >
+                  <input
+                    type="checkbox"
+                    checked={autoCutoutPortrait}
+                    onChange={(e) => setAutoCutoutPortrait(e.target.checked)}
+                  />
+                  Tự động tách nền AI khi tải lên
+                </label>
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void handleSave('human_avatar')}
+                  className="v28-btn v28-btn--primary"
+                  style={{ fontSize: 12, padding: '6px 12px' }}
+                >
+                  {busy ? 'Đang lưu...' : 'Lưu thay đổi MC'}
+                </button>
+              </div>
+            </div>
+          </details>
+
+          {/* Collapsible Advanced: Paid 1:1 Lip-Sync (temporarily hidden) */}
+          {SHOW_ADVANCED_LIPSYNC_PANEL && lipSyncStatus && (
+            <details
+              style={{
+                borderRadius: 10,
+                border: '1px solid #e2e8f0',
+                background: '#ffffff',
+                overflow: 'hidden',
+              }}
+            >
+              <summary
+                style={{
+                  padding: '9px 12px',
+                  cursor: 'pointer',
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: '#475569',
+                  background: '#f8fafc',
+                  listStyle: 'none',
+                  display: 'flex',
+                  justifyContent: 'space-between',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span>Nâng cao · Khớp khẩu hình 1:1 (Không bắt buộc)</span>
+                <span
+                  style={{
+                    fontSize: 10.5,
+                    fontWeight: 700,
+                    padding: '2px 7px',
+                    borderRadius: 999,
+                    background: lipSyncStatus.configured ? '#dcfce7' : '#fef3c7',
+                    color: lipSyncStatus.configured ? '#166534' : '#92400e',
+                  }}
+                >
+                  {lipSyncStatus.configured ? 'Đã kích hoạt' : 'Chưa kích hoạt'}
+                </span>
+              </summary>
+
+              <div style={{ padding: 10, borderTop: '1px solid #e2e8f0' }}>
+                <div style={{ fontSize: 11.5, color: '#475569', lineHeight: 1.45 }}>
+                  Render video khớp từng chữ qua API trả phí (không bật vẫn nói theo nhịp âm thanh miễn phí).
+                  <br />
+                  Đã tạo: <strong>{lipSyncStatus.cachedCount}</strong> /{' '}
+                  <strong>{lipSyncStatus.totalReadyAudioCount}</strong> câu nói.
+                </div>
+
+                {lipSyncStatus.activeJob && (
+                  <div style={{ marginTop: 6, fontSize: 11.5, color: '#0f172a' }}>
+                    Tiến độ ({lipSyncStatus.activeJob.status}):{' '}
+                    <strong>
+                      {lipSyncStatus.activeJob.completed + lipSyncStatus.activeJob.skipped} / {lipSyncStatus.activeJob.total}
+                    </strong>
+                    {lipSyncStatus.activeJob.failed > 0 && (
+                      <span style={{ color: '#b91c1c' }}> · Lỗi: {lipSyncStatus.activeJob.failed}</span>
+                    )}
+                    {lipSyncStatus.activeJob.lastError && (
+                      <div style={{ color: '#b91c1c', marginTop: 2 }}>{lipSyncStatus.activeJob.lastError}</div>
+                    )}
+                  </div>
+                )}
+
+                <div style={{ display: 'flex', gap: 7, marginTop: 8, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    disabled={lipSyncBusy || !lipSyncStatus.configured || lipSyncStatus.activeJob?.status === 'running'}
+                    onClick={() => void handleGenerateLipSync(1)}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 7,
+                      border: '1px solid #0ea5e9',
+                      background: '#e0f2fe',
+                      color: '#0369a1',
+                      fontWeight: 700,
+                      fontSize: 11.5,
+                      cursor: lipSyncBusy || !lipSyncStatus.configured ? 'not-allowed' : 'pointer',
+                      opacity: lipSyncBusy || !lipSyncStatus.configured ? 0.55 : 1,
+                    }}
+                  >
+                    Tạo thử 1 câu
+                  </button>
+                  <button
+                    type="button"
+                    disabled={lipSyncBusy || !lipSyncStatus.configured || lipSyncStatus.activeJob?.status === 'running'}
+                    onClick={() => void handleGenerateLipSync()}
+                    style={{
+                      padding: '5px 10px',
+                      borderRadius: 7,
+                      border: 'none',
+                      background: '#0f766e',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                      fontSize: 11.5,
+                      cursor: lipSyncBusy || !lipSyncStatus.configured ? 'not-allowed' : 'pointer',
+                      opacity: lipSyncBusy || !lipSyncStatus.configured ? 0.55 : 1,
+                    }}
+                  >
+                    {lipSyncStatus.activeJob?.status === 'running'
+                      ? 'Đang tạo...'
+                      : 'Tạo cho tất cả câu nói'}
+                  </button>
+                </div>
+              </div>
+            </details>
+          )}
+
+          {msg && <div style={{ fontSize: 12, color: '#047857', fontWeight: 600 }}>{msg}</div>}
+          {err && <div style={{ fontSize: 12, color: '#b91c1c', fontWeight: 600 }}>{err}</div>}
         </div>
 
-        {/* Live crossfade preview */}
+        {/* Right column: Compact Preview Card */}
         <div
           style={{
             display: 'flex',
+            flexDirection: 'column',
             alignItems: 'center',
-            gap: 12,
-            justifyContent: 'center',
-            background: '#0f172a',
+            gap: 8,
+            padding: 12,
             borderRadius: 10,
-            padding: 10,
-            minHeight: 150,
+            background: 'linear-gradient(180deg, #0f172a 0%, #1e293b 100%)',
+            border: '1px solid #334155',
             color: '#e2e8f0',
           }}
         >
+          <div style={{ fontSize: 10.5, fontWeight: 700, color: '#94a3b8', letterSpacing: '0.04em', textTransform: 'uppercase' }}>
+            Xem trước MC
+          </div>
+
           {hasHumanClips ? (
-            <div style={{ position: 'relative', width: 110, height: 150, borderRadius: 10, overflow: 'hidden', background: '#000' }}>
-              {portraitSrc && (
-                <img
-                  src={portraitSrc}
-                  alt="MC Portrait"
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'cover',
-                    opacity: previewTalking && talkingSrc ? 0 : 1,
-                    transition: 'opacity 140ms ease',
-                  }}
-                />
-              )}
-              {talkingSrc && previewTalking && (
-                <video
-                  src={talkingSrc}
-                  autoPlay
-                  muted
-                  loop
-                  playsInline
-                  style={{
-                    position: 'absolute',
-                    inset: 0,
-                    width: '100%',
-                    height: '100%',
-                    objectFit: 'cover',
-                  }}
-                />
-              )}
+            <>
               <div
                 style={{
-                  position: 'absolute',
-                  bottom: 6,
-                  left: 6,
-                  right: 6,
-                  textAlign: 'center',
-                  fontSize: 10,
-                  fontWeight: 800,
-                  padding: '2px 6px',
-                  borderRadius: 999,
-                  background: previewTalking ? 'rgba(16,185,129,0.9)' : 'rgba(15,23,42,0.8)',
+                  position: 'relative',
+                  width: 116,
+                  height: 152,
+                  borderRadius: 10,
+                  overflow: 'hidden',
+                  background: '#0b1220',
+                  border: '1px solid rgba(148,163,184,0.35)',
                 }}
               >
-                {previewTalking ? 'ĐANG NÓI' : 'ĐỨNG CHỜ'}
+                {portraitSrc && (
+                  <img
+                    src={portraitSrc}
+                    alt="MC Portrait"
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                      opacity: previewTalking && talkingSrc ? 0 : 1,
+                      transition: 'opacity 140ms ease',
+                    }}
+                  />
+                )}
+                {talkingSrc && previewTalking && (
+                  <video
+                    src={talkingSrc}
+                    autoPlay
+                    muted
+                    loop
+                    playsInline
+                    style={{
+                      position: 'absolute',
+                      inset: 0,
+                      width: '100%',
+                      height: '100%',
+                      objectFit: 'cover',
+                    }}
+                  />
+                )}
+                <div
+                  style={{
+                    position: 'absolute',
+                    bottom: 6,
+                    left: 6,
+                    right: 6,
+                    textAlign: 'center',
+                    fontSize: 9.5,
+                    fontWeight: 800,
+                    padding: '2px 5px',
+                    borderRadius: 999,
+                    background: previewTalking ? 'rgba(16,185,129,0.92)' : 'rgba(15,23,42,0.82)',
+                    color: '#fff',
+                  }}
+                >
+                  {previewTalking ? 'ĐANG NÓI' : 'ĐỨNG CHỜ'}
+                </div>
               </div>
-            </div>
-          ) : config.portraitUrl ? (
-            <img
-              src={resolveAssetUrl(config.portraitUrl)}
-              alt="MC Portrait"
-              style={{ width: 100, height: 135, objectFit: 'cover', borderRadius: 10 }}
-            />
+
+              <button
+                type="button"
+                onClick={() => setPreviewTalking((p) => !p)}
+                style={{
+                  width: '100%',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 5,
+                  padding: '5px 8px',
+                  borderRadius: 7,
+                  border: '1px solid rgba(148,163,184,0.4)',
+                  background: 'rgba(255,255,255,0.08)',
+                  color: '#f8fafc',
+                  fontSize: 11.5,
+                  fontWeight: 600,
+                  cursor: 'pointer',
+                }}
+              >
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  {previewTalking ? (
+                    <path d="M6 5h4v14H6zm8 0h4v14h-4z" />
+                  ) : (
+                    <path d="M8 5v14l11-7z" />
+                  )}
+                </svg>
+                {previewTalking ? 'Đứng chờ' : 'Xem đang nói'}
+              </button>
+
+              <div style={{ fontSize: 10.5, color: '#94a3b8', textAlign: 'center', lineHeight: 1.35 }}>
+                Tự tách nền xanh khi vào gian 3D.
+              </div>
+            </>
           ) : (
-            <div style={{ fontSize: 12, color: '#94a3b8', textAlign: 'center' }}>
-              Chưa có clip IDLE / TALKING.
-              <br />
-              Hiện đang dùng {config.mode === 'human_avatar' ? 'Nhân vật AI (fallback 3D)' : 'Model 3D mặc định'}.
+            <div style={{ fontSize: 11.5, color: '#94a3b8', textAlign: 'center', padding: '18px 6px' }}>
+              Chưa có ảnh/video MC.
             </div>
           )}
         </div>
       </div>
-
-      {lipSyncStatus && (
-        <div
-          style={{
-            marginTop: 12,
-            padding: 12,
-            borderRadius: 10,
-            border: '1px solid #cbd5e1',
-            background: '#f8fafc',
-          }}
-        >
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            <div style={{ fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
-              🎬 Khớp khẩu hình miệng tự động theo lời nói
-            </div>
-            <span
-              style={{
-                fontSize: 11,
-                fontWeight: 700,
-                padding: '2px 8px',
-                borderRadius: 999,
-                background: lipSyncStatus.configured ? '#dcfce7' : '#fef3c7',
-                color: lipSyncStatus.configured ? '#166534' : '#92400e',
-              }}
-            >
-              {lipSyncStatus.configured ? 'Sẵn sàng' : 'Chưa kích hoạt'}
-            </span>
-          </div>
-
-          <div style={{ marginTop: 6, fontSize: 12, color: '#475569' }}>
-            Đã tạo video khớp miệng: <strong>{lipSyncStatus.cachedCount}</strong> /{' '}
-            <strong>{lipSyncStatus.totalReadyAudioCount}</strong> câu nói.
-            {!lipSyncStatus.configured && (
-              <div style={{ marginTop: 4, color: '#92400e' }}>
-                Hệ thống chưa được cấu hình khóa tạo video khớp miệng.
-              </div>
-            )}
-          </div>
-
-          {lipSyncStatus.activeJob && (
-            <div style={{ marginTop: 6, fontSize: 12, color: '#0f172a' }}>
-              Tiến độ batch ({lipSyncStatus.activeJob.status}):{' '}
-              <strong>
-                {lipSyncStatus.activeJob.completed + lipSyncStatus.activeJob.skipped} / {lipSyncStatus.activeJob.total}
-              </strong>
-              {lipSyncStatus.activeJob.failed > 0 && (
-                <span style={{ color: '#b91c1c' }}> · Lỗi: {lipSyncStatus.activeJob.failed}</span>
-              )}
-              {lipSyncStatus.activeJob.lastError && (
-                <div style={{ color: '#b91c1c', marginTop: 2 }}>{lipSyncStatus.activeJob.lastError}</div>
-              )}
-            </div>
-          )}
-
-          <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              disabled={lipSyncBusy || !lipSyncStatus.configured || lipSyncStatus.activeJob?.status === 'running'}
-              onClick={() => void handleGenerateLipSync(1)}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                border: '1px solid #0ea5e9',
-                background: '#e0f2fe',
-                color: '#0369a1',
-                fontWeight: 700,
-                fontSize: 12,
-                cursor: lipSyncBusy || !lipSyncStatus.configured ? 'not-allowed' : 'pointer',
-                opacity: lipSyncBusy || !lipSyncStatus.configured ? 0.55 : 1,
-              }}
-            >
-              ▶ Tạo thử 1 câu
-            </button>
-            <button
-              type="button"
-              disabled={lipSyncBusy || !lipSyncStatus.configured || lipSyncStatus.activeJob?.status === 'running'}
-              onClick={() => void handleGenerateLipSync()}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 8,
-                border: 'none',
-                background: '#0f766e',
-                color: '#ffffff',
-                fontWeight: 700,
-                fontSize: 12,
-                cursor: lipSyncBusy || !lipSyncStatus.configured ? 'not-allowed' : 'pointer',
-                opacity: lipSyncBusy || !lipSyncStatus.configured ? 0.55 : 1,
-              }}
-            >
-              {lipSyncStatus.activeJob?.status === 'running'
-                ? '⏳ Đang tạo video khớp miệng...'
-                : '⚡ Tạo cho tất cả câu nói'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {msg && <div style={{ marginTop: 8, fontSize: 13, color: '#047857', fontWeight: 600 }}>{msg}</div>}
-      {err && <div style={{ marginTop: 8, fontSize: 13, color: '#b91c1c', fontWeight: 600 }}>{err}</div>}
     </div>
   );
 };

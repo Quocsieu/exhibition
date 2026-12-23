@@ -15,6 +15,9 @@ const AdminV28Page = lazy(() =>
 const BoothLiveRoomPage = lazy(() =>
   import('./pages/BoothLiveRoomPage').then((m) => ({ default: m.BoothLiveRoomPage }))
 );
+const BoothOrdersPortalPage = lazy(() =>
+  import('./pages/BoothOrdersPortalPage').then((m) => ({ default: m.BoothOrdersPortalPage }))
+);
 
 const RouteLoadingFallback: React.FC = () => (
   <div
@@ -34,7 +37,7 @@ const RouteLoadingFallback: React.FC = () => (
     }}
   >
     <div style={{ fontSize: 18, fontWeight: 800, letterSpacing: '-0.01em' }}>
-      Đang tải Grand Expo World V28...
+      Đang tải Triển Lãm 3D...
     </div>
     <div style={{ fontSize: 13, color: '#bae6fd' }}>
       Đang chuẩn bị không gian triển lãm 3D
@@ -43,7 +46,7 @@ const RouteLoadingFallback: React.FC = () => (
 );
 
 interface ParsedRoute {
-  view: 'expo' | 'admin' | 'admin_v28' | 'dynamic' | 'live_room';
+  view: 'expo' | 'admin' | 'admin_v28' | 'dynamic' | 'live_room' | 'booth_orders';
   adminBoothId: string | null;
   previewBoothId?: string | null;
   liveBoothId?: string | null;
@@ -53,6 +56,11 @@ function parseCurrentLocation(): ParsedRoute {
   const hash = window.location.hash || '';
   const pathname = window.location.pathname || '/';
   const worldParam = new URLSearchParams(window.location.search).get('world');
+
+  // -1. Booth Owner Orders Portal (/booth-orders, #/booth-orders)
+  if (/^#\/?booth-orders\/?$/i.test(hash) || /^\/booth-orders\/?$/i.test(pathname)) {
+    return { view: 'booth_orders', adminBoothId: null };
+  }
 
   // 0. Per-Booth Livestream Room (/live/:boothId, #/live/:boothId)
   const liveHashMatch = hash.match(/^#\/?live\/([^/?#]+)\/?$/i);
@@ -161,7 +169,9 @@ export const App: React.FC = () => {
 
   return (
     <Suspense fallback={<RouteLoadingFallback />}>
-      {route.view === 'live_room' && route.liveBoothId ? (
+      {route.view === 'booth_orders' ? (
+        <BoothOrdersPortalPage />
+      ) : route.view === 'live_room' && route.liveBoothId ? (
         <BoothLiveRoomPage boothId={route.liveBoothId} onBackToExpo={openDynamicWorld} />
       ) : route.view === 'admin_v28' ? (
         <AdminV28Page

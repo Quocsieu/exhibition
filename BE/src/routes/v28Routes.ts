@@ -58,6 +58,8 @@ import {
 } from '../schemas/v28Schemas.js';
 import { V28ExhibitionService, type ExhibitionVersionDetail } from '../services/v28/exhibitionService.js';
 import { V28CategoryService } from '../services/v28/categoryService.js';
+import { V28OrderService } from '../services/v28/orderService.js';
+import { registerV28OrderRoutes } from './v28OrderRoutes.js';
 import { V28AudioCacheService, MAX_ADMIN_AUDIO_UPLOAD_BYTES, type AudioMode } from '../services/v28/audioCacheService.js';
 import { V28LipSyncVideoService } from '../services/v28/lipSyncVideoService.js';
 import { V28VoiceApprovalService } from '../services/v28/tts/voiceApprovalService.js';
@@ -5418,6 +5420,9 @@ export function createV28ApiRoutes(
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
     fs.createReadStream(filePath).pipe(res);
   });
+
+  const orderService = new V28OrderService();
+  registerV28OrderRoutes(router, orderService, v28Db);
 
   return router;
 }

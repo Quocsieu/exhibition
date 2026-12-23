@@ -204,6 +204,21 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
   };
 
   return (
+    <>
+      <div
+        aria-hidden="true"
+        onPointerDown={(e) => {
+          e.stopPropagation();
+          onClose();
+        }}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: -1,
+          pointerEvents: 'auto',
+          background: 'transparent',
+        }}
+      />
     <aside
       data-testid="v28-npc-chat-modal"
       data-product-id={product?.id || ''}
@@ -350,5 +365,6 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
         </button>
       </form>
     </aside>
+    </>
   );
 };

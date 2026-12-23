@@ -2935,21 +2935,43 @@ const VillageThreeBayHouse: React.FC<{
   );
 });
 
-/** Village lotus pond with raised earthen bank, multi-petal lotus blooms & lakeside reeds */
+/** Detailed Village Lotus Pond: stone-edged bank, realistic multi-petal lotus blooms, buds & lush reed clumps */
 const VillageLotusPond: React.FC<{
   position: [number, number, number];
   radius?: number;
 }> = React.memo(({ position, radius = 7.2 }) => (
   <group position={position}>
-    {/* Soft earthen bank ring + accent river rocks */}
+    {/* Soft earthen bank ring */}
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.015, 0]} material={RICE_BUND_MAT}>
-      <ringGeometry args={[radius - 0.15, radius + 1.05, 28]} />
+      <ringGeometry args={[radius - 0.18, radius + 1.18, 36]} />
     </mesh>
-    {/* Pond water surface */}
+    {/* Pond water surface + subtle inner shoreline ring */}
     <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.025, 0]} material={LOTUS_POND_MAT}>
-      <circleGeometry args={[radius, 28]} />
+      <circleGeometry args={[radius, 36]} />
     </mesh>
-    {/* Multi-layered lotus pads & pink-gold lotus blossoms */}
+    <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.028, 0]}>
+      <ringGeometry args={[radius - 0.55, radius - 0.02, 36]} />
+      <meshStandardMaterial color="#0e7490" roughness={0.25} transparent opacity={0.45} />
+    </mesh>
+
+    {/* Smooth river stones scattered along the bank */}
+    {[0.15, 0.9, 1.85, 2.25, 3.15, 3.55, 4.45, 5.55, 5.95].map((ang, si) => {
+      const dist = radius + 0.25 + (si % 3) * 0.28;
+      const sx = 0.24 + (si % 3) * 0.11;
+      return (
+        <mesh
+          key={`stone-${si}`}
+          position={[Math.cos(ang) * dist, 0.07, Math.sin(ang) * dist]}
+          rotation={[0, ang, 0]}
+          scale={[sx * 1.4, sx * 0.65, sx * 1.05]}
+        >
+          <sphereGeometry args={[1, 8, 6]} />
+          <meshStandardMaterial color={si % 2 === 0 ? '#78716c' : '#9ca3af'} roughness={0.9} />
+        </mesh>
+      );
+    })}
+
+    {/* Natural lotus pads + multi-petal lotus flowers & closed buds */}
     {[
       [-2.2, -1.6],
       [1.9, 2.2],
@@ -2960,44 +2982,120 @@ const VillageLotusPond: React.FC<{
       [3.3, 0.6],
       [-0.4, 0.4],
       [1.1, -0.9],
-    ].map(([lx, lz], i) => (
-      <group key={i} position={[lx, 0.06, lz]} rotation={[0, i * 1.1, 0]}>
-        <mesh rotation={[-Math.PI / 2, 0, 0]} material={LOTUS_LEAF_MAT}>
-          <circleGeometry args={[0.68 + (i % 3) * 0.14, 14, 0, Math.PI * 1.85]} />
-        </mesh>
-        {i % 2 === 0 && (
-          <group position={[0.12, 0.08, 0.08]}>
-            <mesh position={[0, 0.06, 0]} material={LOTUS_FLOWER_MAT}>
-              <coneGeometry args={[0.28, 0.24, 7]} />
-            </mesh>
-            <mesh position={[0, 0.14, 0]} rotation={[0, 0.45, 0]} material={LOTUS_FLOWER_MAT}>
-              <coneGeometry args={[0.19, 0.22, 7]} />
-            </mesh>
-            <mesh position={[0, 0.22, 0]} material={LOTUS_CENTER_MAT}>
-              <sphereGeometry args={[0.075, 6, 5]} />
-            </mesh>
-          </group>
-        )}
-      </group>
-    ))}
-    {/* Lakeside reeds & cattails framing the pond bank */}
+      [-1.9, -3.1],
+      [2.4, 0.3],
+    ].map(([lx, lz], i) => {
+      const padR = 0.64 + (i % 3) * 0.15;
+      const isFlower = i % 2 === 0 && i < 9;
+      const isBud = i === 1 || i === 5 || i === 9;
+      return (
+        <group key={i} position={[lx, 0.055, lz]} rotation={[0, i * 1.18, 0]}>
+          {/* V-notched lotus pad with subtle darker rim */}
+          <mesh rotation={[-Math.PI / 2, 0, 0]} material={LOTUS_LEAF_MAT}>
+            <circleGeometry args={[padR, 18, 0, Math.PI * 1.84]} />
+          </mesh>
+          <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+            <circleGeometry args={[0.06, 8]} />
+            <meshStandardMaterial color="#14532d" roughness={0.8} />
+          </mesh>
+
+          {/* Realistic 2-tier multi-petal lotus bloom */}
+          {isFlower && (
+            <group position={[0.14, 0.02, 0.08]}>
+              {/* Stem */}
+              <mesh position={[0, 0.08, 0]} material={REED_STALK_MAT}>
+                <cylinderGeometry args={[0.018, 0.024, 0.18, 6]} />
+              </mesh>
+              <group position={[0, 0.17, 0]}>
+                {/* Outer ring: 6 wide open pink petals */}
+                {[0, 1, 2, 3, 4, 5].map((p) => {
+                  const a = (p / 6) * Math.PI * 2;
+                  return (
+                    <group key={`op-${p}`} rotation={[0, a, 0]}>
+                      <mesh
+                        position={[0, 0.05, 0.17]}
+                        rotation={[0.92, 0, 0]}
+                        scale={[0.095, 0.19, 0.022]}
+                      >
+                        <sphereGeometry args={[1, 7, 6]} />
+                        <meshStandardMaterial color="#f472b6" roughness={0.55} />
+                      </mesh>
+                    </group>
+                  );
+                })}
+                {/* Inner ring: 6 cupped pale-pink petals */}
+                {[0, 1, 2, 3, 4, 5].map((p) => {
+                  const a = (p / 6) * Math.PI * 2 + Math.PI / 6;
+                  return (
+                    <group key={`ip-${p}`} rotation={[0, a, 0]}>
+                      <mesh
+                        position={[0, 0.09, 0.105]}
+                        rotation={[0.52, 0, 0]}
+                        scale={[0.072, 0.155, 0.02]}
+                      >
+                        <sphereGeometry args={[1, 7, 6]} />
+                        <meshStandardMaterial color="#fbcfe8" roughness={0.5} />
+                      </mesh>
+                    </group>
+                  );
+                })}
+                {/* Flat golden seed pod center */}
+                <mesh position={[0, 0.075, 0]} material={LOTUS_CENTER_MAT}>
+                  <cylinderGeometry args={[0.085, 0.055, 0.07, 10]} />
+                </mesh>
+              </group>
+            </group>
+          )}
+
+          {/* Closed lotus bud */}
+          {isBud && (
+            <group position={[-0.18, 0.02, -0.14]} rotation={[0.12, i, -0.08]}>
+              <mesh position={[0, 0.14, 0]} material={REED_STALK_MAT}>
+                <cylinderGeometry args={[0.015, 0.02, 0.28, 6]} />
+              </mesh>
+              <mesh position={[0, 0.30, 0]} scale={[0.085, 0.16, 0.085]}>
+                <sphereGeometry args={[1, 8, 7]} />
+                <meshStandardMaterial color="#ec4899" roughness={0.5} />
+              </mesh>
+            </group>
+          )}
+        </group>
+      );
+    })}
+
+    {/* Lush lakeside reeds, curved grass blades & soft cattails */}
     {[0.4, 1.35, 2.6, 3.9, 5.1].map((ang, ri) => {
       const rx = Math.cos(ang) * (radius + 0.15);
       const rz = Math.sin(ang) * (radius + 0.15);
       return (
-        <group key={`reed-${ri}`} position={[rx, 0, rz]}>
+        <group key={`reed-${ri}`} position={[rx, 0, rz]} rotation={[0, ang, 0]}>
           {[
-            [0, 0, 1.35, 0.08],
-            [0.24, 0.18, 1.15, -0.1],
-            [-0.2, 0.22, 1.25, 0.12],
-          ].map(([ox, oz, h, tilt], si) => (
-            <group key={si} position={[ox, 0, oz]} rotation={[tilt, 0, tilt * 0.7]}>
-              <mesh position={[0, h * 0.5, 0]} material={REED_STALK_MAT}>
-                <cylinderGeometry args={[0.025, 0.035, h, 5]} />
+            [0, 0, 1.48, 0.09, true],
+            [0.24, 0.18, 1.28, -0.14, true],
+            [-0.22, 0.22, 1.34, 0.16, false],
+            [0.14, -0.22, 1.05, -0.22, false],
+            [-0.3, -0.1, 0.92, 0.24, false],
+          ].map(([ox, oz, h, tilt, hasHead], si) => (
+            <group
+              key={si}
+              position={[ox as number, 0, oz as number]}
+              rotation={[tilt as number, si * 0.7, (tilt as number) * 0.8]}
+            >
+              <mesh position={[0, (h as number) * 0.5, 0]} material={REED_STALK_MAT}>
+                <cylinderGeometry args={[0.02, 0.032, h as number, 6]} />
               </mesh>
-              {si === 0 && (
-                <mesh position={[0, h * 0.88, 0]} material={REED_HEAD_MAT}>
-                  <cylinderGeometry args={[0.052, 0.052, 0.26, 6]} />
+              {/* Side grass blade */}
+              <mesh
+                position={[0.09, (h as number) * 0.35, 0]}
+                rotation={[0, 0, -0.45]}
+                scale={[0.03, (h as number) * 0.42, 0.008]}
+                material={LOTUS_LEAF_MAT}
+              >
+                <sphereGeometry args={[1, 5, 4]} />
+              </mesh>
+              {hasHead && (
+                <mesh position={[0, (h as number) * 0.86, 0]} material={REED_HEAD_MAT}>
+                  <capsuleGeometry args={[0.048, 0.22, 5, 7]} />
                 </mesh>
               )}
             </group>
@@ -4519,14 +4617,27 @@ export const ExhibitionEnvironmentLayer: React.FC<{
                   const isRipe = (row + col + (sideSign > 0 ? 1 : 0)) % 2 === 0;
                   return (
                     <group key={`paddy-${col}-${row}`} position={[centerX, 0, centerZ]}>
-                      {/* Earthen paddy dike border */}
-                      <mesh position={[0, 0.04, 0]} material={RICE_BUND_MAT}>
-                        <boxGeometry args={[18.2, 0.08, plotLen - 0.35]} />
+                      {/* Earthen paddy dike border (slightly raised for crisp depth) */}
+                      <mesh position={[0, 0.06, 0]} material={RICE_BUND_MAT}>
+                        <boxGeometry args={[18.5, 0.12, plotLen - 0.28]} />
                       </mesh>
                       {/* Lush green or golden ripe rice crop bed */}
-                      <mesh position={[0, 0.14, 0]} material={isRipe ? RICE_FIELD_RIPE_MAT : RICE_FIELD_GREEN_MAT}>
-                        <boxGeometry args={[16.8, 0.2, plotLen - 1.75]} />
+                      <mesh position={[0, 0.15, 0]} material={isRipe ? RICE_FIELD_RIPE_MAT : RICE_FIELD_GREEN_MAT}>
+                        <boxGeometry args={[16.8, 0.18, plotLen - 1.75]} />
                       </mesh>
+                      {/* Raised crop furrow ridges so rice paddies have real texture & depth */}
+                      {[-5.6, -2.8, 0, 2.8, 5.6].map((rx, ri) => (
+                        <mesh
+                          key={`furrow-${ri}`}
+                          position={[rx, 0.28, 0]}
+                        >
+                          <boxGeometry args={[1.35, 0.12, plotLen - 2.3]} />
+                          <meshStandardMaterial
+                            color={isRipe ? (ri % 2 === 0 ? '#eab308' : '#ca8a04') : ri % 2 === 0 ? '#65a30d' : '#4d7c0f'}
+                            roughness={0.95}
+                          />
+                        </mesh>
+                      ))}
                     </group>
                   );
                 });

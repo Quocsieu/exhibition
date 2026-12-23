@@ -371,6 +371,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           audioElRef.current = audio;
 
           const cleanup = () => {
+            npcWebAudioPlayer.detachExternalAudioElement(audio);
             audio.onplay = null;
             audio.onplaying = null;
             audio.onpause = null;
@@ -380,6 +381,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
 
           let playSignaled = false;
           audio.onplaying = () => {
+            npcWebAudioPlayer.attachExternalAudioElement(audio);
             if (playSignaled) return;
             playSignaled = true;
             if (!controller.signal.aborted && !isStale()) {

@@ -4,6 +4,7 @@ import {
   type V28RedemptionStatus,
   type V28VisitorRewardStatusResponse,
 } from '../../services/v28Api';
+import { useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
 
 export interface RewardRedemptionModalProps {
   versionId: string;
@@ -15,33 +16,194 @@ export interface RewardRedemptionModalProps {
   onClose: () => void;
 }
 
-const STATUS_META: Record<
-  V28RedemptionStatus,
-  { label: string; bg: string; color: string; desc: string }
-> = {
-  PENDING: {
-    label: 'Đang chờ duyệt',
-    bg: '#fef3c7',
-    color: '#92400e',
-    desc: 'Yêu cầu của bạn đã được ghi nhận. Ban tổ chức sẽ xác minh lịch sử tham quan và liên hệ trước khi trao quà.',
+type RewardTextPack = {
+  dialogLabel: string;
+  defaultTitle: string;
+  subtitle: string;
+  closeLabel: string;
+  checkingProgress: string;
+  progressTitle: (done: number, total: number) => string;
+  recordedSummary: (recorded: number, total: string | number) => string;
+  requestCode: string;
+  recipientLine: string;
+  contactLine: string;
+  rejectionReason: string;
+  nameLabel: string;
+  namePlaceholder: string;
+  phoneLabel: string;
+  phonePlaceholder: string;
+  emailLabel: string;
+  emailPlaceholder: string;
+  consentText: string;
+  submitBtn: string;
+  submittingBtn: string;
+  submitError: string;
+  loadingReq: string;
+  remainingPrefix: string;
+  remainingBooths: (n: number) => string;
+  remainingSuffix: string;
+  status: Record<V28RedemptionStatus, { label: string; bg: string; color: string; desc: string }>;
+};
+
+const REWARD_I18N: Record<UiLocale, RewardTextPack> = {
+  vi: {
+    dialogLabel: 'Đăng ký nhận quà tham quan',
+    defaultTitle: 'Quà tặng Triển Lãm 3D',
+    subtitle: 'Ban tổ chức xác minh trước khi trao quà',
+    closeLabel: 'Đóng cửa sổ nhận quà',
+    checkingProgress: 'Đang kiểm tra tiến độ...',
+    progressTitle: (done, total) => `Đã tham quan ${done}/${total} gian`,
+    recordedSummary: (recorded, total) => `Đã ghi nhận: ${recorded}/${total} gian`,
+    requestCode: 'Mã yêu cầu:',
+    recipientLine: 'Người nhận:',
+    contactLine: 'Liên hệ:',
+    rejectionReason: 'Lý do từ chối:',
+    nameLabel: 'Tên người nhận *',
+    namePlaceholder: 'Nguyễn Văn A',
+    phoneLabel: 'Số điện thoại',
+    phonePlaceholder: '0901234567',
+    emailLabel: 'Email (tuỳ chọn)',
+    emailPlaceholder: 'ban@example.com',
+    consentText: 'Đồng ý cung cấp thông tin để BTC xác minh và trao quà.',
+    submitBtn: 'Gửi đăng ký nhận quà',
+    submittingBtn: 'Đang gửi...',
+    submitError: 'Không thể gửi yêu cầu đăng ký nhận quà.',
+    loadingReq: 'Đang tải điều kiện tham quan...',
+    remainingPrefix: 'Khám phá thêm',
+    remainingBooths: (n) => `${n} gian nữa`,
+    remainingSuffix: 'để mở đăng ký nhận quà.',
+    status: {
+      PENDING: {
+        label: 'Chờ duyệt',
+        bg: '#fef3c7',
+        color: '#92400e',
+        desc: 'Đã ghi nhận. BTC sẽ xác minh và liên hệ trao quà.',
+      },
+      APPROVED: {
+        label: 'Đã duyệt',
+        bg: '#dcfce7',
+        color: '#166534',
+        desc: 'BTC sẽ sớm liên hệ xác minh và trao quà.',
+      },
+      REJECTED: {
+        label: 'Từ chối',
+        bg: '#fee2e2',
+        color: '#991b1b',
+        desc: 'Yêu cầu chưa đạt điều kiện xác minh.',
+      },
+      FULFILLED: {
+        label: 'Đã trao quà',
+        bg: '#dbeafe',
+        color: '#1e40af',
+        desc: 'Đã hoàn tất trao quà cho yêu cầu này.',
+      },
+    },
   },
-  APPROVED: {
-    label: 'Đã được duyệt',
-    bg: '#dcfce7',
-    color: '#166534',
-    desc: 'Yêu cầu đã được phê duyệt. Ban tổ chức sẽ liên hệ để xác minh người nhận và tiến hành trao quà.',
+  en: {
+    dialogLabel: 'Visitor Gift Registration',
+    defaultTitle: '3D Expo Visitor Gift',
+    subtitle: 'Verified by organizers before fulfillment',
+    closeLabel: 'Close gift dialog',
+    checkingProgress: 'Checking progress...',
+    progressTitle: (done, total) => `Visited ${done}/${total} booths`,
+    recordedSummary: (recorded, total) => `Recorded: ${recorded}/${total} booths`,
+    requestCode: 'Request code:',
+    recipientLine: 'Recipient:',
+    contactLine: 'Contact:',
+    rejectionReason: 'Reason:',
+    nameLabel: 'Full name *',
+    namePlaceholder: 'John Doe',
+    phoneLabel: 'Phone number',
+    phonePlaceholder: '+84 901 234 567',
+    emailLabel: 'Email (optional)',
+    emailPlaceholder: 'you@example.com',
+    consentText: 'I agree to share contact details for gift verification.',
+    submitBtn: 'Submit gift request',
+    submittingBtn: 'Submitting...',
+    submitError: 'Could not submit gift request.',
+    loadingReq: 'Loading eligibility requirements...',
+    remainingPrefix: 'Visit',
+    remainingBooths: (n) => `${n} more booth${n === 1 ? '' : 's'}`,
+    remainingSuffix: 'to unlock gift registration.',
+    status: {
+      PENDING: {
+        label: 'Pending',
+        bg: '#fef3c7',
+        color: '#92400e',
+        desc: 'Request received. Organizers will verify and reach out.',
+      },
+      APPROVED: {
+        label: 'Approved',
+        bg: '#dcfce7',
+        color: '#166534',
+        desc: 'Approved! Organizers will contact you soon.',
+      },
+      REJECTED: {
+        label: 'Rejected',
+        bg: '#fee2e2',
+        color: '#991b1b',
+        desc: 'Request did not meet verification criteria.',
+      },
+      FULFILLED: {
+        label: 'Fulfilled',
+        bg: '#dbeafe',
+        color: '#1e40af',
+        desc: 'Your gift has been fulfilled.',
+      },
+    },
   },
-  REJECTED: {
-    label: 'Bị từ chối',
-    bg: '#fee2e2',
-    color: '#991b1b',
-    desc: 'Yêu cầu chưa đạt điều kiện xác minh của ban tổ chức.',
-  },
-  FULFILLED: {
-    label: 'Đã trao quà',
-    bg: '#dbeafe',
-    color: '#1e40af',
-    desc: 'Ban tổ chức đã xác nhận hoàn tất trao quà cho yêu cầu này.',
+  zh: {
+    dialogLabel: '参观礼遇登记',
+    defaultTitle: '3D 展览参观礼遇',
+    subtitle: '主办方核实参观记录后发放',
+    closeLabel: '关闭礼遇窗口',
+    checkingProgress: '正在检查进度...',
+    progressTitle: (done, total) => `已参观 ${done}/${total} 个展位`,
+    recordedSummary: (recorded, total) => `已记录：${recorded}/${total} 个展位`,
+    requestCode: '申请编号：',
+    recipientLine: '领取人：',
+    contactLine: '联系方式：',
+    rejectionReason: '拒绝原因：',
+    nameLabel: '收件人姓名 *',
+    namePlaceholder: '请输入姓名',
+    phoneLabel: '手机号码',
+    phonePlaceholder: '请输入电话',
+    emailLabel: '邮箱（选填）',
+    emailPlaceholder: 'you@example.com',
+    consentText: '同意提供以上信息仅用于本次活动核实与发奖。',
+    submitBtn: '提交礼遇申请',
+    submittingBtn: '提交中...',
+    submitError: '无法提交礼遇申请。',
+    loadingReq: '正在加载参与条件...',
+    remainingPrefix: '再参观',
+    remainingBooths: (n) => `${n} 个展位`,
+    remainingSuffix: '即可解锁礼遇登记。',
+    status: {
+      PENDING: {
+        label: '待审核',
+        bg: '#fef3c7',
+        color: '#92400e',
+        desc: '已提交申请，主办方将核实并与您联系。',
+      },
+      APPROVED: {
+        label: '已通过',
+        bg: '#dcfce7',
+        color: '#166534',
+        desc: '审核已通过，主办方将尽快联系发放。',
+      },
+      REJECTED: {
+        label: '未通过',
+        bg: '#fee2e2',
+        color: '#991b1b',
+        desc: '申请未满足核实条件。',
+      },
+      FULFILLED: {
+        label: '已发放',
+        bg: '#dbeafe',
+        color: '#1e40af',
+        desc: '已完成礼遇发放。',
+      },
+    },
   },
 };
 
@@ -54,6 +216,9 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
   onStatusUpdated,
   onClose,
 }) => {
+  const [uiLocale] = useUiLocale();
+  const t = REWARD_I18N[uiLocale] || REWARD_I18N.vi;
+
   const [recipientName, setRecipientName] = useState('');
   const [contactPhone, setContactPhone] = useState('');
   const [contactEmail, setContactEmail] = useState('');
@@ -80,6 +245,11 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
       ? Math.min(100, Math.round((recorded / required) * 100))
       : 0;
   const redemption = rewardStatus?.redemption ?? null;
+  const rawTitle = rewardStatus?.rewardTitle?.trim() || '';
+  const displayTitle =
+    rawTitle && uiLocale === 'vi' && !/grand\s*expo|v28/i.test(rawTitle)
+      ? rawTitle
+      : t.defaultTitle;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -95,15 +265,27 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
       });
       onStatusUpdated(updated);
     } catch (err) {
-      setError((err as Error).message || 'Không thể gửi yêu cầu đăng ký nhận quà.');
+      setError((err as Error).message || t.submitError);
     } finally {
       setSubmitting(false);
     }
   };
 
+  const inputStyle: React.CSSProperties = {
+    width: '100%',
+    boxSizing: 'border-box',
+    padding: '8px 10px',
+    borderRadius: 9,
+    border: '1px solid #cbd5e1',
+    fontSize: 13,
+    background: '#fff',
+    color: '#0f172a',
+  };
+
   return (
     <div
       data-testid="v28-reward-modal-backdrop"
+      onClick={onClose}
       onPointerDown={(e) => e.stopPropagation()}
       onWheel={(e) => e.stopPropagation()}
       style={{
@@ -122,70 +304,100 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
       <section
         role="dialog"
         aria-modal="true"
-        aria-label="Đăng ký nhận quà tham quan"
+        aria-label={t.dialogLabel}
         data-testid="v28-reward-modal"
+        onClick={(e) => e.stopPropagation()}
         style={{
-          width: isMobileUi ? 'min(420px, 100%)' : 440,
+          width: isMobileUi ? 'min(410px, 100%)' : 420,
           maxHeight: isMobileLandscape ? '92dvh' : '86dvh',
           overflowY: 'auto',
           background: '#ffffff',
           borderRadius: 16,
-          padding: isMobileLandscape ? 14 : 18,
+          padding: isMobileLandscape ? 14 : 16,
           boxShadow: '0 20px 50px rgba(15, 23, 42, 0.35)',
-          border: '1px solid #cbd5e1',
+          border: '1px solid #e2e8f0',
           display: 'flex',
           flexDirection: 'column',
-          gap: 12,
+          gap: 10,
           boxSizing: 'border-box',
         }}
       >
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
-          <div>
-            <strong style={{ fontSize: 16, color: '#0f172a', display: 'block' }}>
-              🎁 {rewardStatus?.rewardTitle || 'Quà tặng tham quan Grand Expo V28'}
-            </strong>
-            <span style={{ fontSize: 12, color: '#64748b' }}>
-              Xác minh lịch sử tham quan trước khi trao quà
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+            <span
+              style={{
+                width: 34,
+                height: 34,
+                borderRadius: 10,
+                background: '#fff7ed',
+                border: '1px solid #fed7aa',
+                color: '#ea580c',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                flexShrink: 0,
+              }}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="3" y="8" width="18" height="4" rx="1" />
+                <path d="M12 8v13" />
+                <path d="M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7" />
+                <path d="M7.5 8a2.5 2.5 0 0 1 0-5C9 3 12 8 12 8s3-5 4.5-5a2.5 2.5 0 0 1 0 5" />
+              </svg>
             </span>
+            <div style={{ minWidth: 0 }}>
+              <strong style={{ fontSize: 15, color: '#0f172a', display: 'block', lineHeight: 1.25 }}>
+                {displayTitle}
+              </strong>
+              <span style={{ fontSize: 11.5, color: '#64748b' }}>
+                {t.subtitle}
+              </span>
+            </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            aria-label="Đóng cửa sổ nhận quà"
+            aria-label={t.closeLabel}
             style={{
-              minWidth: 40,
-              minHeight: 40,
-              borderRadius: 10,
+              width: 34,
+              height: 34,
+              borderRadius: 9,
               border: '1px solid #cbd5e1',
               background: '#f8fafc',
-              color: '#0f172a',
-              fontWeight: 700,
+              color: '#334155',
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
               cursor: 'pointer',
               flexShrink: 0,
             }}
           >
-            ✕
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+              <path d="M18 6L6 18M6 6l12 12" />
+            </svg>
           </button>
         </div>
 
-        {/* Progress Bar */}
+        {/* Compact Progress Bar */}
         <div
           style={{
-            padding: 12,
-            borderRadius: 12,
+            padding: '10px 12px',
+            borderRadius: 11,
             background: '#f8fafc',
             border: '1px solid #e2e8f0',
           }}
         >
-          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 13, fontWeight: 700, color: '#0f172a' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5, fontWeight: 700, color: '#0f172a' }}>
             <span>
               {loading || required === null
-                ? 'Đang kiểm tra tiến độ...'
-                : `Đã tham quan ${Math.min(recorded, required)}/${required} gian để mở đăng ký nhận quà`}
+                ? t.checkingProgress
+                : t.progressTitle(Math.min(recorded, required), required)}
             </span>
-            <span style={{ color: '#0284c7' }}>{pct}%</span>
+            <span style={{ color: required !== null && recorded >= required ? '#059669' : '#0284c7' }}>
+              {pct}%
+            </span>
           </div>
-          <div style={{ marginTop: 8, height: 8, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
+          <div style={{ marginTop: 6, height: 7, borderRadius: 999, background: '#e2e8f0', overflow: 'hidden' }}>
             <div
               style={{
                 width: `${pct}%`,
@@ -196,8 +408,8 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
               }}
             />
           </div>
-          <div style={{ marginTop: 6, fontSize: 11.5, color: '#64748b' }}>
-            Tổng gian hàng duy nhất được máy chủ ghi nhận: <strong>{recorded}/{rewardStatus?.totalBooths ?? '...'}</strong> gian.
+          <div style={{ marginTop: 5, fontSize: 11, color: '#64748b' }}>
+            {t.recordedSummary(recorded, rewardStatus?.totalBooths ?? '...')}
           </div>
         </div>
 
@@ -207,61 +419,57 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
             data-testid="v28-reward-status-card"
             style={{
               padding: 12,
-              borderRadius: 12,
+              borderRadius: 11,
               border: '1px solid #cbd5e1',
               background: '#fff',
               display: 'flex',
               flexDirection: 'column',
-              gap: 8,
+              gap: 6,
             }}
           >
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#475569' }}>
-                Mã yêu cầu: <strong style={{ color: '#0f172a' }}>{redemption.redemptionCode}</strong>
+              <span style={{ fontSize: 12, fontWeight: 700, color: '#475569' }}>
+                {t.requestCode} <strong style={{ color: '#0f172a' }}>{redemption.redemptionCode}</strong>
               </span>
               <span
                 data-testid="v28-reward-status-badge"
                 style={{
-                  background: STATUS_META[redemption.status].bg,
-                  color: STATUS_META[redemption.status].color,
-                  fontSize: 12,
+                  background: t.status[redemption.status].bg,
+                  color: t.status[redemption.status].color,
+                  fontSize: 11.5,
                   fontWeight: 800,
-                  padding: '3px 10px',
+                  padding: '2px 9px',
                   borderRadius: 999,
                 }}
               >
-                {STATUS_META[redemption.status].label}
+                {t.status[redemption.status].label}
               </span>
             </div>
-            <p style={{ margin: 0, fontSize: 12.5, color: '#334155', lineHeight: 1.45 }}>
-              {STATUS_META[redemption.status].desc}
+            <p style={{ margin: 0, fontSize: 12, color: '#334155', lineHeight: 1.4 }}>
+              {t.status[redemption.status].desc}
             </p>
-            <div style={{ fontSize: 12, color: '#475569' }}>
-              Người nhận: <strong>{redemption.recipientName}</strong> · Liên hệ: <strong>{redemption.maskedContact}</strong>
+            <div style={{ fontSize: 11.5, color: '#475569' }}>
+              {t.recipientLine} <strong>{redemption.recipientName}</strong> · {t.contactLine} <strong>{redemption.maskedContact}</strong>
             </div>
             {redemption.rejectionReason && (
               <div
                 style={{
-                  padding: '8px 10px',
+                  padding: '7px 9px',
                   borderRadius: 8,
                   background: '#fef2f2',
                   color: '#991b1b',
-                  fontSize: 12,
+                  fontSize: 11.5,
                 }}
               >
-                Lý do từ chối: {redemption.rejectionReason}
+                {t.rejectionReason} {redemption.rejectionReason}
               </div>
             )}
           </div>
         ) : rewardStatus?.eligibleToSubmit ? (
-          /* Case 2: Eligible (>= 30 booths) -> Redemption Request Form */
-          <form onSubmit={handleSubmit} data-testid="v28-reward-form" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            <div style={{ fontSize: 12, color: '#334155', background: '#f0f9ff', padding: '8px 10px', borderRadius: 8, border: '1px solid #bae6fd' }}>
-              Bạn đã đạt mốc đăng ký. Vui lòng điền thông tin tối thiểu để ban tổ chức xác minh và liên hệ trao quà (không phát quà tự động).
-            </div>
-
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>
-              Tên người nhận *
+          /* Case 2: Eligible -> Compact Redemption Form */
+          <form onSubmit={handleSubmit} data-testid="v28-reward-form" style={{ display: 'flex', flexDirection: 'column', gap: 9 }}>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12, fontWeight: 600, color: '#0f172a' }}>
+              {t.nameLabel}
               <input
                 type="text"
                 required
@@ -269,54 +477,53 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
                 maxLength={80}
                 value={recipientName}
                 onChange={(e) => setRecipientName(e.target.value)}
-                placeholder="Nguyễn Văn A"
+                placeholder={t.namePlaceholder}
                 data-testid="v28-reward-name-input"
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
+                style={inputStyle}
               />
             </label>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>
-              Số điện thoại (hoặc nhập Email bên dưới)
-              <input
-                type="tel"
-                maxLength={24}
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                placeholder="0901234567"
-                data-testid="v28-reward-phone-input"
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
-              />
-            </label>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(160px, 1fr))', gap: 8 }}>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12, fontWeight: 600, color: '#0f172a' }}>
+                {t.phoneLabel}
+                <input
+                  type="tel"
+                  maxLength={24}
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  placeholder={t.phonePlaceholder}
+                  data-testid="v28-reward-phone-input"
+                  style={inputStyle}
+                />
+              </label>
 
-            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, fontWeight: 600, color: '#0f172a' }}>
-              Email (không bắt buộc nếu đã nhập SĐT)
-              <input
-                type="email"
-                maxLength={120}
-                value={contactEmail}
-                onChange={(e) => setContactEmail(e.target.value)}
-                placeholder="ban@example.com"
-                data-testid="v28-reward-email-input"
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13 }}
-              />
-            </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 3, fontSize: 12, fontWeight: 600, color: '#0f172a' }}>
+                {t.emailLabel}
+                <input
+                  type="email"
+                  maxLength={120}
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  placeholder={t.emailPlaceholder}
+                  data-testid="v28-reward-email-input"
+                  style={inputStyle}
+                />
+              </label>
+            </div>
 
-            <label style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 12, color: '#334155', cursor: 'pointer' }}>
+            <label style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: 11.5, color: '#475569', cursor: 'pointer', lineHeight: 1.35 }}>
               <input
                 type="checkbox"
                 checked={consentAccepted}
                 onChange={(e) => setConsentAccepted(e.target.checked)}
                 data-testid="v28-reward-consent-checkbox"
-                style={{ marginTop: 2 }}
               />
-              <span>
-                Tôi đồng ý cung cấp thông tin liên hệ trên chỉ nhằm mục đích để ban tổ chức xác minh và trao quà cho sự kiện này.
-              </span>
+              <span>{t.consentText}</span>
             </label>
 
             {error && (
-              <div style={{ padding: '8px 10px', borderRadius: 8, background: '#fef2f2', color: '#991b1b', fontSize: 12 }}>
-                ⚠️ {error}
+              <div style={{ padding: '7px 9px', borderRadius: 8, background: '#fef2f2', color: '#991b1b', fontSize: 12 }}>
+                {error}
               </div>
             )}
 
@@ -325,29 +532,29 @@ export const RewardRedemptionModal: React.FC<RewardRedemptionModalProps> = ({
               disabled={submitting}
               data-testid="v28-reward-submit-btn"
               style={{
-                minHeight: 44,
+                minHeight: 40,
                 borderRadius: 10,
                 border: 'none',
                 background: submitting ? '#94a3b8' : 'var(--v28-youth-blue, #0057b8)',
                 color: '#fff',
                 fontWeight: 700,
-                fontSize: 13.5,
+                fontSize: 13,
                 cursor: submitting ? 'not-allowed' : 'pointer',
               }}
             >
-              {submitting ? 'Đang gửi yêu cầu...' : 'Gửi yêu cầu đăng ký nhận quà'}
+              {submitting ? t.submittingBtn : t.submitBtn}
             </button>
           </form>
         ) : (
           /* Case 3: Not yet eligible */
-          <div style={{ fontSize: 12.5, color: '#475569', lineHeight: 1.5 }}>
+          <div style={{ fontSize: 12, color: '#475569', lineHeight: 1.45 }}>
             {required === null ? (
-              'Đang tải điều kiện tham quan từ máy chủ...'
+              t.loadingReq
             ) : (
               <>
-                Hãy tiếp tục khám phá và tương tác trực tiếp tại ít nhất{' '}
-                <strong>{Math.max(0, required - recorded)} gian hàng nữa</strong> để mở biểu mẫu đăng ký nhận quà.
-                Mọi yêu cầu sau khi gửi sẽ được ban tổ chức xác minh trước khi trao quà.
+                {t.remainingPrefix}{' '}
+                <strong>{t.remainingBooths(Math.max(0, required - recorded))}</strong>{' '}
+                {t.remainingSuffix}
               </>
             )}
           </div>

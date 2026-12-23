@@ -9,6 +9,13 @@ import { EnvironmentThemeSelector } from './EnvironmentThemeSelector';
 import { LiveBackdropStudio } from './LiveBackdropStudio';
 import { McAvatarSetupCard } from './McAvatarSetupCard';
 import { DomainOnboardingPanel } from './DomainOnboardingPanel';
+import {
+  fetchBoothOrderEmails,
+  fetchBoothRegistrations,
+  reviewBoothRegistration,
+  saveBoothOrderEmail,
+  type V28BoothRegistrationRequest,
+} from '../../services/v28OrderApi';
 
 export const AdminMultiShopView: React.FC<{
   onWorldUpdated?: () => void;
@@ -43,6 +50,10 @@ export const AdminMultiShopView: React.FC<{
   const [companyName, setCompanyName] = useState('');
   const [category, setCategory] = useState('Đặc sản & Nông sản');
   const [boothId, setBoothId] = useState('');
+  const [ownerEmail, setOwnerEmail] = useState('');
+  const [emailMap, setEmailMap] = useState<Record<string, string>>({});
+  const [regRequests, setRegRequests] = useState<V28BoothRegistrationRequest[]>([]);
+  const [regBoothPicks, setRegBoothPicks] = useState<Record<string, string>>({});
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [maxProducts, setMaxProducts] = useState(50);
@@ -59,6 +70,15 @@ export const AdminMultiShopView: React.FC<{
       setAccounts(exRes.accounts || []);
       setBooths(exRes.booths || []);
       setSubmissions(subRes.submissions || []);
+      const tok = localStorage.getItem('expo_admin_token') || '';
+      if (tok) {
+        const [emails, regs] = await Promise.all([
+          fetchBoothOrderEmails({ Authorization: `Bearer ${tok}` }).catch(() => ({})),
+          fetchBoothRegistrations({ Authorization: `Bearer ${tok}` }).catch(() => []),
+        ]);
+        setEmailMap(emails);
+        setRegRequests(regs);
+      }
     } catch (e) {
       setErr((e as Error).message || 'Không tải được dữ liệu Multi-Shop.');
     }
@@ -82,10 +102,15 @@ export const AdminMultiShopView: React.FC<{
         password,
         maxProducts,
       });
+      if (boothId && ownerEmail.trim()) {
+        const tok = localStorage.getItem('expo_admin_token') || '';
+        await saveBoothOrderEmail({ Authorization: `Bearer ${tok}` }, boothId, ownerEmail.trim()).catch(() => {});
+      }
       setMsg(`Đã tạo tài khoản '${username.trim()}' (tối đa ${maxProducts} sản phẩm).`);
       setCompanyName('');
       setUsername('');
       setPassword('');
+      setOwnerEmail('');
       await loadData();
       onWorldUpdated?.();
     } catch (e2) {
@@ -131,18 +156,126 @@ export const AdminMultiShopView: React.FC<{
         </div>
       )}
 
-      <form
-        onSubmit={handleCreate}
-        style={{
-          background: '#fff',
-          borderRadius: 14,
-          padding: 18,
-          border: '1px solid #e2e8f0',
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
-          gap: 12,
-        }}
-      >
+      <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0' }}>
+        <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>
+          📨 Yêu cầu đăng ký mở gian hàng ({regRequests.filter((r) => r.status === 'pending').length} chờ duyệt)
+        </div>
+        {regRequests.length === 0 ? (
+          <div style={{ fontSize: 13, color: '#64748b' }}>Chưa có yêu cầu đăng ký gian hàng nào.</div>
+        ) : (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {regRequests.map((req) => (
+              <div
+                key={req.id}
+                style={{
+                  border: '1px solid #e2e8f0',
+                  borderRadius: 10,
+                  padding: '10px 12px',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  gap: 10,
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                }}
+              >
+                <div style={{ fontSize: 13, flex: 1, minWidth: 230 }}>
+                  <strong>{req.companyName}</strong> ({req.category}) · <code>{req.username}</code>
+                  <div style={{ fontSize: 12, color: '#475569' }}>
+                    📧 {req.ownerEmail} {req.contactPhone ? `· 📞 ${req.contactPhone}` : ''}
+                  </div>
+                  {req.note && <div style={{ fontSize: 12, color: '#64748b' }}>📝 {req.note}</div>}
+                </div>
+                {req.status === 'pending' ? (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+                    <select
+                      value={regBoothPicks[req.id] || ''}
+                      onChange={(e) => setRegBoothPicks((p) => ({ ...p, [req.id]: e.target.value }))}
+                      style={{ padding: '6px 8px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 12 }}
+                    >
+                      <option value="">-- Gán gian 3D (tùy chọn) --</option>
+                      {booths.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          {b.name} ({b.id})
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      className="v28-btn v28-btn--primary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={async () => {
+                        const tok = localStorage.getItem('expo_admin_token') || '';
+                        try {
+                          await reviewBoothRegistration(
+                            { Authorization: `Bearer ${tok}` },
+                            req.id,
+                            { decision: 'approved', boothId: regBoothPicks[req.id] || null }
+                          );
+                          setMsg(`Đã duyệt '${req.companyName}' — tài khoản '${req.username}' đăng nhập được ngay!`);
+                          await loadData();
+                          onWorldUpdated?.();
+                        } catch (e) {
+                          setErr((e as Error).message || 'Không thể duyệt.');
+                        }
+                      }}
+                    >
+                      ✅ Duyệt
+                    </button>
+                    <button
+                      type="button"
+                      className="v28-btn v28-btn--secondary"
+                      style={{ padding: '6px 12px', fontSize: 12.5 }}
+                      onClick={async () => {
+                        const tok = localStorage.getItem('expo_admin_token') || '';
+                        try {
+                          await reviewBoothRegistration(
+                            { Authorization: `Bearer ${tok}` },
+                            req.id,
+                            { decision: 'rejected', reviewerNote: 'Chưa đủ điều kiện' }
+                          );
+                          setMsg(`Đã từ chối '${req.companyName}'.`);
+                          await loadData();
+                        } catch (e) {
+                          setErr((e as Error).message || 'Không thể từ chối.');
+                        }
+                      }}
+                    >
+                      ❌ Từ chối
+                    </button>
+                  </div>
+                ) : (
+                  <span
+                    style={{
+                      fontSize: 12,
+                      fontWeight: 700,
+                      padding: '3px 10px',
+                      borderRadius: 999,
+                      background: req.status === 'approved' ? '#ecfdf5' : '#fef2f2',
+                      color: req.status === 'approved' ? '#047857' : '#b91c1c',
+                    }}
+                  >
+                    {req.status === 'approved' ? 'Đã duyệt' : 'Đã từ chối'}
+                  </span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      <details style={{ background: '#fff', borderRadius: 14, padding: 14, border: '1px solid #e2e8f0' }}>
+        <summary style={{ cursor: 'pointer', fontWeight: 700, fontSize: 13.5, color: '#334155' }}>
+          + Tạo tài khoản thủ công (tùy chọn)
+        </summary>
+        <form
+          onSubmit={handleCreate}
+          style={{
+            paddingTop: 12,
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+            gap: 12,
+          }}
+        >
         <div style={{ gridColumn: '1 / -1', fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
           Cấp Gian hàng & Tài khoản Doanh nghiệp (Quota mặc định 50 SP)
         </div>
@@ -212,12 +345,23 @@ export const AdminMultiShopView: React.FC<{
             style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
           />
         </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
+          Email nhận đơn hàng
+          <input
+            type="email"
+            value={ownerEmail}
+            onChange={(e) => setOwnerEmail(e.target.value)}
+            placeholder="chugian@email.com"
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+          />
+        </label>
         <div style={{ gridColumn: '1 / -1', display: 'flex', justifyContent: 'flex-end' }}>
           <button type="submit" disabled={loading} className="v28-btn v28-btn--primary">
             {loading ? 'Đang tạo...' : '+ Cấp tài khoản doanh nghiệp'}
           </button>
         </div>
       </form>
+      </details>
 
       <div style={{ background: '#fff', borderRadius: 14, padding: 18, border: '1px solid #e2e8f0' }}>
         <div style={{ fontWeight: 700, fontSize: 15, marginBottom: 10 }}>
@@ -241,10 +385,15 @@ export const AdminMultiShopView: React.FC<{
                   border: '1px solid #e2e8f0',
                 }}
               >
-                <div style={{ fontSize: 13 }}>
+                <div style={{ fontSize: 13, flex: 1, minWidth: 240 }}>
                   <strong>{acc.username}</strong> — {acc.companyName || acc.companyId} · Gian:{' '}
                   <strong>{acc.boothName || acc.boothId || 'Chưa gán'}</strong> · Quota:{' '}
                   <strong>{acc.maxProducts} SP</strong>
+                  {acc.boothId && (
+                    <div style={{ fontSize: 12, color: '#475569', marginTop: 4 }}>
+                      📧 Email nhận đơn: <strong>{emailMap[acc.boothId] || 'sieunguyensal@gmail.com'}</strong>
+                    </div>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -352,6 +501,30 @@ export const ExhibitorPortalView: React.FC<{
   const [activeExhId, setActiveExhId] = useState('');
   const [envTheme, setEnvTheme] = useState<V28EnvironmentTheme>('indoor_hall');
   const [savingEnvTheme, setSavingEnvTheme] = useState(false);
+  const [boothLinkCopied, setBoothLinkCopied] = useState(false);
+
+  const handleCopyBoothShareLink = async () => {
+    if (!boothId) return;
+    const url = `${window.location.origin}/?booth=${encodeURIComponent(boothId)}`;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(url);
+      } else {
+        const textarea = document.createElement('textarea');
+        textarea.value = url;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        document.execCommand('copy');
+        document.body.removeChild(textarea);
+      }
+      setBoothLinkCopied(true);
+      window.setTimeout(() => setBoothLinkCopied(false), 2000);
+    } catch {
+      // ignore clipboard errors
+    }
+  };
 
   const loadBooth = useCallback(async () => {
     try {
@@ -449,9 +622,41 @@ export const ExhibitorPortalView: React.FC<{
             Kho sản phẩm: <strong>{quota.activeCount} / {quota.max}</strong> (Còn thêm được {quota.remaining} sản phẩm)
           </div>
         </div>
-        <button type="button" className="v28-btn v28-btn--primary" onClick={onOpenCatalog}>
-          Quản lý Kho sản phẩm &amp; Import URL
-        </button>
+        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+          {boothId && (
+            <button
+              type="button"
+              onClick={() => void handleCopyBoothShareLink()}
+              className="v28-btn v28-btn--secondary"
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 6,
+                borderColor: boothLinkCopied ? '#10b981' : undefined,
+                color: boothLinkCopied ? '#047857' : undefined,
+                background: boothLinkCopied ? '#ecfdf5' : undefined,
+              }}
+            >
+              {boothLinkCopied ? (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M20 6L9 17l-5-5" />
+                </svg>
+              ) : (
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="18" cy="5" r="3" />
+                  <circle cx="6" cy="12" r="3" />
+                  <circle cx="18" cy="19" r="3" />
+                  <line x1="8.59" y1="13.51" x2="15.42" y2="17.49" />
+                  <line x1="15.41" y1="6.51" x2="8.59" y2="10.49" />
+                </svg>
+              )}
+              <span>{boothLinkCopied ? 'Đã chép link gian' : 'Chia sẻ gian hàng'}</span>
+            </button>
+          )}
+          <button type="button" className="v28-btn v28-btn--primary" onClick={onOpenCatalog}>
+            Quản lý Kho sản phẩm &amp; Import URL
+          </button>
+        </div>
       </div>
 
       {/* Zero-scroll 3-Tab Switcher for Exhibitor Portal */}
@@ -459,13 +664,14 @@ export const ExhibitorPortalView: React.FC<{
         role="tablist"
         aria-label="Mục quản lý gian hàng"
         style={{
-          display: 'inline-flex',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
           gap: 6,
           padding: 4,
           borderRadius: 12,
           background: '#e2e8f0',
-          alignSelf: 'flex-start',
-          flexWrap: 'wrap',
+          width: '100%',
+          maxWidth: 680,
         }}
       >
         {(
@@ -582,14 +788,14 @@ export const ExhibitorPortalView: React.FC<{
           }}
         >
           <div style={{ fontWeight: 700, fontSize: 15 }}>Thông tin Gian hàng</div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 12 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(210px, 100%), 1fr))', gap: 12, alignItems: 'end' }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
               Tên gian hàng
               <input
                 value={boothName}
                 onChange={(e) => setBoothName(e.target.value)}
                 required
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -597,7 +803,7 @@ export const ExhibitorPortalView: React.FC<{
               <input
                 value={tagline}
                 onChange={(e) => setTagline(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -605,7 +811,7 @@ export const ExhibitorPortalView: React.FC<{
               <input
                 value={logoUrl}
                 onChange={(e) => setLogoUrl(e.target.value)}
-                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
+                style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1', width: '100%' }}
               />
             </label>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
@@ -614,7 +820,7 @@ export const ExhibitorPortalView: React.FC<{
                 type="color"
                 value={color}
                 onChange={(e) => setColor(e.target.value)}
-                style={{ height: 36, borderRadius: 8, border: '1px solid #cbd5e1' }}
+                style={{ height: 36, width: '100%', borderRadius: 8, border: '1px solid #cbd5e1', padding: 2, background: '#fff' }}
               />
             </label>
           </div>

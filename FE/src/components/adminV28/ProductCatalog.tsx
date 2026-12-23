@@ -85,7 +85,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
   const [bulkCutting, setBulkCutting] = useState(false);
   const bulkCancelRef = useRef(false);
   // Optional auto-cutout hook for products imported via Website URL (OFF by default; ready to enable anytime)
-  const [autoCutoutOnUrlImport, setAutoCutoutOnUrlImport] = useState(false);
+  const [autoCutoutOnUrlImport, setAutoCutoutOnUrlImport] = useState(true);
   const [catalogWebsitePreview, setCatalogWebsitePreview] = useState<{
     forUrl: string;
     siteUrl: string;
@@ -712,9 +712,29 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
     }
   };
 
+  const topToolbarRef = useRef<HTMLElement | null>(null);
+  const [stickyFormTop, setStickyFormTop] = useState(210);
+
+  useEffect(() => {
+    const el = topToolbarRef.current;
+    if (!el) return;
+    const update = () => {
+      const nextTop = Math.round(el.getBoundingClientRect().height) + 16;
+      setStickyFormTop((prev) => (prev === nextTop ? prev : nextTop));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
-      <section className="dashboard-card">
+      <section
+        ref={topToolbarRef}
+        className="dashboard-card v28-catalog-sticky-bar"
+      >
         {ownerStatus !== 'bound' && ownerStatus !== 'loading' && (
           <div style={{ padding: '10px 12px', borderRadius: 10, background: '#fef3c7', border: '1px solid #fde68a', color: '#92400e', fontSize: 13, fontWeight: 600, marginBottom: 12 }}>
             ⚠️ {ownerStatus === 'selection_required'
@@ -723,22 +743,24 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
           </div>
         )}
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-          <div
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 8,
-              padding: '7px 12px',
-              borderRadius: 9,
-              background: '#f0f9ff',
-              border: '1px solid #bae6fd',
-              color: '#0369a1',
-              fontSize: 13,
-            }}
-          >
-            <strong>🏢 Doanh nghiệp:</strong>
-            <span>{ownerCompany?.name || 'Chưa xác định'}</span>
-          </div>
+          {ownerCompany?.name && (
+            <div
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '7px 12px',
+                borderRadius: 9,
+                background: '#f0f9ff',
+                border: '1px solid #bae6fd',
+                color: '#0369a1',
+                fontSize: 13,
+              }}
+            >
+              <strong>Doanh nghiệp:</strong>
+              <span>{ownerCompany.name}</span>
+            </div>
+          )}
           <input
             type="text"
             placeholder="Tìm theo tên, SKU, mô tả..."
@@ -793,14 +815,14 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
             cursor: 'pointer',
             userSelect: 'none',
           }}
-          title="Mặc định tắt — khi bật, hệ thống sẽ tự động tách nền AI & cắt sát đáy ngay sau khi lưu sản phẩm nhập từ URL"
+          title="Mặc định bật — hệ thống tự động tách nền AI & cắt sát đáy ngay sau khi lưu sản phẩm nhập từ URL"
         >
           <input
             type="checkbox"
             checked={autoCutoutOnUrlImport}
             onChange={(e) => setAutoCutoutOnUrlImport(e.target.checked)}
           />
-          Tự động tách nền AI ngay sau khi lưu sản phẩm từ URL (mặc định tắt — dùng khi cần)
+          Tự động tách nền AI &amp; cắt sát đáy ngay sau khi lưu sản phẩm từ URL (mặc định bật)
         </label>
 
         {urlImporting && (
@@ -839,10 +861,38 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
           </div>
         )}
 
-        <AssetLifecycleProgressCard
-          companyId={companyId}
-          refreshSignal={assetProgressRefreshSignal}
-        />
+        <details
+          style={{
+            marginTop: 10,
+            borderRadius: 10,
+            border: '1px solid #e2e8f0',
+            background: '#f8fafc',
+            overflow: 'hidden',
+          }}
+        >
+          <summary
+            style={{
+              padding: '7px 12px',
+              cursor: 'pointer',
+              fontSize: 12,
+              fontWeight: 700,
+              color: '#475569',
+              listStyle: 'none',
+              display: 'flex',
+              justifyContent: 'space-between',
+              alignItems: 'center',
+            }}
+          >
+            <span>Tiến độ tài nguyên tự động (Ảnh WebP &amp; Audio Bắc/Nam)</span>
+            <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b' }}>Xem chi tiết</span>
+          </summary>
+          <div style={{ padding: '0 10px 10px' }}>
+            <AssetLifecycleProgressCard
+              companyId={companyId}
+              refreshSignal={assetProgressRefreshSignal}
+            />
+          </div>
+        </details>
 
         {activeImportAudioJob && (
           <div
@@ -955,7 +1005,7 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
         )}
       </section>
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 16 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(300px, 100%), 1fr))', gap: 16, alignItems: 'start' }}>
         <section className="dashboard-card">
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
             <h3 style={{ margin: 0 }}>
@@ -1083,15 +1133,6 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      disabled={!p.images?.[0] || Boolean(cuttingOutId)}
-                      title="Dùng AI tách nền ảnh sản phẩm ngay trên trình duyệt, cắt sát đáy để đặt thẳng lên bàn đỏ 3D"
-                      onClick={() => void handleRemoveBgForProduct(p)}
-                    >
-                      {cuttingOutId === p.id ? cutoutStatus || 'Đang tách...' : 'Tách nền'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
                       disabled={booths.length === 0}
                       onClick={() => {
                         setAssigningProduct(p);
@@ -1147,9 +1188,9 @@ export const ProductCatalog: React.FC<ProductCatalogProps> = ({ initialCompanyId
           )}
         </section>
 
-        <section className="dashboard-card">
+        <section className="dashboard-card v28-catalog-sticky-form" style={{ top: stickyFormTop }}>
           <h3 style={{ marginTop: 0, marginBottom: 14, fontSize: 16, fontWeight: 700, color: '#0f172a' }}>
-            {editingId ? 'Sửa sản phẩm trong Catalog' : 'Tạo sản phẩm mới (không cần chọn gian hàng)'}
+            {editingId ? 'Sửa sản phẩm' : 'Tạo sản phẩm mới'}
           </h3>
           <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <label style={{ display: 'flex', flexDirection: 'column', gap: 5, fontSize: 12, fontWeight: 600, color: '#334155' }}>

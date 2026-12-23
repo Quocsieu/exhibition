@@ -522,8 +522,9 @@ export class MultiProviderTtsService {
               lastCheckedAt: new Date().toISOString(),
             });
           } else if (ttsErr.kind === 'quota_exhausted' || ttsErr.kind === 'rate_limit') {
+            const cooldownMs = ttsErr.kind === 'quota_exhausted' ? 10 * 60_000 : 60_000;
             this.permissionCooldownUntil.set(providerId, {
-              untilMs: Date.now() + 60_000,
+              untilMs: Date.now() + cooldownMs,
               reason: safeMsg,
             });
             this.providerHealth.set(providerId, {

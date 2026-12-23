@@ -8,6 +8,7 @@ import {
 } from '../../services/v28Api';
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
 import { QuickOrderModal } from './QuickOrderModal';
+import { V28SvgIcon } from './V28SvgIcon';
 import { useUiLocale } from '../../services/uiLocaleManager';
 import { useTranslatedText } from '../../services/uiAutoTranslate';
 
@@ -19,6 +20,8 @@ export interface MobileProductBottomSheetProps {
   npcSessionState?: NpcSessionState;
   npcSubtitle?: string | null;
   npcIsMuted?: boolean;
+  autoSpeakProduct?: boolean;
+  onToggleAutoSpeakProduct?: () => void;
   onToggleMute?: () => void;
   onReplayConsultation?: () => void;
   onOpenChat?: () => void;
@@ -41,6 +44,8 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
   npcSessionState = 'IDLE',
   npcSubtitle = null,
   npcIsMuted = false,
+  autoSpeakProduct = true,
+  onToggleAutoSpeakProduct,
   onToggleMute,
   onReplayConsultation,
   onOpenChat,
@@ -191,28 +196,78 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
             {translatedProductName}
           </h4>
         </div>
-        <button
-          type="button"
-          onClick={onClose}
-          aria-label="Đóng thông tin sản phẩm"
-          style={{
-            minWidth: 44,
-            minHeight: 44,
-            borderRadius: 12,
-            border: '1px solid #cbd5e1',
-            background: '#f8fafc',
-            color: '#0f172a',
-            fontSize: 17,
-            fontWeight: 700,
-            cursor: 'pointer',
-            flexShrink: 0,
-            display: 'inline-flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-          }}
-        >
-          ✕
-        </button>
+        <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+          {onToggleAutoSpeakProduct && (
+            <button
+              type="button"
+              data-testid="v28-mobile-product-auto-speak-toggle"
+              aria-pressed={autoSpeakProduct}
+              onClick={onToggleAutoSpeakProduct}
+              title={
+                uiLocale === 'en'
+                  ? autoSpeakProduct
+                    ? 'AI voice on (tap to read silently)'
+                    : 'Silent read mode (tap to hear AI)'
+                  : uiLocale === 'zh'
+                    ? autoSpeakProduct
+                      ? '已开启AI语音（点击静音阅读）'
+                      : '静音阅读中（点击收听AI）'
+                    : autoSpeakProduct
+                      ? 'Đang tự đọc SP (bấm để chỉ đọc chữ)'
+                      : 'Đang tắt tự đọc SP (bấm để nghe AI)'
+              }
+              aria-label={
+                uiLocale === 'en'
+                  ? autoSpeakProduct
+                    ? 'Mute AI product narration'
+                    : 'Enable AI product narration'
+                  : uiLocale === 'zh'
+                    ? autoSpeakProduct
+                      ? '关闭AI商品讲解'
+                      : '开启AI商品讲解'
+                    : autoSpeakProduct
+                      ? 'Tắt tự động đọc sản phẩm'
+                      : 'Bật tự động đọc sản phẩm'
+              }
+              style={{
+                minWidth: 44,
+                minHeight: 44,
+                borderRadius: 12,
+                border: autoSpeakProduct ? '1px solid #7dd3fc' : '1px solid #cbd5e1',
+                background: autoSpeakProduct ? '#e0f2fe' : '#f1f5f9',
+                color: autoSpeakProduct ? '#0369a1' : '#64748b',
+                cursor: 'pointer',
+                display: 'inline-flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+              }}
+            >
+              <V28SvgIcon name={autoSpeakProduct ? 'audio-on' : 'audio-off'} size={18} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng thông tin sản phẩm"
+            style={{
+              minWidth: 44,
+              minHeight: 44,
+              borderRadius: 12,
+              border: '1px solid #cbd5e1',
+              background: '#f8fafc',
+              color: '#0f172a',
+              fontSize: 17,
+              fontWeight: 700,
+              cursor: 'pointer',
+              flexShrink: 0,
+              display: 'inline-flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+            }}
+          >
+            ✕
+          </button>
+        </div>
       </div>
 
       {/* Independent Scrollable Body */}
@@ -283,7 +338,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
         {/* Admin Sales Website Access Bar */}
         {(() => {
           const salesWebsiteUrl = getSafeV28HttpUrl(
-            product.sourceUrl || product.contactUrl || contactUrl || booth.contactUrl
+            booth.contactUrl || contactUrl || product.contactUrl || product.sourceUrl
           );
           return (
             <div
