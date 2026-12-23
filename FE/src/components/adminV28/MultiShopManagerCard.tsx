@@ -33,6 +33,8 @@ export const AdminMultiShopView: React.FC<{
     }>
   >([]);
   const [booths, setBooths] = useState<Array<{ id: string; name: string; companyId: string | null; companyName: string }>>([]);
+  const [companies, setCompanies] = useState<Array<{ id: string; name: string }>>([]);
+  const [selectedCompanyId, setSelectedCompanyId] = useState('');
   const [submissions, setSubmissions] = useState<
     Array<{
       id: string;
@@ -63,13 +65,15 @@ export const AdminMultiShopView: React.FC<{
 
   const loadData = useCallback(async () => {
     try {
-      const [exRes, subRes] = await Promise.all([
+      const [exRes, subRes, compRes] = await Promise.all([
         v28Api.listAdminExhibitors(),
         v28Api.listAdminSubmissions(),
+        v28Api.listCompanies().catch(() => ({ companies: [] })),
       ]);
       setAccounts(exRes.accounts || []);
       setBooths(exRes.booths || []);
       setSubmissions(subRes.submissions || []);
+      setCompanies((compRes.companies || []).map((c) => ({ id: c.id, name: c.name })));
       const tok = localStorage.getItem('expo_admin_token') || '';
       if (tok) {
         const [emails, regs] = await Promise.all([
@@ -95,8 +99,9 @@ export const AdminMultiShopView: React.FC<{
     setErr('');
     try {
       await v28Api.createAdminExhibitor({
-        companyName: companyName.trim(),
-        category: category.trim(),
+        companyId: selectedCompanyId || undefined,
+        companyName: selectedCompanyId ? undefined : companyName.trim(),
+        category: selectedCompanyId ? undefined : category.trim(),
         boothId: boothId || null,
         username: username.trim(),
         password,
@@ -108,6 +113,7 @@ export const AdminMultiShopView: React.FC<{
       }
       setMsg(`Đã tạo tài khoản '${username.trim()}' (tối đa ${maxProducts} sản phẩm).`);
       setCompanyName('');
+      setSelectedCompanyId('');
       setUsername('');
       setPassword('');
       setOwnerEmail('');
@@ -279,12 +285,28 @@ export const AdminMultiShopView: React.FC<{
         <div style={{ gridColumn: '1 / -1', fontWeight: 700, fontSize: 15, color: '#0f172a' }}>
           Cấp Gian hàng & Tài khoản Doanh nghiệp (Quota mặc định 50 SP)
         </div>
-        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12 }}>
-          Tên doanh nghiệp *
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, gridColumn: '1 / -1' }}>
+          Gắn vào doanh nghiệp có sẵn (để giữ nguyên kho sản phẩm &amp; audio cũ)
+          <select
+            value={selectedCompanyId}
+            onChange={(e) => setSelectedCompanyId(e.target.value)}
+            style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #0284c7', background: selectedCompanyId ? '#f0f9ff' : '#fff' }}
+          >
+            <option value="">-- Tạo doanh nghiệp mới --</option>
+            {companies.map((c) => (
+              <option key={c.id} value={c.id}>
+                {c.name} ({c.id})
+              </option>
+            ))}
+          </select>
+        </label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12, opacity: selectedCompanyId ? 0.55 : 1 }}>
+          Tên doanh nghiệp {selectedCompanyId ? '(đã chọn ở trên)' : '*'}
           <input
             value={companyName}
             onChange={(e) => setCompanyName(e.target.value)}
-            required
+            required={!selectedCompanyId}
+            disabled={Boolean(selectedCompanyId)}
             placeholder="VD: Đặc sản Vân Sơn"
             style={{ padding: '8px 10px', borderRadius: 8, border: '1px solid #cbd5e1' }}
           />
