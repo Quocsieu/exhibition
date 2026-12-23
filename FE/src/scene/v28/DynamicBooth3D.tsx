@@ -1462,7 +1462,8 @@ function createBoothSignTexture(
   archetypeId: string,
   isVisited = false,
   logoUrl = '',
-  locale = 'vi'
+  locale = 'vi',
+  productCount = 0
 ): THREE.CanvasTexture {
   // Exact 10.882:1 aspect ratio matching 3.70 × 0.34m wide ultra-slim pill ribbon (0% distortion on logo or text!)
   const canvas = document.createElement('canvas');
@@ -1498,10 +1499,15 @@ function createBoothSignTexture(
   ctx.fillRect(0, 0, w, h * 0.52);
   ctx.restore();
 
-  // Slim crisp perimeter border
+  // Slim crisp perimeter border (brighter emerald/teal when stocked, muted slate when empty)
   ctx.beginPath();
   ctx.roundRect(3, 3, w - 6, h - 6, radius - 1);
-  ctx.strokeStyle = isVisited ? 'rgba(52, 211, 153, 0.78)' : 'rgba(45, 212, 191, 0.6)';
+  ctx.strokeStyle =
+    productCount === 0
+      ? 'rgba(148, 163, 184, 0.42)'
+      : isVisited
+        ? 'rgba(52, 211, 153, 0.85)'
+        : 'rgba(45, 212, 191, 0.72)';
   ctx.lineWidth = 3;
   ctx.stroke();
 
@@ -1581,7 +1587,36 @@ function createBoothSignTexture(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillText(`#${boothNumber}`, numX + numW / 2, pillY + pillH / 2 + 1);
-  rightCursor = numX - 20;
+  rightCursor = numX - 10;
+
+  // Stock status pill (clearly marks booths WITH products vs EMPTY booths from afar)
+  const stockLabel =
+    productCount > 0
+      ? locale === 'en'
+        ? `● ${productCount}`
+        : locale === 'zh'
+          ? `● ${productCount}款`
+          : `● ${productCount} SP`
+      : locale === 'en'
+        ? 'Empty'
+        : locale === 'zh'
+          ? '空位'
+          : 'Trống';
+  ctx.font = '800 21px "Segoe UI", system-ui, -apple-system, sans-serif';
+  const stockW = Math.max(82, Math.ceil(ctx.measureText(stockLabel).width) + 28);
+  const stockX = rightCursor - stockW;
+  ctx.fillStyle = productCount > 0 ? 'rgba(16, 185, 129, 0.24)' : 'rgba(100, 116, 139, 0.34)';
+  ctx.beginPath();
+  ctx.roundRect(stockX, pillY, stockW, pillH, pillR);
+  ctx.fill();
+  ctx.strokeStyle = productCount > 0 ? 'rgba(52, 211, 153, 0.85)' : 'rgba(148, 163, 184, 0.5)';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+  ctx.fillStyle = productCount > 0 ? '#6ee7b7' : '#cbd5e1';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(stockLabel, stockX + stockW / 2, pillY + pillH / 2 + 1);
+  rightCursor = stockX - 18;
 
   // Primary Enterprise Name — Single-Row Auto-Fitted Typography
   const textX = 136;
@@ -2010,12 +2045,16 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     }, [booth.archetypeId, booth.boothId]);
 
     const [uiLocale] = useUiLocale();
+    const productCount = useMemo(
+      () => booth.slots.reduce((acc, s) => acc + (s.product ? 1 : 0), 0),
+      [booth.slots]
+    );
     // Signage canvas texture (visible across all rings on desktop; hidden on far booths in lowDetail to save VRAM)
     const showSign = !lowDetail || lodTier !== 2;
     const boothNumber = Math.max(1, (Number.isFinite(booth.slotIndex) ? booth.slotIndex : 0) + 1);
     const signKey = !showSign
       ? null
-      : `${booth.boothId}|${boothNumber}|${booth.boothName}|${booth.companyName}|${booth.zoneCode}|${booth.color}|${booth.archetypeId}|${isVisited ? 1 : 0}|${booth.logoUrl || ''}|${uiLocale}`;
+      : `${booth.boothId}|${boothNumber}|${booth.boothName}|${booth.companyName}|${booth.zoneCode}|${booth.color}|${booth.archetypeId}|${isVisited ? 1 : 0}|${booth.logoUrl || ''}|${uiLocale}|p${productCount}`;
     const signTexture = useMemo(() => {
       if (!signKey) return null;
       return getCachedSignTexture(signKey, () =>
@@ -2029,10 +2068,11 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           booth.archetypeId,
           isVisited,
           booth.logoUrl || '',
-          uiLocale
+          uiLocale,
+          productCount
         )
       );
-    }, [signKey, booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, uiLocale]);
+    }, [signKey, booth.boothId, boothNumber, booth.boothName, booth.companyName, booth.zoneCode, booth.color, booth.archetypeId, isVisited, booth.logoUrl, uiLocale, productCount]);
 
     useEffect(() => {
       if (!signKey) return;
@@ -2451,6 +2491,18 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             <mesh position={[1.80, 1.04, -0.32]} geometry={LIVE_TABLE_RISER_GEOM} material={RED_CLOTH_TOP_MAT} />
             <mesh position={[1.80, 1.27, -0.32]} geometry={LIVE_TABLE_RISER_TRIM_GEOM} material={GOLD_TRIM_MAT} />
           </group>
+
+          {/* Zero-cost floor strip in front of stocked booths so visitors spot active booths immediately while walking */}
+          {productCount > 0 && (
+            <mesh
+              name={`booth-stocked-strip-${booth.boothId}`}
+              position={[0, 0.016, 0.62]}
+              rotation={[-Math.PI / 2, 0, 0]}
+            >
+              <planeGeometry args={[3.1, 0.14]} />
+              <meshBasicMaterial color="#10b981" transparent opacity={0.82} toneMapped={false} />
+            </mesh>
+          )}
 
           {/* Back wall Backdrop & 3 clickable tags (AI Live, FB Live, TikTok Live) — skip on far lowDetail booths to save VRAM */}
           {(!lowDetail || lodTier !== 2) && (
