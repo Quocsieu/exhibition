@@ -10,14 +10,18 @@ interface McAvatarSetupCardProps {
   boothId: string;
 }
 
+const MC_ASSET_VERSION = 'v=20261223';
+
 function resolveAssetUrl(raw: string): string {
   if (!raw) return '';
   if (raw.startsWith('http://') || raw.startsWith('https://') || raw.startsWith('data:')) {
     return raw;
   }
-  if (raw.includes('portrait-3d0baa65-4.jpg')) return '/mc/mc-female-portrait.jpg';
-  if (raw.includes('vid-15f57211-a.mp4') || raw.includes('vid-4f73d6c3-1.mp4')) return '/mc/mc-female-talking.mp4';
-  if (raw.startsWith('/mc/')) return raw;
+  if (raw.includes('portrait-3d0baa65-4.jpg')) return `/mc/mc-female-portrait.jpg?${MC_ASSET_VERSION}`;
+  if (raw.includes('vid-15f57211-a.mp4') || raw.includes('vid-4f73d6c3-1.mp4')) return `/mc/mc-female-talking.mp4?${MC_ASSET_VERSION}`;
+  if (raw.startsWith('/mc/')) {
+    return raw.includes('?') ? raw : `${raw}?${MC_ASSET_VERSION}`;
+  }
   const base = API_BASE_URL.replace(/\/api$/, '');
   return `${base}${raw.startsWith('/') ? '' : '/'}${raw}`;
 }
