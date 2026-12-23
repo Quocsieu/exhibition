@@ -833,8 +833,9 @@ const BackdropWallWithTags: React.FC<{
   activePlatform: string;
   hasTiktok: boolean;
   hasFacebook: boolean;
+  isEmptyBooth?: boolean;
   onSelectPlatform: (platform: 'ai_247' | 'facebook' | 'tiktok') => void;
-}> = React.memo(({ booth, backdropImageUrl, activePlatform, hasTiktok, hasFacebook, onSelectPlatform }) => {
+}> = React.memo(({ booth, backdropImageUrl, activePlatform, hasTiktok, hasFacebook, isEmptyBooth = false, onSelectPlatform }) => {
   const [bgTex, setBgTex] = useState<THREE.Texture | null>(null);
   const defaultBgKey = `default-bg-v2::${booth.boothId}::${booth.companyName}::${booth.boothName}::${booth.color}`;
   const defaultBgTex = useMemo(
@@ -904,6 +905,7 @@ const BackdropWallWithTags: React.FC<{
         <meshBasicMaterial
           key={bgTex ? backdropImageUrl : defaultBgKey}
           map={bgTex || defaultBgTex}
+          color={isEmptyBooth ? '#475569' : '#ffffff'}
           toneMapped={false}
         />
       </mesh>
@@ -1293,6 +1295,50 @@ function getSignShareTexture(copied: boolean, hovered: boolean): THREE.CanvasTex
 }
 
 const highlightTagTexCache = new Map<string, THREE.CanvasTexture>();
+const stockedBeaconTexCache = new Map<string, THREE.CanvasTexture>();
+function getStockedBeaconTexture(locale: UiLocale = 'vi'): THREE.CanvasTexture {
+  const hit = stockedBeaconTexCache.get(locale);
+  if (hit) return hit;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = 420;
+  canvas.height = 112;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    const w = canvas.width;
+    const h = canvas.height;
+    const r = h / 2 - 4;
+    ctx.clearRect(0, 0, w, h);
+
+    // Emerald glow pill
+    const grad = ctx.createLinearGradient(0, 0, w, h);
+    grad.addColorStop(0, '#10b981');
+    grad.addColorStop(1, '#047857');
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.roundRect(6, 6, w - 12, h - 12, r);
+    ctx.fill();
+
+    ctx.strokeStyle = '#d1fae5';
+    ctx.lineWidth = 6;
+    ctx.stroke();
+
+    const text = locale === 'en' ? '● IN STOCK' : locale === 'zh' ? '● 有货' : '● CÓ HÀNG';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 44px "Segoe UI", system-ui, -apple-system, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.shadowColor = 'rgba(0,0,0,0.35)';
+    ctx.shadowBlur = 8;
+    ctx.fillText(text, w / 2, h / 2 + 2);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  stockedBeaconTexCache.set(locale, tex);
+  return tex;
+}
 function getHighlightTagTexture(locale: UiLocale = 'vi'): THREE.CanvasTexture {
   const strings = getUiStrings(locale);
   const hit = highlightTagTexCache.get(locale);
@@ -1485,9 +1531,15 @@ function createBoothSignTexture(
   ctx.clip();
 
   const bg = ctx.createLinearGradient(0, 0, w, h);
-  bg.addColorStop(0, theme.bgTop);
-  bg.addColorStop(0.55, '#0f253a');
-  bg.addColorStop(1, theme.bgBottom);
+  if (productCount === 0) {
+    bg.addColorStop(0, '#1e293b');
+    bg.addColorStop(0.55, '#1e293b');
+    bg.addColorStop(1, '#0f172a');
+  } else {
+    bg.addColorStop(0, theme.bgTop);
+    bg.addColorStop(0.55, '#0f253a');
+    bg.addColorStop(1, theme.bgBottom);
+  }
   ctx.fillStyle = bg;
   ctx.fillRect(0, 0, w, h);
 
@@ -2286,6 +2338,22 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           <primitive object={modelGroup} scale={[instanceScale, instanceScale, instanceScale]} dispose={null} />
         )}
 
+        {/* Big 360° Floating Emerald Beacon above stocked booths — unmistakable from 30-40m at any angle */}
+        {productCount > 0 && (!lowDetail || lodTier !== 2) && (
+          <sprite
+            name={`booth-stocked-beacon-${booth.boothId}`}
+            position={[0, signY + 0.56 * instanceScale, booth.footprintDepth / 2 + 0.08]}
+            scale={[1.42 * instanceScale, 0.38 * instanceScale, 1]}
+          >
+            <spriteMaterial
+              map={getStockedBeaconTexture(uiLocale)}
+              transparent
+              depthWrite={false}
+              toneMapped={false}
+            />
+          </sprite>
+        )}
+
         {/* Brand Signage Board + Interactive Favorite/Pin Heart Button (Ring 0 & Ring 1 — double-sided front & rear) */}
         {signTexture && (
           <group
@@ -2512,6 +2580,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               activePlatform={livePlatform}
               hasTiktok={Boolean(tiktokUrl)}
               hasFacebook={Boolean(facebookUrl)}
+              isEmptyBooth={productCount === 0}
               onSelectPlatform={(plat) => openLivePlatform(plat)}
             />
           )}
