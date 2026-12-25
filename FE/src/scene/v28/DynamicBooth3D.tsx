@@ -7,7 +7,10 @@ import type { V28BoothPlacementView, V28Product } from '../../services/v28Api';
 import {
   cloneArchetypeShared,
   getCachedArchetypePrototype,
+  getCachedCustomBoothGlb,
+  getV28CustomBoothGlbUrl,
   loadV28ArchetypePrototype,
+  loadV28CustomBoothGlb,
 } from './v28BoothAssets';
 import {
   getV28BoothInstanceScale,
@@ -2070,13 +2073,39 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const [favHovered, setFavHovered] = useState(false);
     const [shareHovered, setShareHovered] = useState(false);
     const [shareCopied, setShareCopied] = useState(false);
+    const customGlbUrl = getV28CustomBoothGlbUrl(booth);
+    const isCustomGlbBooth = Boolean(customGlbUrl);
+
     const [modelGroup, setModelGroup] = useState<THREE.Group | null>(() => {
+      if (customGlbUrl) {
+        const cachedCustom = getCachedCustomBoothGlb(customGlbUrl);
+        return cachedCustom ? cloneArchetypeShared(cachedCustom) : null;
+      }
       const cached = getCachedArchetypePrototype(booth.archetypeId);
       return cached ? cloneArchetypeShared(cached) : null;
     });
 
     useEffect(() => {
       let cancelled = false;
+      if (customGlbUrl) {
+        const cachedCustom = getCachedCustomBoothGlb(customGlbUrl);
+        if (cachedCustom) {
+          setModelGroup(cloneArchetypeShared(cachedCustom));
+          return;
+        }
+        loadV28CustomBoothGlb(customGlbUrl)
+          .then((proto) => {
+            if (!cancelled) {
+              setModelGroup(cloneArchetypeShared(proto));
+            }
+          })
+          .catch((err) => {
+            console.error(`[V28 Booth] Failed to load custom GLB '${customGlbUrl}' for booth ${booth.boothId}:`, err);
+          });
+        return () => {
+          cancelled = true;
+        };
+      }
       const cached = getCachedArchetypePrototype(booth.archetypeId);
       if (cached) {
         setModelGroup(cloneArchetypeShared(cached));
@@ -2094,7 +2123,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       return () => {
         cancelled = true;
       };
-    }, [booth.archetypeId, booth.boothId]);
+    }, [customGlbUrl, booth.archetypeId, booth.boothId]);
 
     const [uiLocale] = useUiLocale();
     const productCount = useMemo(
@@ -2246,7 +2275,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
 
     // Only cast shadows on Ring 0 near booths AND hide interior GLB clutter (side chairs/counters/back panels)
     useEffect(() => {
-      if (!modelGroup) return;
+      if (!modelGroup || isCustomGlbBooth) return;
       const shouldCast = lodTier === 0;
       modelGroup.updateMatrixWorld(true);
       const box = new THREE.Box3();
@@ -2298,8 +2327,21 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     );
 
     const instanceScale = getV28BoothInstanceScale(booth);
+    const customBoundsSize = modelGroup?.userData?.__customBoundsSize as
+      | { x: number; y: number; z: number }
+      | undefined;
+    const customGlbScale = isCustomGlbBooth && customBoundsSize
+      ? Math.min(
+          ((booth.footprintWidth || 8.4) + 0.6) / customBoundsSize.x,
+          ((booth.footprintDepth || 6.49) - 0.1) / customBoundsSize.z
+        )
+      : instanceScale;
+    const modelRenderScale = isCustomGlbBooth ? customGlbScale : instanceScale;
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
-    const signY = signTheme.signY * instanceScale;
+    const signY =
+      isCustomGlbBooth && customBoundsSize
+        ? Math.max(signTheme.signY * instanceScale, customBoundsSize.y * customGlbScale + 0.42)
+        : signTheme.signY * instanceScale;
     const favScale = favHovered ? 1.1 : 1;
     const shareScale = shareHovered ? 1.1 : 1;
 
@@ -2335,7 +2377,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       >
         {/* 100% Real V27.4 GLB Archetype across ALL LOD rings (V28-AUDIT-006: dispose={null} preserves shared GPU geometries & materials!) */}
         {modelGroup && (
-          <primitive object={modelGroup} scale={[instanceScale, instanceScale, instanceScale]} dispose={null} />
+          <primitive object={modelGroup} scale={[modelRenderScale, modelRenderScale, modelRenderScale]} dispose={null} />
         )}
 
         {/* Big 360° Floating Emerald Beacon above stocked booths — unmistakable from 30-40m at any angle */}
@@ -2452,7 +2494,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* Clean 3D cube booth frame scaled dynamically to exact booth floor & backdrop top (visible at all distances) */}
-        {(booth.archetypeId === 'signature_ring' ||
+        {!isCustomGlbBooth && (booth.archetypeId === 'signature_ring' ||
           booth.archetypeId === 'organic_flow' ||
           booth.archetypeId === 'wave_pavilion' ||
           booth.archetypeId === 'gallery_arch') && (() => {
@@ -2481,7 +2523,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           })()}
 
         {/* Left 3D Standee: TikTok Live (aligned directly in front of left booth pillar) */}
-        {lodTier !== 2 && tiktokStandeeTexture && (
+        {!isCustomGlbBooth && lodTier !== 2 && tiktokStandeeTexture && (
           <group
             name={`booth-live-standee-tiktok-${booth.boothId}`}
             position={[-(booth.footprintWidth / 2 - 1.0), 0, booth.footprintDepth / 2 + 0.25]}
@@ -2514,7 +2556,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* Right 3D Standee: Facebook Live (aligned directly in front of right booth pillar) */}
-        {lodTier !== 2 && fbStandeeTexture && (
+        {!isCustomGlbBooth && lodTier !== 2 && fbStandeeTexture && (
           <group
             name={`booth-live-standee-facebook-${booth.boothId}`}
             position={[booth.footprintWidth / 2 - 1.0, 0, booth.footprintDepth / 2 + 0.25]}
@@ -2547,6 +2589,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* Center Red-Cloth Livestream Table & Back Wall Backdrop + 3 Interactive Live Tags (visible at all distances) */}
+        {!isCustomGlbBooth && (
         <group scale={[instanceScale, instanceScale, instanceScale]}>
           {/* Red-cloth livestream table in center-front of booth + Way A rear stepped shelf */}
           <group name={`booth-red-table-${booth.boothId}`} position={[0, 0, -0.05]}>
@@ -2595,9 +2638,10 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             />
           )}
         </group>
+        )}
 
         {/* Booth Products arranged directly on the Red-Cloth Livestream Table */}
-        {lodTier === 0 && visibleSlotCap > 0 && (
+        {!isCustomGlbBooth && lodTier === 0 && visibleSlotCap > 0 && (
           <group scale={[instanceScale, instanceScale, instanceScale]}>
             {booth.slots.slice(0, visibleSlotCap).map((slot, idx) => {
               if (!slot.product) return null;

@@ -26,7 +26,7 @@ import {
   type GuidedRouteResult,
   type RoutePoint,
 } from '../../services/v28NavigationEngine';
-import { getTextureCacheStats } from './v28BoothAssets';
+import { getTextureCacheStats, getV28CustomBoothGlbUrl } from './v28BoothAssets';
 import { V27VisualKitLayer, useV27TerrazzoFloorTexture } from './V27VisualKit';
 import {
   getMcPersonSegmenter,
@@ -2075,7 +2075,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
 
       {/* Authentic V27.5 Sales Assistant NPCs (Mounted in booth-local space ONLY for Ring 0 Near Booths — 100% V27.5 model, rig & animations!) */}
       {world.booths
-        .filter((b) => (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true))
+        .filter((b) => !getV28CustomBoothGlbUrl(b) && (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true))
         .map((booth) => {
           const isThisNpcActiveBooth = activeNpcBoothId === booth.boothId;
           const isThisNpcSpeaking = isThisNpcActiveBooth && (npcSessionState === 'SPEAKING' || npcSessionState === 'LOADING' || Boolean(isNpcSpeaking));

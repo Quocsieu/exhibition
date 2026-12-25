@@ -255,7 +255,99 @@ export function getCachedArchetypePrototype(archetypeId: V28ArchetypeId): THREE.
 export function cloneArchetypeShared(prototype: THREE.Group): THREE.Group {
   // THREE.Object3D.clone(true) clones the scene hierarchy while keeping geometry & material references shared!
   const cloned = prototype.clone(true);
+  if (prototype.userData.__customBoundsSize) {
+    cloned.userData.__customBoundsSize = prototype.userData.__customBoundsSize;
+  }
   return cloned;
+}
+
+// ============================================================================
+// CUSTOM FULL-BOOTH GLB OVERRIDES (Replaces generic booth structure in-place)
+// ============================================================================
+const customGlbCache = new Map<string, Promise<THREE.Group>>();
+const resolvedCustomGlbs = new Map<string, THREE.Group>();
+
+export function getV28CustomBoothGlbUrl(booth: {
+  boothId?: string;
+  zoneCode?: string;
+  slotIndex?: number;
+}): string | null {
+  if (booth.boothId === 'v28-46a2b5-b022' || (booth.zoneCode === 'D' && booth.slotIndex === 21)) {
+    return '/models/booths/cotab_flagship_booth.glb';
+  }
+  return null;
+}
+
+export function getCachedCustomBoothGlb(url: string): THREE.Group | null {
+  return resolvedCustomGlbs.get(url) || null;
+}
+
+export function loadV28CustomBoothGlb(url: string): Promise<THREE.Group> {
+  const existing = customGlbCache.get(url);
+  if (existing) return existing;
+
+  const promise = new Promise<THREE.Group>((resolve, reject) => {
+    loader.load(
+      url,
+      (gltf) => {
+        const raw = gltf.scene;
+        raw.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(raw);
+        const size = new THREE.Vector3();
+        const center = new THREE.Vector3();
+        box.getSize(size);
+        box.getCenter(center);
+
+        const wrapper = new THREE.Group();
+        wrapper.name = `custom-booth-glb::${url}`;
+        raw.position.set(
+          Number.isFinite(center.x) ? -center.x : 0,
+          Number.isFinite(box.min.y) ? -box.min.y + 0.015 : 0.015,
+          Number.isFinite(center.z) ? -center.z : 0
+        );
+        raw.traverse((obj) => {
+          if ((obj as THREE.Mesh).isMesh) {
+            const mesh = obj as THREE.Mesh;
+            mesh.castShadow = false;
+            mesh.receiveShadow = true;
+            mesh.userData.__v28SharedAsset = true;
+            const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+            const isPlinth = (mesh.name || '').toLowerCase().includes('plinth');
+            for (const m of mats) {
+              if (!m) continue;
+              if (isPlinth) {
+                m.polygonOffset = true;
+                m.polygonOffsetFactor = -1;
+                m.polygonOffsetUnits = -1;
+              }
+              if ('metalness' in m && typeof m.metalness === 'number' && m.metalness > 0.55) {
+                m.metalness = 0.55;
+                if ('roughness' in m && typeof m.roughness === 'number' && m.roughness < 0.28) {
+                  m.roughness = 0.28;
+                }
+              }
+            }
+          }
+        });
+        wrapper.add(raw);
+        wrapper.userData.__customBoundsSize = {
+          x: Math.max(0.1, size.x || 12),
+          y: Math.max(0.1, size.y || 5.4),
+          z: Math.max(0.1, size.z || 8),
+        };
+        resolvedCustomGlbs.set(url, wrapper);
+        resolve(wrapper);
+      },
+      undefined,
+      (err) => {
+        customGlbCache.delete(url);
+        reject(err);
+      }
+    );
+  });
+
+  customGlbCache.set(url, promise);
+  return promise;
 }
 
 // ============================================================================
