@@ -2217,6 +2217,68 @@ const handleCanvasCreated = ({ gl }: { gl: THREE.WebGLRenderer }) => {
   canvas.addEventListener('webglcontextrestored', onRestored, false);
 };
 
+class WebGLFallbackBoundary extends React.Component<
+  { children: React.ReactNode },
+  { hasError: boolean }
+> {
+  constructor(props: { children: React.ReactNode }) {
+    super(props);
+    this.state = { hasError: false };
+  }
+
+  static getDerivedStateFromError(): { hasError: boolean } {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <div
+          role="alert"
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: 12,
+            padding: 24,
+            textAlign: 'center',
+            background: 'linear-gradient(160deg, #003d82 0%, #0f172a 100%)',
+            color: '#f8fafc',
+            fontFamily: 'system-ui, sans-serif',
+          }}
+        >
+          <div style={{ fontSize: 18, fontWeight: 800 }}>
+            Trình duyệt chưa bật tăng tốc đồ họa 3D (WebGL)
+          </div>
+          <div style={{ fontSize: 13, color: '#cbd5e1', maxWidth: 420, lineHeight: 1.5 }}>
+            Vui lòng bật Hardware Acceleration trong trình duyệt hoặc mở liên kết bằng Chrome / Safari để trải nghiệm đầy đủ không gian Triển Lãm 3D.
+          </div>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            style={{
+              marginTop: 4,
+              padding: '10px 18px',
+              borderRadius: 10,
+              border: 'none',
+              background: '#0ea5e9',
+              color: '#fff',
+              fontWeight: 700,
+              cursor: 'pointer',
+            }}
+          >
+            Thử tải lại 3D
+          </button>
+        </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
 export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = React.memo((props) => {
   const graphicsProfile = useMemo(
     () =>
@@ -2231,7 +2293,7 @@ export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = Rea
   const initialCamConfig = useMemo(
     () => ({
       fov: 48,
-      near: 0.3,
+      near: 0.5,
       far: Math.max(450, props.world.hallDepth * 3.0),
       position: (props.cameraMode === 'explore'
         ? [spawnCamX, 3.2, spawnCamZ]
@@ -2246,15 +2308,17 @@ export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = Rea
     [graphicsProfile.antialias]
   );
   return (
-    <Canvas
-      shadows={graphicsProfile.shadows}
-      dpr={graphicsProfile.dpr}
-      camera={initialCamConfig}
-      gl={glConfig}
-      onCreated={handleCanvasCreated}
-      style={CANVAS_STYLE}
-    >
-      <InnerDynamicScene {...props} />
-    </Canvas>
+    <WebGLFallbackBoundary>
+      <Canvas
+        shadows={graphicsProfile.shadows}
+        dpr={graphicsProfile.dpr}
+        camera={initialCamConfig}
+        gl={glConfig}
+        onCreated={handleCanvasCreated}
+        style={CANVAS_STYLE}
+      >
+        <InnerDynamicScene {...props} />
+      </Canvas>
+    </WebGLFallbackBoundary>
   );
 });

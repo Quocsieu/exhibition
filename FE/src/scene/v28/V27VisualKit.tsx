@@ -517,42 +517,63 @@ const CHAMPAGNE_MAT = new THREE.MeshStandardMaterial({
   color: '#d6be96',
   roughness: 0.28,
   metalness: 0.78,
+  polygonOffset: true,
+  polygonOffsetFactor: -2,
+  polygonOffsetUnits: -2,
 });
 
 const COURTYARD_PAD_MAT = new THREE.MeshStandardMaterial({
   color: '#dce2ea',
   roughness: 0.56,
   metalness: 0.06,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 const AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
   color: '#d7e2ee',
   roughness: 0.55,
   metalness: 0.08,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 const BEACH_COURTYARD_PAD_MAT = new THREE.MeshStandardMaterial({
   color: '#f1d6a7',
   roughness: 0.92,
   metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 const BEACH_AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
   color: '#eed09a',
   roughness: 0.9,
   metalness: 0.0,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 const MEKONG_COURTYARD_PAD_MAT = new THREE.MeshStandardMaterial({
   color: '#ecd88e',
   roughness: 0.72,
   metalness: 0.04,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 const MEKONG_AVENUE_STRIP_MAT = new THREE.MeshStandardMaterial({
   color: '#e5cf82',
   roughness: 0.72,
   metalness: 0.04,
+  polygonOffset: true,
+  polygonOffsetFactor: -1,
+  polygonOffsetUnits: -1,
 });
 
 export interface V27VisualKitLayerProps {
@@ -855,9 +876,17 @@ export const V27VisualKitLayer: React.FC<V27VisualKitLayerProps> = React.memo(
                   <planeGeometry args={[c.width - 1.5, c.depth - 1.5]} />
                 </mesh>
               )}
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.018, 0]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.022, 0]} renderOrder={1}>
                 <circleGeometry args={[5.4, 32]} />
-                <meshBasicMaterial map={medallionTex} transparent opacity={0.85} />
+                <meshBasicMaterial
+                  map={medallionTex}
+                  transparent
+                  opacity={0.85}
+                  depthWrite={false}
+                  polygonOffset
+                  polygonOffsetFactor={-3}
+                  polygonOffsetUnits={-3}
+                />
               </mesh>
 
               {/* Barista Mini Café Corner copied inside every zone's center circle */}

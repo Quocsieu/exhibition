@@ -2564,11 +2564,21 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           {productCount > 0 && (
             <mesh
               name={`booth-stocked-strip-${booth.boothId}`}
-              position={[0, 0.016, 0.62]}
+              position={[0, 0.026, 0.62]}
               rotation={[-Math.PI / 2, 0, 0]}
+              renderOrder={2}
             >
               <planeGeometry args={[3.1, 0.14]} />
-              <meshBasicMaterial color="#10b981" transparent opacity={0.82} toneMapped={false} />
+              <meshBasicMaterial
+                color="#10b981"
+                transparent
+                opacity={0.82}
+                depthWrite={false}
+                polygonOffset
+                polygonOffsetFactor={-3}
+                polygonOffsetUnits={-3}
+                toneMapped={false}
+              />
             </mesh>
           )}
 
