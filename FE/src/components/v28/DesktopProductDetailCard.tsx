@@ -11,7 +11,8 @@ import { QuickOrderModal } from './QuickOrderModal';
 import { useUiLocale } from '../../services/uiLocaleManager';
 import { useTranslatedText } from '../../services/uiAutoTranslate';
 
-import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
+import type { NpcSessionState } from '../../types/v28Contracts';
+import { Z_INDEX } from '../../styles/zIndex';
 
 export interface DesktopProductDetailCardProps {
   booth: V28BoothPlacementView;
@@ -151,7 +152,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
           style={{
             position: 'fixed',
             inset: 0,
-            zIndex: 34,
+            zIndex: Z_INDEX.PRODUCT_CARD_BACKDROP,
             pointerEvents: 'auto',
             background: 'transparent',
           }}
@@ -165,13 +166,13 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
       onWheel={(e) => e.stopPropagation()}
       style={{
         position: 'fixed',
-        top: 16,
+        top: 76,
         right: 16,
-        zIndex: 35,
+        zIndex: Z_INDEX.PRODUCT_CARD,
         pointerEvents: 'auto',
         width: 'clamp(330px, 27vw, 396px)',
         maxWidth: 'calc(100vw - 32px)',
-        maxHeight: 'calc(100vh - 32px)',
+        maxHeight: 'calc(100vh - 92px)',
         display: 'flex',
         flexDirection: 'column',
         background: 'rgba(255, 255, 255, 0.98)',

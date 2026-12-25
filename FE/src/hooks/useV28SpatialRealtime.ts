@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { io, type Socket } from 'socket.io-client';
-import type { V28RemoteAvatarView } from '../scene/v28/DynamicExhibitionScene';
+import type { V28RemoteAvatarView } from '../types/v28Contracts';
 import { SOCKET_BASE_URL } from '../config/apiConfig';
 import { getStoredVisitorToken } from '../services/v28Api';
 

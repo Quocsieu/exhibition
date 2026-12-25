@@ -6,7 +6,7 @@ import {
   dryRunImportAudioPackage,
   exportGeminiDualVoicePackage,
   importAudioPackage,
-} from '../services/v28/tts/audioMigrationService.js';
+} from '../services/v28/audio/audioMigrationService.js';
 
 function getArg(args: string[], flag: string): string | undefined {
   const idx = args.indexOf(flag);

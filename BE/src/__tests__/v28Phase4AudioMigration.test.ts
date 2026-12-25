@@ -20,9 +20,9 @@ import {
   dryRunImportAudioPackage,
   exportGeminiDualVoicePackage,
   importAudioPackage,
-} from '../services/v28/tts/audioMigrationService.js';
-import { V28AudioBatchManager } from '../services/v28/tts/audioBatchManager.js';
-import { V28VoiceApprovalService } from '../services/v28/tts/voiceApprovalService.js';
+} from '../services/v28/audio/audioMigrationService.js';
+import { V28AudioBatchManager } from '../services/v28/audio/audioBatchManager.js';
+import { V28VoiceApprovalService } from '../services/v28/audio/voiceApprovalService.js';
 import { GeminiTtsProvider } from '../services/v28/tts/providers/geminiTtsProvider.js';
 import { MultiProviderTtsService } from '../services/v28/tts/multiProviderTtsService.js';
 import { resolveRegionalVoicePreset } from '../services/v28/tts/regionalVoicePresets.js';

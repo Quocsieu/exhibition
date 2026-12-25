@@ -7,7 +7,7 @@ import {
   isNeutralVoiceProfileId,
   type NeutralVoiceProfileId,
   type TtsProviderId,
-} from './ttsTypes.js';
+} from '../tts/ttsTypes.js';
 
 export interface VoiceConfigDescriptor {
   provider: TtsProviderId;
@@ -90,10 +90,9 @@ export class V28VoiceApprovalService {
     speed?: number;
     style?: string;
   }): VoiceConfigDescriptor {
-    const runtime = this.audioCacheService.ttsService.getConfigSnapshot();
+    const runtime = this.audioCacheService.getTtsConfigSnapshot();
     const provider: TtsProviderId = input.provider || runtime.providerPriority[0] || 'gemini';
-    const status = this.audioCacheService.ttsService
-      .listProviderStatuses()
+    const status = this.audioCacheService.listTtsProviderStatuses()
       .find((p) => p.id === provider);
     const modelId = (input.modelId || '').trim() || status?.defaultModel || runtime.geminiModel;
     const voiceId = (input.voiceId || '').trim() || status?.defaultVoice || runtime.geminiVoice;
@@ -199,7 +198,7 @@ export class V28VoiceApprovalService {
 
     // Always compute configSignature from the ACTUAL provider & voice that generated the heard sample.
     // When explicitProvider was requested, keep cfg.modelId/cfg.voiceId alignment for strict config matching.
-    const runtime = this.audioCacheService.ttsService.getConfigSnapshot();
+    const runtime = this.audioCacheService.getTtsConfigSnapshot();
     const sigProvider = (explicitProvider && cfg ? cfg.provider : asset.provider) as TtsProviderId;
     const sigModelId = explicitProvider && cfg ? cfg.modelId : asset.modelId;
     const sigVoiceId = explicitProvider && cfg ? cfg.voiceId : asset.voiceId;

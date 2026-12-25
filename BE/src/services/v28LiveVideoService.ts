@@ -23,12 +23,27 @@ export function detectVideoFormat(buf: Buffer): { ext: 'mp4' | 'webm'; mimeType:
   return null;
 }
 
+const SAFE_RELATIVE_MEDIA_URL_RE = /^\/(?:api\/v28|mc|videos)\/[a-zA-Z0-9._/%-]+$/;
+
 export function normalizeVideoUrl(raw: string): string {
   const trimmed = String(raw || '').trim();
   if (!trimmed) {
     throw Object.assign(new Error('Vui lòng nhập đường dẫn video.'), { statusCode: 400 });
   }
-  if (trimmed.startsWith('/api/v28/')) return trimmed;
+  if (
+    trimmed.startsWith('/api/v28/') ||
+    trimmed.startsWith('/mc/') ||
+    trimmed.startsWith('/videos/')
+  ) {
+    if (
+      !SAFE_RELATIVE_MEDIA_URL_RE.test(trimmed) ||
+      trimmed.includes('..') ||
+      trimmed.includes('//')
+    ) {
+      throw Object.assign(new Error('Đường dẫn video nội bộ không hợp lệ.'), { statusCode: 400 });
+    }
+    return trimmed;
+  }
   let parsed: URL;
   try {
     parsed = new URL(trimmed);
@@ -48,14 +63,14 @@ export class V28LiveVideoService {
     return path.join(this.baseDir, sanitizeSegment(boothId));
   }
 
-  saveUploadedVideo(input: {
+  async saveUploadedVideo(input: {
     boothId: string;
     title: string;
     buffer: Buffer;
     aspectRatio?: '16:9' | '9:16';
     sourceType?: 'upload' | 'ai_generated';
     productId?: string | null;
-  }): V28BoothLiveVideoItem {
+  }): Promise<V28BoothLiveVideoItem> {
     if (!Buffer.isBuffer(input.buffer) || input.buffer.length === 0) {
       throw Object.assign(new Error('File video rỗng.'), { statusCode: 400 });
     }
@@ -68,10 +83,13 @@ export class V28LiveVideoService {
     }
 
     const dir = this.getBoothDir(input.boothId);
-    fs.mkdirSync(dir, { recursive: true });
+    await fs.promises.mkdir(dir, { recursive: true });
     const id = `vid-${crypto.randomUUID().slice(0, 10)}`;
     const filename = `${id}.${fmt.ext}`;
-    fs.writeFileSync(path.join(dir, filename), input.buffer);
+    const targetPath = path.join(dir, filename);
+    const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmpPath, input.buffer);
+    await fs.promises.rename(tmpPath, targetPath);
 
     return {
       id,
@@ -92,7 +110,7 @@ export class V28LiveVideoService {
     return fullPath;
   }
 
-  savePortraitImage(boothId: string, buffer: Buffer): string {
+  async savePortraitImage(boothId: string, buffer: Buffer): Promise<string> {
     if (!Buffer.isBuffer(buffer) || buffer.length === 0) {
       throw Object.assign(new Error('File ảnh chân dung rỗng.'), { statusCode: 400 });
     }
@@ -115,9 +133,12 @@ export class V28LiveVideoService {
       throw Object.assign(new Error('Chỉ hỗ trợ ảnh PNG, JPG hoặc WebP hợp lệ.'), { statusCode: 400 });
     }
     const dir = this.getBoothDir(boothId);
-    fs.mkdirSync(dir, { recursive: true });
+    await fs.promises.mkdir(dir, { recursive: true });
     const filename = `portrait-${crypto.randomUUID().slice(0, 10)}.${ext}`;
-    fs.writeFileSync(path.join(dir, filename), buffer);
+    const targetPath = path.join(dir, filename);
+    const tmpPath = `${targetPath}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.promises.writeFile(tmpPath, buffer);
+    await fs.promises.rename(tmpPath, targetPath);
     return `/api/v28/booths/${encodeURIComponent(boothId)}/mc-avatar/portrait/${filename}`;
   }
 

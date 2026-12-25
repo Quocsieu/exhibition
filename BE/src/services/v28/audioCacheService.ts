@@ -16,7 +16,9 @@ import {
 import {
   PostgresAudioStorageAdapter,
   TieredAudioStorageAdapter,
+  type AudioStorageAdapter,
 } from './tts/audioStorageAdapters.js';
+export type { AudioStorageAdapter } from './tts/audioStorageAdapters.js';
 import { resolveConfiguredStorageCodec, transcodeAudioForStorage } from './tts/audioTranscoder.js';
 import {
   buildDualVoiceSignature,
@@ -178,14 +180,6 @@ export interface AdminAudioItemSummary {
   audioId: string | null;
   audioUrl: string | null;
   updatedAt: string | null;
-}
-
-export interface AudioStorageAdapter {
-  readonly driverName: string;
-  put(storageKey: string, buffer: Buffer): Promise<void>;
-  get(storageKey: string): Promise<Buffer | null>;
-  exists(storageKey: string): Promise<boolean>;
-  delete?(storageKey: string): Promise<void>;
 }
 
 /**
@@ -446,6 +440,14 @@ export class V28AudioCacheService {
   ) {
     this.storage = storage || createAudioStorageAdapterFromEnv();
     this.ttsService = ttsService || new MultiProviderTtsService();
+  }
+
+  public getTtsConfigSnapshot() {
+    return this.ttsService.getConfigSnapshot();
+  }
+
+  public listTtsProviderStatuses() {
+    return this.ttsService.listProviderStatuses();
   }
 
   private get db() {
@@ -2362,7 +2364,47 @@ export class V28AudioCacheService {
 
       const excess = Math.max(0, allRows.length - maxAssets);
       const evictable = allRows.filter((r) => !protectedIds.has(r.audio_id));
-      const toDelete = evictable.slice(0, excess);
+      const toDeleteSet = new Map<string, { audio_id: string; storage_key: string }>();
+      for (const row of evictable.slice(0, excess)) {
+        toDeleteSet.set(row.audio_id, row);
+      }
+
+      // Phase 1 Optimization: Enforce optional disk byte-budget (AUDIO_CACHE_MAX_MB, default 250 MB)
+      const maxMbRaw = Number(process.env.AUDIO_CACHE_MAX_MB || 250);
+      const maxBytes = Number.isFinite(maxMbRaw) && maxMbRaw > 0 ? Math.floor(maxMbRaw * 1024 * 1024) : 0;
+      const streamInfoFn = (
+        this.storage as {
+          getFileStreamInfo?: (key: string, mimeType: string) => Promise<{ size: number } | null>;
+        }
+      ).getFileStreamInfo?.bind(this.storage);
+      if (maxBytes > 0 && streamInfoFn && evictable.length > toDeleteSet.size) {
+        const sizeByKey = new Map<string, number>();
+        let totalBytes = 0;
+        for (const row of allRows) {
+          if (toDeleteSet.has(row.audio_id) || !row.storage_key || sizeByKey.has(row.storage_key)) {
+            continue;
+          }
+          try {
+            const info = await streamInfoFn(row.storage_key, 'audio/mpeg');
+            const sz = info?.size || 0;
+            sizeByKey.set(row.storage_key, sz);
+            totalBytes += sz;
+          } catch {
+            sizeByKey.set(row.storage_key, 0);
+          }
+        }
+        if (totalBytes > maxBytes) {
+          for (const row of evictable) {
+            if (totalBytes <= maxBytes) break;
+            if (toDeleteSet.has(row.audio_id)) continue;
+            toDeleteSet.set(row.audio_id, row);
+            if (!protectedStorageKeys.has(row.storage_key)) {
+              totalBytes -= sizeByKey.get(row.storage_key) || 0;
+            }
+          }
+        }
+      }
+      const toDelete = Array.from(toDeleteSet.values());
 
       let deletedCount = 0;
       for (const row of toDelete) {

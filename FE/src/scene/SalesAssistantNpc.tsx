@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
 import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
-import { detectV28GpuTier } from './v28/v28MobileControls';
+import { detectV28GpuTier } from '../utils/gpuTier';
 import * as SkeletonUtils from 'three/examples/jsm/utils/SkeletonUtils.js';
 import type { Booth } from '../types/expo';
 import {

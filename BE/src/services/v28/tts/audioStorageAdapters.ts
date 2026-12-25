@@ -1,6 +1,13 @@
 import { Pool } from 'pg';
 import { buildPgPoolConfig } from '../../../database/cloudDbSync.js';
-import type { AudioStorageAdapter } from '../audioCacheService.js';
+
+export interface AudioStorageAdapter {
+  readonly driverName: string;
+  put(storageKey: string, buffer: Buffer): Promise<void>;
+  get(storageKey: string): Promise<Buffer | null>;
+  exists(storageKey: string): Promise<boolean>;
+  delete?(storageKey: string): Promise<void>;
+}
 
 /**
  * Durable PostgreSQL-backed audio blob store for ephemeral filesystems (e.g. Render).

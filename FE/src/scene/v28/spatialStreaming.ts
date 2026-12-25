@@ -1,5 +1,5 @@
 import type { V28BoothPlacementView } from '../../services/v28Api';
-import type { V28CameraMode } from './DynamicExhibitionScene';
+import type { V28CameraMode } from '../../types/v28Contracts';
 
 export type BoothLodTier = 0 | 1 | 2; // 0 = Near (Full), 1 = Mid (Shell), 2 = Far (Instanced Proxy)
 

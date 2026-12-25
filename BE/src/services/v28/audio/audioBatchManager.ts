@@ -2,8 +2,8 @@ import crypto from 'node:crypto';
 import type { V28CatalogDatabase } from '../../../database/v28Database.js';
 import type { V28AudioCacheService } from '../audioCacheService.js';
 import type { V28VoiceApprovalService } from './voiceApprovalService.js';
-import type { TtsProviderError, TtsProviderId, TtsQuotaMetadata } from './ttsTypes.js';
-import { resolveRegionalVoicePreset, type RegionalVoiceId } from './regionalVoicePresets.js';
+import type { TtsProviderError, TtsProviderId, TtsQuotaMetadata } from '../tts/ttsTypes.js';
+import { resolveRegionalVoicePreset, type RegionalVoiceId } from '../tts/regionalVoicePresets.js';
 
 export interface BatchEstimateResult {
   totalTargets: number;
@@ -241,7 +241,7 @@ export class V28AudioBatchManager {
     };
     targets.sort((a, b) => entityPriority[a.entityType] - entityPriority[b.entityType]);
 
-    const cfg = this.audioCacheService.ttsService.getConfigSnapshot();
+    const cfg = this.audioCacheService.getTtsConfigSnapshot();
     const approved = this.voiceApprovalService.getApprovedConfig({
       provider: options?.providerOverride,
       modelId: options?.modelId,
@@ -398,7 +398,7 @@ export class V28AudioBatchManager {
       logicalVoiceId: params.logicalVoiceId,
     });
 
-    const cfg = this.audioCacheService.ttsService.getConfigSnapshot();
+    const cfg = this.audioCacheService.getTtsConfigSnapshot();
     const requestedConcurrency = Math.max(
       1,
       Math.min(5, Math.floor(params.concurrency ?? cfg.batchConcurrency))
@@ -860,7 +860,7 @@ export class V28AudioBatchManager {
         logicalVoiceId: persistedLogicalVoiceId,
       });
 
-    const cfg = this.audioCacheService.ttsService.getConfigSnapshot();
+    const cfg = this.audioCacheService.getTtsConfigSnapshot();
     const concurrency =
       approvedProvider === 'edge' && !cfg.azureSpeechKey ? 1 : existing.concurrency;
     const requestPacingMs =

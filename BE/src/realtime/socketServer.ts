@@ -17,7 +17,7 @@ import {
   isPointWalkable,
 } from '../schemas/expoSchemas.js';
 import type { ExpoDatabase } from '../database/db.js';
-import type { CorsOriginConfig } from '../server.js';
+import type { CorsOriginConfig } from '../config/cors.js';
 
 interface InternalVisitorRecord {
   state: VisitorState;

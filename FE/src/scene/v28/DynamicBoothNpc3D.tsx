@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef } from 'react';
 import { useFrame } from '@react-three/fiber';
 import * as THREE from 'three';
 
-export type V28NpcAnimState = 'idle' | 'greet' | 'point' | 'talk' | 'listen' | 'farewell';
+import type { V28NpcAnimState } from '../../types/v28Contracts';
+export type { V28NpcAnimState } from '../../types/v28Contracts';
 
 export interface DynamicBoothNpc3DProps {
   position: [number, number, number];

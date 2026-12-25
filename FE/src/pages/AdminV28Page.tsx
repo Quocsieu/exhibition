@@ -26,7 +26,6 @@ function computeBrandInitials(name: string): string {
 
 export interface AdminV28PageProps {
   onOpenDynamicWorld: () => void;
-  onOpenLegacyAdmin?: () => void;
 }
 
 export const AdminV28Page: React.FC<AdminV28PageProps> = ({

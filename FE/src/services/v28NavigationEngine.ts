@@ -3,8 +3,11 @@ import type {
   V28ExhibitionVersionDetail,
   V28ZoneRecord,
 } from './v28Api';
-import { computeRotatedBoothCollider, isPointInRect } from '../scene/v28/v28NavigationBounds';
-import { shortestAngleDiff } from '../scene/v28/v28CameraController';
+import {
+  computeRotatedBoothCollider,
+  isPointInRect,
+  shortestAngleDiff,
+} from '../utils/v28Geometry';
 
 export interface RoutePoint {
   x: number;

@@ -13,8 +13,14 @@ import { predictiveResourceGovernor } from '../../services/predictiveAudioSchedu
 import { NavigationPath3D } from './NavigationPath3D';
 import { CharacterNavigationRing3D } from './CharacterNavigationRing3D';
 import { getV28BoothSlotSpec } from './v28ProductSlotLayouts';
-import type { V28NpcAnimState } from './DynamicBoothNpc3D';
-import type { HighlightedBoothProduct, NpcSessionState } from '../../hooks/useNpcConsultationSession';
+import type {
+  HighlightedBoothProduct,
+  NpcSessionState,
+  V28CameraMode,
+  V28NpcAnimState,
+  V28RemoteAvatarView,
+} from '../../types/v28Contracts';
+export type { V28CameraMode, V28RemoteAvatarView } from '../../types/v28Contracts';
 import {
   advanceAutoWalkWaypoints,
   type GuidedRouteResult,
@@ -110,18 +116,7 @@ function toLegacyBoothAdapter(b: V28BoothPlacementView): LegacyBooth {
   return adapted;
 }
 
-export type V28CameraMode = 'overview' | 'explore' | 'focus';
-
 export interface V28PlayerState {
-  x: number;
-  z: number;
-  rotationY: number;
-}
-
-export interface V28RemoteAvatarView {
-  sessionId: string;
-  name: string;
-  color: string;
   x: number;
   z: number;
   rotationY: number;
@@ -411,12 +406,21 @@ function createFallbackMcTexture(): THREE.CanvasTexture {
 
 const MC_VOICE_OPEN_THRESHOLD = 0.038;
 const MC_VOICE_CLOSE_THRESHOLD = 0.022;
-const MC_SILENCE_HOLD_SEC = 0.11;
+const MC_SILENCE_HOLD_SEC = 0.065;
 const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.04;
 const MC_MOUTH_LEAD_IN_SEC = 0.36;
 const MC_TALK_RATE_MIN = 0.72;
 const MC_TALK_RATE_MAX = 1.14;
 const MC_TALK_RATE_FALLBACK = 0.92;
+const MC_IDLE_BRIGHTNESS = 0.39;
+const MC_TALKING_BRIGHTNESS = 0.34;
+
+/** Calibrated from real BE/data/v28_audio syllable peak rates (vi-north 7.74/s, en 7.64/s, vi-south 7.52/s, zh 7.15/s). */
+function getLocaleLipSpeedMult(uiLocale: string, selectedVoice?: string): number {
+  if (uiLocale === 'en') return 1.14;
+  if (uiLocale === 'zh') return 1.06;
+  return selectedVoice === 'vi-north' ? 1.16 : 1.12;
+}
 
 let cachedMcBackdropShadowTex: THREE.CanvasTexture | null = null;
 function getMcBackdropShadowTexture(): THREE.CanvasTexture {
@@ -683,7 +687,7 @@ const HumanAiMc3D: React.FC<{
   // Synchronize talking video & portrait texture:
   // - Cách 1 (exact lipSyncVideoUrl): timecode-locked 1:1 to npcWebAudioPlayer.getCurrentOffsetSec()
   // - Cách 2 (fallback): amplitude-gated talking video at calm cadence
-  const applyMcTexture = (tex: THREE.Texture) => {
+  const applyMcTexture = (tex: THREE.Texture, talkingNow = false) => {
     const mat = matRef.current;
     if (mat && mat.map !== tex) {
       mat.map = tex;
@@ -694,8 +698,8 @@ const HumanAiMc3D: React.FC<{
       if (cMat.uniforms.uMap.value !== tex) {
         cMat.uniforms.uMap.value = tex;
       }
-      // Keep consistent natural brightness between portrait & talking video to prevent color jump on stop
-      cMat.uniforms.uBrightness.value = 0.39;
+      // Gently soften brightness while talking video is playing so MC looks natural without harshness
+      cMat.uniforms.uBrightness.value = talkingNow ? MC_TALKING_BRIGHTNESS : MC_IDLE_BRIGHTNESS;
     }
   };
 
@@ -793,13 +797,13 @@ const HumanAiMc3D: React.FC<{
         if (vid.paused) {
           vid.play().catch(() => {});
         }
-        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()), true);
         return;
       }
       if (!vid.paused) {
         vid.pause();
       }
-      applyMcTexture(steadyPausedTex);
+      applyMcTexture(steadyPausedTex, false);
       return;
     }
 
@@ -824,7 +828,7 @@ const HumanAiMc3D: React.FC<{
         }
       }
 
-      const localeLipSpeedMult = uiLocale === 'en' ? 1.50 : uiLocale === 'zh' ? 1.38 : 1.22;
+      const localeLipSpeedMult = getLocaleLipSpeedMult(uiLocale, voiceSnapshot.selectedVoice);
 
       if (voiceActiveRef.current) {
         const energyNorm = Math.pow(Math.min(1, amp * 1.35), 0.85);
@@ -844,16 +848,16 @@ const HumanAiMc3D: React.FC<{
         if (vid.paused) {
           vid.play().catch(() => {});
         }
-        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()), true);
       } else {
         if (!vid.paused) {
           vid.pause();
         }
-        applyMcTexture(steadyPausedTex);
+        applyMcTexture(steadyPausedTex, false);
       }
     } else {
       // Fall back to talking video almost immediately when audio runs via HTMLAudioElement (EN/ZH/KO/TH)
-      const localeLipSpeedMult = uiLocale === 'en' ? 1.50 : uiLocale === 'zh' ? 1.38 : 1.22;
+      const localeLipSpeedMult = getLocaleLipSpeedMult(uiLocale, voiceSnapshot.selectedVoice);
       noWebAudioTimerRef.current += delta;
       if (noWebAudioTimerRef.current >= MC_NO_WEBAUDIO_FALLBACK_SEC) {
         const fallbackRate = Math.min(2.2, MC_TALK_RATE_FALLBACK * localeLipSpeedMult);
@@ -863,7 +867,7 @@ const HumanAiMc3D: React.FC<{
         if (vid.paused) {
           vid.play().catch(() => {});
         }
-        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()));
+        applyMcTexture(resolveTalkingTexture(vid, vTex, clock.getElapsedTime()), true);
       } else {
         if (!vid.paused) {
           vid.pause();

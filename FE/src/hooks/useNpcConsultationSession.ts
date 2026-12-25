@@ -50,19 +50,19 @@ import {
   buildProductConsultationSteps,
   type BoothConsultationStep,
 } from '../services/npcConsultationScript';
-import { isRealBackendSpeechClip } from '../components/v28/V28NpcConsultantPanel';
-import type { V28NpcAnimState } from '../scene/v28/DynamicBoothNpc3D';
+import { isRealBackendSpeechClip } from '../services/npcAudioClipGuard';
+import type {
+  HighlightedBoothProduct,
+  NpcConsultationMode,
+  NpcSessionState,
+  V28NpcAnimState,
+} from '../types/v28Contracts';
+export type {
+  HighlightedBoothProduct,
+  NpcConsultationMode,
+  NpcSessionState,
+} from '../types/v28Contracts';
 import { API_BASE_URL } from '../config/apiConfig';
-
-export type NpcSessionState = 'IDLE' | 'LOADING' | 'SPEAKING' | 'PAUSED' | 'COMPLETED' | 'ERROR';
-export type NpcConsultationMode = 'idle' | 'booth' | 'product';
-
-export interface HighlightedBoothProduct {
-  boothId: string;
-  slotId: string;
-  productId: string;
-  productName: string;
-}
 
 interface PlaybackCursor {
   stepIndex: number;

@@ -2,17 +2,8 @@ import React, { useEffect, useState } from 'react';
 import type { Booth, Product } from '../types/expo';
 import { resolveV28ProductImageUrl } from '../services/v28Api';
 
-export function formatCurrency(price: number, currency = 'VND'): string {
-  try {
-    return new Intl.NumberFormat('vi-VN', {
-      style: 'currency',
-      currency: currency.toUpperCase(),
-      maximumFractionDigits: currency.toUpperCase() === 'VND' ? 0 : 2,
-    }).format(price);
-  } catch {
-    return `${price.toLocaleString('vi-VN')} ${currency}`;
-  }
-}
+export { formatCurrency } from '../utils/formatters';
+import { formatCurrency } from '../utils/formatters';
 
 export interface ProductPanelProps {
   booth: Booth;

@@ -6,22 +6,30 @@ import { fileURLToPath } from 'node:url';
 import type { Socket } from 'node:net';
 
 const FE_DIR = path.dirname(fileURLToPath(import.meta.url));
-const localPiperPhonemize = path.resolve(
-  FE_DIR,
-  'node_modules/@mintplex-labs/piper-tts-web/dist/piper-o91UDS6e.js'
-);
-const workspacePiperPhonemize = path.resolve(
-  FE_DIR,
-  '../node_modules/@mintplex-labs/piper-tts-web/dist/piper-o91UDS6e.js'
-);
+function resolvePiperPhonemizeEntry(): string {
+  const candidateDirs = [
+    path.resolve(FE_DIR, 'node_modules/@mintplex-labs/piper-tts-web/dist'),
+    path.resolve(FE_DIR, '../node_modules/@mintplex-labs/piper-tts-web/dist'),
+  ];
+  for (const dir of candidateDirs) {
+    if (!fs.existsSync(dir)) continue;
+    const match = fs
+      .readdirSync(dir)
+      .find((name) => /^piper-[A-Za-z0-9_-]+\.js$/.test(name));
+    if (match) return path.join(dir, match);
+  }
+  return path.resolve(
+    FE_DIR,
+    '../node_modules/@mintplex-labs/piper-tts-web/dist/piper-o91UDS6e.js'
+  );
+}
+const piperPhonemizeEntry = resolvePiperPhonemizeEntry();
 
 export default defineConfig({
   plugins: [react()],
   resolve: {
     alias: {
-      '@piper-phonemize-internal': fs.existsSync(localPiperPhonemize)
-        ? localPiperPhonemize
-        : workspacePiperPhonemize,
+      '@piper-phonemize-internal': piperPhonemizeEntry,
     },
   },
   worker: {

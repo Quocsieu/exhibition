@@ -14,7 +14,7 @@ import {
   dryRunImportAudioPackage,
   exportGeminiDualVoicePackage,
   importAudioPackage,
-} from '../services/v28/tts/audioMigrationService.js';
+} from '../services/v28/audio/audioMigrationService.js';
 import type { ExhibitionBoothPlacementView } from '../types/v28.js';
 
 function makeValidMp3Buffer(tag: string): Buffer {

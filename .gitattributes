@@ -1,0 +1,20 @@
+* text=auto eol=lf
+
+*.glb binary
+*.gltf text eol=lf
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
+*.mp4 binary
+*.webm binary
+*.wav binary
+*.mp3 binary
+*.ogg binary
+*.opus binary
+*.wasm binary
+*.onnx binary
+*.db binary
+*.sqlite binary
+*.zip binary

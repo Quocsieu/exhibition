@@ -45,16 +45,20 @@ function getSigningSecret(): string {
   return loadOrCreatePersistentSecret();
 }
 
+const DEFAULT_ADMIN_SESSION_TTL_HOURS = 24;
+
 function resolveAdminTokenExpiry(): number | null {
-  const rawHours = (process.env.ADMIN_SESSION_TTL_HOURS || '').trim();
+  const rawHours = (process.env.ADMIN_SESSION_TTL_HOURS || '').trim().toLowerCase();
+  if (rawHours === 'never' && process.env.NODE_ENV !== 'production') {
+    return null;
+  }
   if (rawHours) {
     const hours = Number(rawHours);
     if (Number.isFinite(hours) && hours > 0) {
-      return Date.now() + Math.round(hours * 60 * 60 * 1000);
+      return Date.now() + Math.round(Math.min(hours, 168) * 60 * 60 * 1000);
     }
   }
-  // Non-expiring session by default: stays signed in across reloads/restarts until explicit Logout
-  return null;
+  return Date.now() + DEFAULT_ADMIN_SESSION_TTL_HOURS * 60 * 60 * 1000;
 }
 
 function getExpectedCredentials(): { username: string; password: string } | null {

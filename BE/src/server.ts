@@ -20,44 +20,12 @@ import { V28SpatialAoiEngine } from './realtime/v28/spatialAoiEngine.js';
 import { attachSocketServer } from './realtime/socketServer.js';
 import type { ServerToClientEvents, ClientToServerEvents } from './schemas/expoSchemas.js';
 
+import { buildCorsOriginChecker, type CorsOriginConfig } from './config/cors.js';
+export { buildCorsOriginChecker, type CorsOriginConfig } from './config/cors.js';
+
 const BE_ROOT_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 if (!process.env.VITEST) {
   dotenv.config({ path: path.resolve(BE_ROOT_DIR, '.env') });
-}
-
-export type CorsOriginConfig =
-  | string
-  | string[]
-  | ((origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => void);
-
-export function buildCorsOriginChecker(rawCors: string = '*'): CorsOriginConfig {
-  const trimmed = rawCors.trim();
-  if (!trimmed || trimmed === '*') {
-    return '*';
-  }
-
-  const allowedList = trimmed
-    .split(',')
-    .map((origin) => origin.trim().replace(/\/+$/, ''))
-    .filter(Boolean);
-
-  return (origin: string | undefined, callback: (err: Error | null, allow?: boolean) => void) => {
-    if (!origin) {
-      callback(null, true);
-      return;
-    }
-    const normalized = origin.replace(/\/+$/, '');
-    const isProd = process.env.NODE_ENV === 'production';
-    const hasExplicitAllowlist = allowedList.length > 0 && !allowedList.includes('*');
-    // V28-AUDIT-035B: Enforce strict CORS allowlist in production; no wildcard *.vercel.app bypass
-    const isAllowed =
-      allowedList.includes('*') ||
-      allowedList.includes(normalized) ||
-      (!isProd && !hasExplicitAllowlist && /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/i.test(normalized)) ||
-      /^https?:\/\/([a-z0-9-]+\.)*mbws\.vn$/i.test(normalized);
-
-    callback(null, isAllowed);
-  };
 }
 
 export function resolveTrustProxyConfig(raw?: string): boolean | number | string {
@@ -98,8 +66,13 @@ export function createApp(
     })
   );
 
-  // Phase B.5: Lightweight gzip compression for JSON API payloads >= 1 KB (cuts /exhibitions/active ~85%)
+  // Phase B.5 (Optimized): Non-blocking async gzip compression for JSON API payloads >= 1 KB.
+  // Skips double-compression automatically when BEHIND_COMPRESSING_PROXY=true (e.g. Caddy gzip/zstd).
   app.use((req, res, next) => {
+    if (process.env.BEHIND_COMPRESSING_PROXY === 'true') {
+      next();
+      return;
+    }
     const acceptEnc = String(req.headers['accept-encoding'] || '');
     if (!acceptEnc.includes('gzip') || req.method === 'HEAD') {
       next();
@@ -115,12 +88,19 @@ export function createApp(
       if (rawBuf.length < 1024) {
         return origJson(body);
       }
-      const gz = zlib.gzipSync(rawBuf, { level: 6 });
-      res.setHeader('Content-Type', 'application/json; charset=utf-8');
-      res.setHeader('Content-Encoding', 'gzip');
-      res.setHeader('Vary', 'Accept-Encoding');
-      res.setHeader('Content-Length', String(gz.length));
-      return res.end(gz);
+      zlib.gzip(rawBuf, { level: 6 }, (err, gz) => {
+        if (res.headersSent || res.writableEnded) return;
+        if (err || !gz) {
+          origJson(body);
+          return;
+        }
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.setHeader('Content-Encoding', 'gzip');
+        res.setHeader('Vary', 'Accept-Encoding');
+        res.setHeader('Content-Length', String(gz.length));
+        res.end(gz);
+      });
+      return res;
     }) as typeof res.json;
     next();
   });

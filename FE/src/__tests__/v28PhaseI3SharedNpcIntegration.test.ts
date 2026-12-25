@@ -14,7 +14,10 @@ describe('Grand Expo V28 Phase I3 — Shared Audio NPC & Admin Inventory Integra
   });
 
   it('displays sharedCompanyReadyCount in Admin AudioManagementPanel and v28Api', () => {
-    const apiSrc = fs.readFileSync(path.join(FE_SRC, 'services/v28Api.ts'), 'utf8');
+    const apiSrc =
+      fs.readFileSync(path.join(FE_SRC, 'services/v28Api.ts'), 'utf8') +
+      '\n' +
+      fs.readFileSync(path.join(FE_SRC, 'services/v28/audioApi.ts'), 'utf8');
     const panelSrc = fs.readFileSync(path.join(FE_SRC, 'components/adminV28/AudioManagementPanel.tsx'), 'utf8');
     expect(apiSrc).toContain('sharedCompanyReadyCount?: number');
     expect(panelSrc).toContain('sharedCompanyReadyCount: ov.sharedCompanyReadyCount ?? 0');

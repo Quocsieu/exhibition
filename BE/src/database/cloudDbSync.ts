@@ -33,12 +33,23 @@ export function buildPgPoolConfig(connectionString: string): PoolConfig {
   const lower = connectionString.toLowerCase();
   const isLocal =
     lower.includes('localhost') || lower.includes('127.0.0.1') || lower.includes('sslmode=disable');
+  let ssl: PoolConfig['ssl'];
+  if (!isLocal) {
+    const allowSelfSigned =
+      String(process.env.PG_SSL_INSECURE_ALLOW_SELF_SIGNED || '').toLowerCase() === 'true';
+    const caPath = (process.env.PG_SSL_CA_PATH || '').trim();
+    const ca = caPath && fs.existsSync(caPath) ? fs.readFileSync(caPath, 'utf8') : undefined;
+    ssl = {
+      rejectUnauthorized: !allowSelfSigned,
+      ...(ca ? { ca } : {}),
+    };
+  }
   return {
     connectionString,
     max: 3,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 10_000,
-    ssl: isLocal ? undefined : { rejectUnauthorized: false },
+    ssl,
   };
 }
 

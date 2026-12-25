@@ -27,9 +27,8 @@ export interface V28ExploreCameraPose {
 /**
  * Shortest signed angular difference in radians in [-PI, PI].
  */
-export function shortestAngleDiff(fromAngle: number, toAngle: number): number {
-  return Math.atan2(Math.sin(toAngle - fromAngle), Math.cos(toAngle - fromAngle));
-}
+import { shortestAngleDiff } from '../../utils/v28Geometry';
+export { shortestAngleDiff } from '../../utils/v28Geometry';
 
 /**
  * Computes the unit forward vector (+Z in booth local space) in world coordinates.

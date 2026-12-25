@@ -23,9 +23,6 @@ function resolveCompactStatusLabel(
   if (npcSessionState === 'LOADING' || playbackState === 'LOADING') {
     return { text: 'Đang chuẩn bị', tone: 'active' };
   }
-  if (npcSessionState === 'SPEAKING' || playbackState === 'PLAYING') {
-    return { text: 'Đang giới thiệu', tone: 'active' };
-  }
   if (npcSessionState === 'PAUSED' || playbackState === 'PAUSED') {
     return { text: 'Đã tạm dừng', tone: 'neutral' };
   }

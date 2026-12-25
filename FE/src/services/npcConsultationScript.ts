@@ -1,6 +1,6 @@
 import type { V28BoothPlacementView, V28Product } from './v28Api';
 import { getNpcAssistantProfile } from './npcPresentationService';
-import { formatCurrency } from '../components/ProductPanel';
+import { formatCurrency } from '../utils/formatters';
 import { buildPiperStepPlanFromDisplayText } from './hybridTtsAdapter';
 
 export interface BoothConsultationStep {

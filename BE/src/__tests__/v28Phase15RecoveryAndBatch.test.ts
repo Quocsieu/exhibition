@@ -5,8 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { V28CatalogDatabase } from '../database/v28Database.js';
 import { LocalAudioStorageAdapter, V28AudioCacheService } from '../services/v28/audioCacheService.js';
 import { MultiProviderTtsService } from '../services/v28/tts/multiProviderTtsService.js';
-import { V28VoiceApprovalService } from '../services/v28/tts/voiceApprovalService.js';
-import { V28AudioBatchManager } from '../services/v28/tts/audioBatchManager.js';
+import { V28VoiceApprovalService } from '../services/v28/audio/voiceApprovalService.js';
+import { V28AudioBatchManager } from '../services/v28/audio/audioBatchManager.js';
 import { resolveHybridTtsConfig } from '../services/v28/tts/ttsConfig.js';
 import {
   TtsProviderError,

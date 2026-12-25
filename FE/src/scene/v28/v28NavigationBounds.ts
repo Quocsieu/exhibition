@@ -1,33 +1,17 @@
 import type {
-  V28BoothPlacementView,
   V28ExhibitionVersionDetail,
   V28RectBounds,
 } from '../../services/v28Api';
-
-export interface RotatedCollider extends V28RectBounds {
-  boothId: string;
-}
-
-/**
- * Compute world-space AABB for a booth placement taking its exact rotationY into account.
- * Critical for U-shaped wings rotated ±90° where footprintWidth runs along Z and footprintDepth along X.
- */
-export function computeRotatedBoothCollider(
-  b: Pick<V28BoothPlacementView, 'boothId' | 'positionX' | 'positionZ' | 'rotationY' | 'footprintWidth' | 'footprintDepth'>,
-  padding = 0.35
-): RotatedCollider {
-  const cos = Math.abs(Math.cos(b.rotationY));
-  const sin = Math.abs(Math.sin(b.rotationY));
-  const halfW = (b.footprintWidth * cos + b.footprintDepth * sin) / 2 + padding;
-  const halfD = (b.footprintWidth * sin + b.footprintDepth * cos) / 2 + padding;
-  return {
-    boothId: b.boothId,
-    minX: b.positionX - halfW,
-    maxX: b.positionX + halfW,
-    minZ: b.positionZ - halfD,
-    maxZ: b.positionZ + halfD,
-  };
-}
+import {
+  computeRotatedBoothCollider,
+  isPointInRect,
+  type RotatedCollider,
+} from '../../utils/v28Geometry';
+export {
+  computeRotatedBoothCollider,
+  isPointInRect,
+  type RotatedCollider,
+} from '../../utils/v28Geometry';
 
 /**
  * Returns the continuous full-hall walkable space so visitors can move freely across
@@ -130,10 +114,6 @@ export function stepSeamlessFreeMove(
   }
 
   return { x: current.x, z: current.z, moved: false, reached: false, blocked: true, moveX: 0, moveZ: 0 };
-}
-
-export function isPointInRect(x: number, z: number, r: V28RectBounds): boolean {
-  return x >= r.minX && x <= r.maxX && z >= r.minZ && z <= r.maxZ;
 }
 
 /**

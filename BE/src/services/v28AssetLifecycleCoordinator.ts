@@ -20,19 +20,14 @@ export class V28AssetLifecycleCoordinator {
   private inFlightTick: Promise<void> | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private tickCount = 0;
-  private onBoothPlacementsFlushed?: (placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }>) => void;
-
   constructor(
     private readonly db: V28CatalogDatabase,
     private readonly imageWorker: V28ImageAssetWorker,
-    private readonly audioWorker: V28DualVoiceAudioWorker
+    private readonly audioWorker: V28DualVoiceAudioWorker,
+    private readonly onBoothPlacementsFlushed?: (
+      placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }>
+    ) => void
   ) {}
-
-  setOnBoothPlacementsFlushed(
-    cb: (placed: Array<{ id: string; boothId: string; companyId: string; addedCount: number }>) => void
-  ): void {
-    this.onBoothPlacementsFlushed = cb;
-  }
 
   isKilled(): boolean {
     return this.killed;

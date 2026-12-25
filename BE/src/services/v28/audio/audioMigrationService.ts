@@ -17,7 +17,7 @@ import {
   isRegionalVoiceId,
   resolveRegionalVoicePreset,
   type RegionalVoiceId,
-} from './regionalVoicePresets.js';
+} from '../tts/regionalVoicePresets.js';
 
 export const AUDIO_MIGRATION_SCHEMA_VERSION = 'v28-audio-migration/v1';
 export const AUDIO_MIGRATION_PIPELINE_VERSION = 'p2-mp3';

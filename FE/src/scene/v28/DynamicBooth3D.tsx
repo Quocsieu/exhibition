@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
-import Hls from 'hls.js';
+import type HlsType from 'hls.js';
 import type { V28BoothPlacementView, V28Product } from '../../services/v28Api';
 import {
   cloneArchetypeShared,
@@ -501,14 +501,12 @@ function createStandeeLiveTexture(
     tex.anisotropy = 2;
     tex.needsUpdate = true;
 
-    const logoFetchUrl = logoUrl && boothId ? resolveSignLogoFetchUrl(boothId, logoUrl) : '';
-    if (logoFetchUrl) {
-      void loadSignLogoImage(logoUrl, logoFetchUrl).then((img) => {
-        if (!img) return;
-        drawLogoCard(img);
-        tex.needsUpdate = true;
-      });
-    }
+    const standeeLogoUrl = '/logos/trienlamso-favicon.png';
+    void loadSignLogoImage(standeeLogoUrl, standeeLogoUrl).then((img) => {
+      if (!img) return;
+      drawLogoCard(img);
+      tex.needsUpdate = true;
+    });
     return tex;
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -558,7 +556,7 @@ const LiveStandeeScreen: React.FC<{
 
     let cancelled = false;
     let videoEl: HTMLVideoElement | null = null;
-    let hlsInst: Hls | null = null;
+    let hlsInst: HlsType | null = null;
     let createdTex: THREE.Texture | null = null;
     let pollTimer: number | null = null;
     let startedLive = false;
@@ -627,6 +625,8 @@ const LiveStandeeScreen: React.FC<{
           videoEl.addEventListener('loadeddata', revealWhenReady, { once: true });
           videoEl.addEventListener('playing', revealWhenReady, { once: true });
 
+          const { default: Hls } = await import('hls.js');
+          if (cancelled || !videoEl) return;
           if (Hls.isSupported()) {
             hlsInst = new Hls({ enableWorker: true, lowLatencyMode: true });
             hlsInst.loadSource(hlsSrc);

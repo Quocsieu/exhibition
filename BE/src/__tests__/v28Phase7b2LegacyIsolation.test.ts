@@ -4,8 +4,8 @@ import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { V28CatalogDatabase } from '../database/v28Database.js';
 import { V28AudioCacheService, type AudioStorageAdapter } from '../services/v28/audioCacheService.js';
-import { V28VoiceApprovalService } from '../services/v28/tts/voiceApprovalService.js';
-import { V28AudioBatchManager } from '../services/v28/tts/audioBatchManager.js';
+import { V28VoiceApprovalService } from '../services/v28/audio/voiceApprovalService.js';
+import { V28AudioBatchManager } from '../services/v28/audio/audioBatchManager.js';
 import { REGIONAL_VOICE_PRESETS } from '../services/v28/tts/regionalVoicePresets.js';
 
 describe('V28 Phase 7B.2 — Legacy, North & South Audio Metadata Isolation', () => {

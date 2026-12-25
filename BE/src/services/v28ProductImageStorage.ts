@@ -73,7 +73,7 @@ export class LocalDiskProductImageStore implements ProductImageStore {
   }
 
   public async init(): Promise<void> {
-    fs.mkdirSync(this.storageDir, { recursive: true });
+    await fs.promises.mkdir(this.storageDir, { recursive: true });
   }
 
   public resolveFilePathSync(filename: string): { filePath: string; mimeType: string } | null {
@@ -85,16 +85,26 @@ export class LocalDiskProductImageStore implements ProductImageStore {
 
   public async has(filename: string): Promise<boolean> {
     if (!SAFE_STORED_IMAGE_FILENAME_RE.test(filename)) return false;
-    return fs.existsSync(path.join(this.storageDir, filename));
+    try {
+      await fs.promises.access(path.join(this.storageDir, filename));
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   public async get(filename: string): Promise<StoredImageRecord | null> {
-    const resolved = this.resolveFilePathSync(filename);
-    if (!resolved) return null;
-    const data = fs.readFileSync(resolved.filePath);
+    if (!SAFE_STORED_IMAGE_FILENAME_RE.test(filename)) return null;
+    const filePath = path.join(this.storageDir, filename);
+    let data: Buffer;
+    try {
+      data = await fs.promises.readFile(filePath);
+    } catch {
+      return null;
+    }
     return {
       filename,
-      mimeType: resolved.mimeType,
+      mimeType: mimeTypeFromSafeFilename(filename),
       data,
       bytes: data.length,
       sha256: crypto.createHash('sha256').update(data).digest('hex'),
@@ -102,16 +112,24 @@ export class LocalDiskProductImageStore implements ProductImageStore {
   }
 
   public async getTotalBytes(): Promise<number> {
-    if (!fs.existsSync(this.storageDir)) return 0;
-    let total = 0;
-    for (const entry of fs.readdirSync(this.storageDir)) {
-      if (!SAFE_STORED_IMAGE_FILENAME_RE.test(entry)) continue;
-      try {
-        total += fs.statSync(path.join(this.storageDir, entry)).size;
-      } catch {
-        // ignore concurrent unlink
-      }
+    let entries: string[];
+    try {
+      entries = await fs.promises.readdir(this.storageDir);
+    } catch {
+      return 0;
     }
+    let total = 0;
+    await Promise.all(
+      entries.map(async (entry) => {
+        if (!SAFE_STORED_IMAGE_FILENAME_RE.test(entry)) return;
+        try {
+          const st = await fs.promises.stat(path.join(this.storageDir, entry));
+          total += st.size;
+        } catch {
+          // ignore concurrent unlink
+        }
+      })
+    );
     return total;
   }
 
@@ -119,27 +137,31 @@ export class LocalDiskProductImageStore implements ProductImageStore {
     if (!SAFE_STORED_IMAGE_FILENAME_RE.test(record.filename)) {
       throw new Error('INVALID_FILENAME');
     }
-    fs.mkdirSync(this.storageDir, { recursive: true });
+    await fs.promises.mkdir(this.storageDir, { recursive: true });
     const targetPath = path.join(this.storageDir, record.filename);
-    if (fs.existsSync(targetPath)) {
+    try {
+      await fs.promises.access(targetPath);
       return { stored: true, deduplicated: true };
+    } catch {
+      // not yet stored
     }
     const currentBytes = await this.getTotalBytes();
     if (currentBytes + record.data.length > this.maxTotalBytes) {
       throw new Error('STORAGE_QUOTA_EXCEEDED');
     }
     const tmpPath = `${targetPath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-    fs.writeFileSync(tmpPath, record.data);
-    fs.renameSync(tmpPath, targetPath);
+    await fs.promises.writeFile(tmpPath, record.data);
+    await fs.promises.rename(tmpPath, targetPath);
     return { stored: true, deduplicated: false };
   }
 
   public async listFilenames(): Promise<string[]> {
-    if (!fs.existsSync(this.storageDir)) return [];
-    return fs
-      .readdirSync(this.storageDir)
-      .filter((f) => SAFE_STORED_IMAGE_FILENAME_RE.test(f))
-      .sort();
+    try {
+      const entries = await fs.promises.readdir(this.storageDir);
+      return entries.filter((f) => SAFE_STORED_IMAGE_FILENAME_RE.test(f)).sort();
+    } catch {
+      return [];
+    }
   }
 
   public async exportAll(): Promise<StoredImageRecord[]> {

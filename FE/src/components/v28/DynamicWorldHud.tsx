@@ -5,6 +5,7 @@ import {
   type V28Product,
   type V28VisitorRewardStatusResponse,
 } from '../../services/v28Api';
+import { Z_INDEX } from '../../styles/zIndex';
 import type { V28CameraMode, V28PlayerState } from '../../scene/v28/DynamicExhibitionScene';
 import type { V28NpcAnimState } from '../../scene/v28/DynamicBoothNpc3D';
 import type { V28GraphicsQualityMode } from '../../scene/v28/v28MobileControls';
@@ -1977,10 +1978,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
           data-testid="v28-env-persistent-badge"
           style={{
             position: 'fixed',
-            top: isMobileUi ? 'max(60px, calc(env(safe-area-inset-top, 10px) + 50px))' : 14,
+            top: isMobileUi ? 'max(106px, calc(env(safe-area-inset-top, 10px) + 96px))' : 14,
             left: isMobileUi ? 'max(10px, env(safe-area-inset-left, 10px))' : 16,
             pointerEvents: 'none',
-            zIndex: 32,
+            zIndex: Z_INDEX.ENV_BADGE,
             display: 'inline-flex',
             alignItems: 'center',
             gap: isMobileUi ? 5 : 8,
