@@ -7,6 +7,7 @@ FE/dist-local-qa/
 *.db-wal
 data/*.db
 data/*.db-*
+data/live-videos/
 BE/data/*.db
 BE/data/*.db-*
 BE/data/v28_audio/
