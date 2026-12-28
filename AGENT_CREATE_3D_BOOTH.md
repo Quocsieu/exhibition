@@ -41,7 +41,7 @@ Mọi gian hàng 3D do Agent tạo ra **BẮT BUỘC** thỏa mãn tuyệt đố
 ### 1.3. BẮT BUỘC CÓ CHỖ ĐỂ ĐẶT SẢN PHẨM (PRODUCT DISPLAY ZONES)
 - **Lý do từ thực tế COTAB:** COTAB chỉ dựng 4 tủ kính đóng kín có mô hình cố định bên trong, không có bề mặt mở để hệ thống `ProductDisplaySlot` của V28 tự động bày sản phẩm từ database (ảnh, giá, bấm xem chi tiết/đặt hàng, highlight khi MC thuyết minh).
 - **QUY TẮC BỐ TRÍ LINH HOẠT (RẤT QUAN TRỌNG):**
-  - **KHÔNG bắt buộc phải chia cứng đối xứng 2 cánh trái/phải hay cố định tọa độ nào cả!** Agent hoàn toàn **tự do bố trí theo kiến trúc riêng của từng gian hàng**: đảo trung tâm, quầy chữ L/U, cụm bục podium lệch bậc, kệ tường mở, bàn trưng bày nghệ thuật, hoặc phối hợp nhiều cao độ — **miễn là CÓ đủ 6 chỗ đặt sản phẩm (`slot_01` .. `slot_06`)** rõ ràng, không che cô nhân viên tư vấn, và **xuất kèm bảng tọa độ đo thực tế từ file GLB** vào `V28CustomBoothSpec.productSlots`.
+  - **KHÔNG bắt buộc phải chia cứng đối xứng 2 cánh trái/phải hay cố định tọa độ nào cả, và KHÔNG bắt buộc phải dựng đủ 6 chỗ!** Agent hoàn toàn **tự do bố trí theo kiến trúc riêng của từng gian hàng**: đảo trung tâm, quầy chữ L/U, cụm bục podium lệch bậc, kệ tường mở, bàn trưng bày nghệ thuật, hoặc phối hợp nhiều cao độ — **số lượng vị trí đặt sản phẩm linh hoạt từ `1` đến tối đa `6` slot (`max = 6`, VD: 2, 3, 4 hoặc 6 vị trí tùy nhu cầu và độ thoáng của gian hàng)**, không che cô nhân viên tư vấn, và **xuất kèm bảng tọa độ đo thực tế từ file GLB** vào `V28CustomBoothSpec.productSlots`.
 - **Điều kiện kỹ thuật cho từng vị trí đặt sản phẩm:**
   - **Bề mặt đặt:** Mặt phẳng ngang, **mở phía trên (không đóng hộp kính đậy kín)**, độ sâu mặt bàn/bục tối thiểu **`0.45 m – 0.60 m`** để đế khung sản phẩm (`0.38 m`) ngồi gọn không bị lơ lửng mép.
   - **Kích thước thực tế mỗi `ProductDisplaySlot` (V28):**
@@ -102,7 +102,7 @@ Mọi gian hàng 3D do Agent tạo ra **BẮT BUỘC** thỏa mãn tuyệt đố
                                         ▲▲▲  LỐI ĐI KHÁCH THAM QUAN (+Z)  ▲▲▲
 ```
 
-### 2.3. Bộ tọa độ 6 Slot Sản phẩm tham chiếu chuẩn (GLB local, `Y = 0` tại đáy bệ)
+### 2.3. Bộ tọa độ mẫu cho các Slot Sản phẩm (Ví dụ tối đa 6 slot — có thể dùng ít hơn: 2, 3, 4 hoặc 6 slot)
 
 Agent có thể dùng trực tiếp hoặc tùy chỉnh trong biên độ an toàn, và **BẮT BUỘC xuất kèm mảng tọa độ thật khớp mặt trên của mesh quầy/bục**:
 
@@ -179,7 +179,7 @@ npx --yes @gltf-transform/cli optimize \
 - Do đó, gian hàng thiết kế riêng **BẮT BUỘC** đi qua luồng `loadV28CustomBoothGlb()` (không cắt tam giác, không ẩn mesh).
 
 ### 4.2. Cấu trúc khai báo chuẩn `V28CustomBoothSpec` (hỗ trợ đầy đủ MC + Sản phẩm)
-Khi nâng cấp `v28BoothAssets.ts` / `DynamicBooth3D.tsx` / `DynamicExhibitionScene.tsx` để gắn gian hàng mới có **đủ Cô Nhân Viên Tư Vấn + 6 Sản Phẩm**, dùng cấu trúc khai báo thống nhất sau:
+Khi nâng cấp `v28BoothAssets.ts` / `DynamicBooth3D.tsx` / `DynamicExhibitionScene.tsx` để gắn gian hàng mới có **Cô Nhân Viên Tư Vấn + Chỗ đặt Sản phẩm (`1..6` slot, max 6)**, dùng cấu trúc khai báo thống nhất sau:
 
 ```ts
 export interface V28CustomBoothSpec {
@@ -194,11 +194,11 @@ export interface V28CustomBoothSpec {
   mcRotationY?: number;
   /** Tọa độ cục bộ [x, y, z] cho nút chọn giọng nói (mặc định tự đặt gần phía trước quầy MC) */
   voicePillOffset?: readonly [number, number, number];
-  /** Bật/tắt 6 vị trí đặt sản phẩm (BẮT BUỘC true cho mọi gian hàng mới) */
+  /** Bật/tắt vị trí đặt sản phẩm (BẮT BUỘC true cho mọi gian hàng mới) */
   enableProductSlots: boolean;
   /** 'tabletop' = ảnh cắt nền + giá đặt lên bàn; 'stand' = khung trưng bày 3D có đế */
   productDisplayMode: 'tabletop' | 'stand';
-  /** Tọa độ chính xác 6 slot sản phẩm đo từ mặt trên quầy/bục trong GLB (đáy Y=0) */
+  /** Tọa độ chính xác các slot sản phẩm (từ 1 đến tối đa 6 phần tử) đo từ mặt trên quầy/bục trong GLB (đáy Y=0) */
   productSlots: ReadonlyArray<{
     slotId: 'slot_01' | 'slot_02' | 'slot_03' | 'slot_04' | 'slot_05' | 'slot_06';
     position: readonly [number, number, number];
@@ -218,7 +218,7 @@ export interface V28CustomBoothSpec {
      - Render `<primitive object={modelGroup} ... />`.
      - Ẩn khung cột đen-trắng cũ, bàn khăn đỏ cũ, backdrop tối cũ và 2 standee TikTok/FB cũ.
      - Nâng biển tên gian hàng (`signY`) cao hơn nóc mô hình `+0.42 m`.
-     - **Render `ProductDisplaySlot` cho đủ 6 `booth.slots`** sử dụng đúng tọa độ `customSpec.productSlots` (nhân cùng hệ số `modelRenderScale` để đế sản phẩm dính khít 100% lên mặt quầy/bục thật, không lơ lửng, không chìm!).
+     - **Render `ProductDisplaySlot` theo đúng danh sách `customSpec.productSlots` (`1..6` slot, tối đa 6)** (nhân cùng hệ số `modelRenderScale` để đế sản phẩm dính khít 100% lên mặt quầy/bục thật, không lơ lửng, không chìm!).
 3. **`FE/src/scene/v28/DynamicExhibitionScene.tsx`**:
    - Khi `customSpec.enableConsultantNpc === true`: **KHÔNG ẩn** `HumanAiMc3D` / `SalesAssistantNpc`, mà dịch chuyển theo `customSpec.mcLocalOffset` (nếu khác mặc định `[0, 0, -0.84]`) để cô nhân viên tư vấn đứng gọn gàng đúng khoang đã thiết kế!
    - *Lưu ý bất biến:* KHÔNG thay đổi `standeeLogoUrl = '/logos/trienlamso-favicon.png'` ở dòng `DynamicBooth3D.tsx`.
@@ -231,7 +231,7 @@ Mỗi khi nhận yêu cầu *"Tạo gian hàng 3D cho shop/thương hiệu X và
 
 ### Bước 1 — Nhận Brief & Chốt Concept Kiến Trúc (KHÔNG bảng chữ)
 - Xác định: Tên thương hiệu (tối đa 1–2 từ cho chữ 3D trên mái), bảng màu chủ đạo (2–3 màu), ngành hàng, phong cách kiến trúc (Modern Minimal, Tropical Biophilic, Tech Futuristic, Heritage Wood...), vị trí ô gian hàng mục tiêu (`boothId` / `#XX`, kiểm tra `footprintWidth`, `footprintDepth`, gian hàng hàng xóm qua API `/api/v28/exhibitions/active`).
-- Khai báo rõ: **0 bảng text**, vị trí **Khoang Cô Nhân Viên Tư Vấn**, và sơ đồ **6 điểm đặt sản phẩm**.
+- Khai báo rõ: **0 bảng text**, vị trí **Khoang Cô Nhân Viên Tư Vấn**, và sơ đồ **các điểm đặt sản phẩm (`1..6` slot, tối đa 6)**.
 
 ### Bước 2 — Thiết Kế Hình Học 3D (`.pipe` với `bob` hoặc `.py` với Blender)
 - Dựng theo đúng tỷ lệ 1:1 **`8.40 m × 6.00 m × 3.80 m`**.
@@ -240,8 +240,8 @@ Mỗi khi nhận yêu cầu *"Tạo gian hàng 3D cho shop/thương hiệu X và
   2. `back_wall` & `side_walls` (vách kiến trúc sạch sau lưng MC, không bảng chữ).
   3. `canopy_structure` + `brand_title_3d` (mái thoáng cao `>= 3.40 m` trên vùng MC, chữ nổi thương hiệu cao `0.35–0.48 m`).
   4. `consultant_desk` (quầy tư vấn trước MC tại `z_glb ∈ [-0.30, +0.40]`, cao `<= 0.88 m`, mặt trên để trống).
-  5. `product_displays_left` & `product_displays_right` (quầy/bục/kệ mở có đúng 6 bề mặt phẳng ở cao độ chính xác đã ghi trong bảng tọa độ).
-  6. `accent_decor` (cây xanh thấp, đèn hắt LED, 1 điểm nhấn nhận diện nhỏ ở rìa — tuyệt đối không xâm phạm vùng MC hoặc vùng 6 sản phẩm).
+  5. `product_displays` (quầy/bục/kệ mở có từ `1` đến tối đa `6` bề mặt phẳng ở cao độ chính xác đã ghi trong bảng tọa độ).
+  6. `accent_decor` (cây xanh thấp, đèn hắt LED, 1 điểm nhấn nhận diện nhỏ ở rìa — tuyệt đối không xâm phạm vùng MC hoặc vùng đặt sản phẩm).
 
 ### Bước 3 — Biên Dịch & Kiểm Định Hình Học (`bob`)
 ```bash
@@ -263,7 +263,7 @@ bob render -q --set view_id=0 --out dist/renders/front.png booths/<shop>_booth.p
   - Chiều rộng `X ≈ 8.2–8.4 m`, chiều sâu `Z ≈ 5.8–6.2 m`, chiều cao `Y <= 4.0 m`, mặt tiền hướng `+Z`.
 
 ### Bước 5 — Tích Hợp Code V28 & Build
-- Khai báo `V28CustomBoothSpec` (kèm tọa độ 6 slot sản phẩm + `enableConsultantNpc: true` + `enableProductSlots: true`) trong `FE/src/scene/v28/v28BoothAssets.ts`.
+- Khai báo `V28CustomBoothSpec` (kèm tọa độ các slot sản phẩm `1..6` + `enableConsultantNpc: true` + `enableProductSlots: true`) trong `FE/src/scene/v28/v28BoothAssets.ts`.
 - Kiểm tra `npm run typecheck` (BE + FE: **0 lỗi**) và `npm run build -w FE` (**PASS**).
 - Chạy `graphify update .` để đồng bộ đồ thị mã nguồn.
 
@@ -279,7 +279,7 @@ Trước khi báo cáo hoàn thành hoặc deploy, Agent phải tự chấm **PA
 
 - [ ] **1. Không có bảng chứa chữ:** Tuyệt đối không có bảng text, poster nhiều chữ hay totem chữ nhỏ trên tường/sàn 3D. Chỉ có chữ thương hiệu nổi 3D lớn (1–2 từ) trên mái/trán.
 - [ ] **2. Có chỗ cho Cô Nhân Viên Tư Vấn:** `HumanAiMc3D` / `SalesAssistantNpc` hiển thị rõ nét tại vị trí do thiết kế lựa chọn (trái, giữa hoặc phải — không ép cố định), không bị cột/đảo/đèn/vòm che mặt hay đâm xuyên cơ thể; phông nền phía sau sạch dễ tách nền.
-- [ ] **3. Có đủ chỗ đặt Sản phẩm (6 slot):** Toàn bộ sản phẩm từ database (`slot_01`..`slot_06`) hiển thị khít trên mặt bàn/bục/kệ mở theo đúng bố cục riêng của gian hàng (không lơ lửng, không chìm vào bàn, không chồng chéo nhau, không che cô tư vấn), click mở được chi tiết sản phẩm.
+- [ ] **3. Có chỗ đặt Sản phẩm (tối đa 6 slot):** Các sản phẩm từ database (từ `1` đến tối đa `6` slot theo thiết kế gian hàng) hiển thị khít trên mặt bàn/bục/kệ mở theo đúng bố cục riêng (không lơ lửng, không chìm vào bàn, không chồng chéo nhau, không che cô tư vấn), click mở được chi tiết sản phẩm.
 - [ ] **4. Đúng hướng & đúng ô gian hàng:** Mặt tiền hướng thẳng ra lối đi (`+Z`), vừa khít ô `8.4 m × 6.49 m`, không chồng lấn gian hàng hàng xóm.
 - [ ] **5. Biển tên gian hàng V28 thoáng:** Thanh tên gian `#XX · KHU X` nằm gọn phía trên mái gian hàng, không cắt ngang chữ thương hiệu 3D.
 - [ ] **6. Không Z-fighting:** Bệ sàn, thảm, viền chỉ không bị nhấp nháy/rách hình khi xoay camera.
@@ -296,5 +296,5 @@ Khi muốn giao việc cho Agent tạo gian hàng 3D mới, chỉ cần gửi:
 
 ```text
 Đọc file AGENT_CREATE_3D_BOOTH.md và tạo gian hàng 3D cho thương hiệu [TÊN THƯƠNG HIỆU] (ngành hàng: [...], tông màu: [...]) gắn vào ô gian hàng #[SỐ GIAN] (Khu [X]).
-Tuân thủ 100% quy chuẩn: không tạo bảng chứa chữ, có khoang cho cô nhân viên tư vấn AI và đủ 6 vị trí đặt sản phẩm khớp database V28, nén Draco+WebP <= 1MB và chụp ảnh WebGL nghiệm thu.
+Tuân thủ 100% quy chuẩn: không tạo bảng chứa chữ, có khoang cho cô nhân viên tư vấn AI và các vị trí đặt sản phẩm (tối đa 6 slot) khớp database V28, nén Draco+WebP <= 1MB và chụp ảnh WebGL nghiệm thu.
 ```
