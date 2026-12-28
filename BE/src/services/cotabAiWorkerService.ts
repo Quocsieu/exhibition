@@ -174,49 +174,14 @@ function getDefaultChips(locale: CotabChatLocale, hasPhone: boolean, intent: Cot
 
 export class CotabAiWorkerService {
   private readonly v28Db: V28CatalogDatabase;
-  private tablesReady = false;
 
   constructor(v28Db: V28CatalogDatabase) {
     this.v28Db = v28Db;
   }
 
+  // Schema (`cotab_ai_sessions`, `cotab_ai_leads` + indexes) is owned centrally by v28Migrations.ts (user_version >= 7)
   private ensureTables(): void {
-    if (this.tablesReady) return;
-    const conn = this.v28Db.getConnection();
-    conn.exec(`
-      CREATE TABLE IF NOT EXISTS cotab_ai_sessions (
-        session_id TEXT PRIMARY KEY,
-        channel TEXT NOT NULL DEFAULT 'website',
-        locale TEXT NOT NULL DEFAULT 'vi',
-        mode TEXT NOT NULL DEFAULT 'concise',
-        intent TEXT NOT NULL DEFAULT 'sales',
-        customer_phone TEXT,
-        customer_email TEXT,
-        lead_synced_phones TEXT NOT NULL DEFAULT '[]',
-        is_support_or_renewal INTEGER NOT NULL DEFAULT 0,
-        phone_confirmed_once INTEGER NOT NULL DEFAULT 0,
-        human_paused_until TEXT,
-        messages_json TEXT NOT NULL DEFAULT '[]',
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-      CREATE TABLE IF NOT EXISTS cotab_ai_leads (
-        id TEXT PRIMARY KEY,
-        session_id TEXT NOT NULL,
-        channel TEXT NOT NULL DEFAULT 'website',
-        intent TEXT NOT NULL DEFAULT 'sales',
-        customer_phone TEXT NOT NULL,
-        customer_email TEXT,
-        topic TEXT,
-        summary TEXT,
-        relay_status TEXT NOT NULL DEFAULT 'saved',
-        created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-        updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-      );
-      CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_phone ON cotab_ai_leads(customer_phone);
-      CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_updated ON cotab_ai_leads(updated_at DESC);
-    `);
-    this.tablesReady = true;
+    // no-op: tables & indexes are created atomically during V28CatalogDatabase startup migration
   }
 
   public listRecentLeads(limit = 50): Array<Record<string, unknown>> {

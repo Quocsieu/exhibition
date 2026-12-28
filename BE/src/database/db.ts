@@ -31,6 +31,9 @@ export class ExpoDatabase {
       }
     }
     this.db = new DatabaseSync(dbPath);
+    if (dbPath !== ':memory:') {
+      this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
+    }
     this.initSchema();
     this.seedIfEmpty();
   }

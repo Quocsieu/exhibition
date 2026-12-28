@@ -994,6 +994,58 @@ import type { V28MigrationReport } from './v28Types.js';
       db.exec("ALTER TABLE booth_live_configs ADD COLUMN live_videos_json TEXT NOT NULL DEFAULT '[]';");
     }
 
+    // Phase 7 Migration: user_version 6 -> 7 (consolidate COTAB AI chat session/lead tables & indexes into central migrations)
+    const currentV7 = Number(
+      ((db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version) || 0
+    );
+    if (currentV7 < 7) {
+      db.exec('BEGIN IMMEDIATE;');
+      try {
+        db.exec(`
+          CREATE TABLE IF NOT EXISTS cotab_ai_sessions (
+            session_id TEXT PRIMARY KEY,
+            channel TEXT NOT NULL DEFAULT 'website',
+            locale TEXT NOT NULL DEFAULT 'vi',
+            mode TEXT NOT NULL DEFAULT 'concise',
+            intent TEXT NOT NULL DEFAULT 'sales',
+            customer_phone TEXT,
+            customer_email TEXT,
+            lead_synced_phones TEXT NOT NULL DEFAULT '[]',
+            is_support_or_renewal INTEGER NOT NULL DEFAULT 0,
+            phone_confirmed_once INTEGER NOT NULL DEFAULT 0,
+            human_paused_until TEXT,
+            messages_json TEXT NOT NULL DEFAULT '[]',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+
+          CREATE TABLE IF NOT EXISTS cotab_ai_leads (
+            id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            channel TEXT NOT NULL DEFAULT 'website',
+            intent TEXT NOT NULL DEFAULT 'sales',
+            customer_phone TEXT NOT NULL,
+            customer_email TEXT,
+            topic TEXT,
+            summary TEXT,
+            relay_status TEXT NOT NULL DEFAULT 'saved',
+            created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+          );
+
+          CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_phone ON cotab_ai_leads(customer_phone);
+          CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_updated ON cotab_ai_leads(updated_at DESC);
+          CREATE INDEX IF NOT EXISTS idx_cotab_ai_sessions_updated ON cotab_ai_sessions(updated_at DESC);
+
+          PRAGMA user_version = 7;
+        `);
+        db.exec('COMMIT;');
+      } catch (err) {
+        db.exec('ROLLBACK;');
+        throw err;
+      }
+    }
+
     const fkRows = db.prepare('PRAGMA foreign_key_check').all();
     const integrityRow = db.prepare('PRAGMA integrity_check').get() as { integrity_check: string };
     const jmRow = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
@@ -1007,7 +1059,7 @@ import type { V28MigrationReport } from './v28Types.js';
 
     return {
       fromVersion,
-      toVersion: 6,
+      toVersion: 7,
       journalMode: String(jmRow?.journal_mode || ''),
       foreignKeyCheckOk: fkRows.length === 0,
       integrityCheckOk: integrityRow.integrity_check === 'ok',

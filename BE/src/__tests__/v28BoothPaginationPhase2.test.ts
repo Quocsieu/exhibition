@@ -14,10 +14,10 @@ describe('Phase 2 — Dynamic Booth Product Assignment (>6 products/booth, 300-p
     const dbPath = path.join(tmpDir, 'test-pagination.db');
     const v28Db = new V28CatalogDatabase(dbPath);
     const report2 = new V28CatalogDatabase(dbPath);
-    expect(v28Db.lastMigrationReport.toVersion).toBe(6);
+    expect(v28Db.lastMigrationReport.toVersion).toBeGreaterThanOrEqual(6);
     expect(v28Db.lastMigrationReport.foreignKeyCheckOk).toBe(true);
     expect(v28Db.lastMigrationReport.integrityCheckOk).toBe(true);
-    expect(report2.lastMigrationReport.fromVersion).toBe(6);
+    expect(report2.lastMigrationReport.fromVersion).toBeGreaterThanOrEqual(6);
     report2.getConnection().close();
 
     const app = express();

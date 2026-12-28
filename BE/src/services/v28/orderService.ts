@@ -174,83 +174,99 @@ export class V28OrderService {
   }
 
   private initSchema(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS booth_owner_accounts (
-        id TEXT PRIMARY KEY,
-        booth_id TEXT NOT NULL UNIQUE,
-        booth_name TEXT NOT NULL DEFAULT '',
-        username TEXT NOT NULL UNIQUE,
-        owner_email TEXT NOT NULL DEFAULT '',
-        password_salt TEXT NOT NULL,
-        password_hash TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
+    const currentVer = Number(
+      ((this.db.prepare('PRAGMA user_version').get() as { user_version: number } | undefined)?.user_version) || 0
+    );
+    if (currentVer >= 1) return;
 
-      CREATE TABLE IF NOT EXISTS booth_owner_sessions (
-        token TEXT PRIMARY KEY,
-        account_id TEXT NOT NULL,
-        booth_id TEXT NOT NULL,
-        expires_at TEXT NOT NULL,
-        created_at TEXT NOT NULL,
-        FOREIGN KEY (account_id) REFERENCES booth_owner_accounts(id) ON DELETE CASCADE
-      );
+    this.db.exec('BEGIN IMMEDIATE;');
+    try {
+      this.db.exec(`
+        CREATE TABLE IF NOT EXISTS booth_owner_accounts (
+          id TEXT PRIMARY KEY,
+          booth_id TEXT NOT NULL UNIQUE,
+          booth_name TEXT NOT NULL DEFAULT '',
+          username TEXT NOT NULL UNIQUE,
+          owner_email TEXT NOT NULL DEFAULT '',
+          password_salt TEXT NOT NULL,
+          password_hash TEXT NOT NULL,
+          status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'disabled')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE TABLE IF NOT EXISTS orders (
-        id TEXT PRIMARY KEY,
-        order_code TEXT NOT NULL UNIQUE,
-        booth_id TEXT NOT NULL,
-        booth_name TEXT NOT NULL DEFAULT '',
-        product_id TEXT NOT NULL,
-        product_name TEXT NOT NULL,
-        unit_price INTEGER NOT NULL DEFAULT 0,
-        currency TEXT NOT NULL DEFAULT 'VND',
-        quantity INTEGER NOT NULL DEFAULT 1,
-        total_price INTEGER NOT NULL DEFAULT 0,
-        customer_name TEXT NOT NULL,
-        customer_phone TEXT NOT NULL,
-        customer_phone_norm TEXT NOT NULL,
-        shipping_address TEXT NOT NULL,
-        note TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending'
-          CHECK (status IN ('pending', 'confirmed', 'shipping', 'completed', 'cancelled')),
-        created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS booth_owner_sessions (
+          token TEXT PRIMARY KEY,
+          account_id TEXT NOT NULL,
+          booth_id TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          FOREIGN KEY (account_id) REFERENCES booth_owner_accounts(id) ON DELETE CASCADE
+        );
 
-      CREATE TABLE IF NOT EXISTS booth_order_emails (
-        booth_id TEXT PRIMARY KEY,
-        owner_email TEXT NOT NULL DEFAULT '',
-        updated_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS orders (
+          id TEXT PRIMARY KEY,
+          order_code TEXT NOT NULL UNIQUE,
+          booth_id TEXT NOT NULL,
+          booth_name TEXT NOT NULL DEFAULT '',
+          product_id TEXT NOT NULL,
+          product_name TEXT NOT NULL,
+          unit_price INTEGER NOT NULL DEFAULT 0,
+          currency TEXT NOT NULL DEFAULT 'VND',
+          quantity INTEGER NOT NULL DEFAULT 1,
+          total_price INTEGER NOT NULL DEFAULT 0,
+          customer_name TEXT NOT NULL,
+          customer_phone TEXT NOT NULL,
+          customer_phone_norm TEXT NOT NULL,
+          shipping_address TEXT NOT NULL,
+          note TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN ('pending', 'confirmed', 'shipping', 'completed', 'cancelled')),
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE TABLE IF NOT EXISTS booth_order_zalo (
-        booth_id TEXT PRIMARY KEY,
-        owner_zalo_phone TEXT NOT NULL DEFAULT '',
-        updated_at TEXT NOT NULL
-      );
+        CREATE TABLE IF NOT EXISTS booth_order_emails (
+          booth_id TEXT PRIMARY KEY,
+          owner_email TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE TABLE IF NOT EXISTS booth_registration_requests (
-        id TEXT PRIMARY KEY,
-        company_name TEXT NOT NULL,
-        category TEXT NOT NULL DEFAULT 'Đặc sản & Nông sản',
-        owner_email TEXT NOT NULL,
-        contact_phone TEXT NOT NULL DEFAULT '',
-        username TEXT NOT NULL,
-        password_plain TEXT NOT NULL DEFAULT '',
-        note TEXT NOT NULL DEFAULT '',
-        status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
-        assigned_booth_id TEXT,
-        reviewer_note TEXT NOT NULL DEFAULT '',
-        created_at TEXT NOT NULL,
-        reviewed_at TEXT
-      );
+        CREATE TABLE IF NOT EXISTS booth_order_zalo (
+          booth_id TEXT PRIMARY KEY,
+          owner_zalo_phone TEXT NOT NULL DEFAULT '',
+          updated_at TEXT NOT NULL
+        );
 
-      CREATE INDEX IF NOT EXISTS idx_orders_phone_norm ON orders(customer_phone_norm, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_orders_booth_status ON orders(booth_id, status, created_at DESC);
-      CREATE INDEX IF NOT EXISTS idx_owner_sessions_account ON booth_owner_sessions(account_id);
-    `);
+        CREATE TABLE IF NOT EXISTS booth_registration_requests (
+          id TEXT PRIMARY KEY,
+          company_name TEXT NOT NULL,
+          category TEXT NOT NULL DEFAULT 'Đặc sản & Nông sản',
+          owner_email TEXT NOT NULL,
+          contact_phone TEXT NOT NULL DEFAULT '',
+          username TEXT NOT NULL,
+          password_plain TEXT NOT NULL DEFAULT '',
+          note TEXT NOT NULL DEFAULT '',
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
+          assigned_booth_id TEXT,
+          reviewer_note TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          reviewed_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_orders_phone_norm ON orders(customer_phone_norm, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_orders_booth_status ON orders(booth_id, status, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_orders_created_at ON orders(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_owner_sessions_account ON booth_owner_sessions(account_id);
+        CREATE INDEX IF NOT EXISTS idx_reg_requests_status ON booth_registration_requests(status, created_at DESC);
+
+        PRAGMA user_version = 1;
+      `);
+      this.db.exec('COMMIT;');
+    } catch (err) {
+      this.db.exec('ROLLBACK;');
+      throw err;
+    }
   }
 
   private mapOrderRow(row: Record<string, unknown>): V28OrderRecord {
