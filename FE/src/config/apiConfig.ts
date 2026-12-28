@@ -38,6 +38,18 @@ export function normalizeBackendOrigin(rawUrl: string | undefined | null): strin
  * - In production (`import.meta.env.PROD`), uses normalized `VITE_API_URL` or falls back to
  *   `DEFAULT_PRODUCTION_BACKEND_URL`.
  */
+const SAME_ORIGIN_SELF_HOSTED_HOSTS = new Set([
+  '3dtrienlamso.mbws.vn',
+  'trienlam.webwow.vn',
+  'localhost',
+  '127.0.0.1',
+]);
+
+function isSameOriginSelfHosted(): boolean {
+  if (typeof window === 'undefined' || !window.location?.hostname) return false;
+  return SAME_ORIGIN_SELF_HOSTED_HOSTS.has(window.location.hostname.toLowerCase());
+}
+
 export function resolveApiBaseUrl(): string {
   const isDev = Boolean(import.meta.env.DEV);
   const useRemoteInDev = import.meta.env.VITE_USE_REMOTE_API_IN_DEV === 'true';
@@ -49,6 +61,10 @@ export function resolveApiBaseUrl(): string {
   const envApiUrl = normalizeBackendOrigin(import.meta.env.VITE_API_URL as string | undefined);
   if (envApiUrl) {
     return envApiUrl;
+  }
+
+  if (isSameOriginSelfHosted()) {
+    return '';
   }
 
   return isDev ? '' : DEFAULT_PRODUCTION_BACKEND_URL;
@@ -76,6 +92,10 @@ export function resolveSocketBaseUrl(): string | undefined {
   );
   if (envSocketUrl) {
     return envSocketUrl;
+  }
+
+  if (isSameOriginSelfHosted()) {
+    return undefined;
   }
 
   return isDev ? undefined : DEFAULT_PRODUCTION_BACKEND_URL;

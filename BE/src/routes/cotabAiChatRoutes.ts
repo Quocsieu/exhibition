@@ -71,12 +71,13 @@ export function createCotabAiChatRoutes(v28Db: V28CatalogDatabase): Router {
   });
 
 
-  // Fast in-memory Vietnam edge cache for Render active-world JSON (stale-while-revalidate, ~20ms response)
+  // Fast in-memory edge cache for active-world JSON from local BE (stale-while-revalidate, ~5ms response)
+  const LOCAL_API_BASE = `http://127.0.0.1:${process.env.PORT || 4000}`;
   let cachedWorldJson: string | null = null;
   let cachedWorldAt = 0;
   let worldRefreshPromise: Promise<string | null> | null = null;
-  const WORLD_CACHE_TTL_MS = 180_000;
-  const RENDER_ACTIVE_WORLD_URL = 'https://exhibition-xl20.onrender.com/api/v28/exhibitions/active';
+  const WORLD_CACHE_TTL_MS = 30_000;
+  const LOCAL_ACTIVE_WORLD_URL = `${LOCAL_API_BASE}/api/v28/exhibitions/active`;
 
   const refreshWorldCache = async (): Promise<string | null> => {
     if (worldRefreshPromise) return worldRefreshPromise;
@@ -84,7 +85,7 @@ export function createCotabAiChatRoutes(v28Db: V28CatalogDatabase): Router {
       try {
         const ctrl = new AbortController();
         const t = setTimeout(() => ctrl.abort(), 12000);
-        const resp = await fetch(RENDER_ACTIVE_WORLD_URL, {
+        const resp = await fetch(LOCAL_ACTIVE_WORLD_URL, {
           headers: { 'User-Agent': 'ExhibitionFastCache/1.0', Accept: 'application/json' },
           signal: ctrl.signal,
         });
@@ -105,7 +106,9 @@ export function createCotabAiChatRoutes(v28Db: V28CatalogDatabase): Router {
     return worldRefreshPromise;
   };
 
-  void refreshWorldCache();
+  setTimeout(() => {
+    void refreshWorldCache();
+  }, 1500);
 
   router.get('/world-fast', async (_req: Request, res: Response) => {
     const now = Date.now();
@@ -170,14 +173,14 @@ export function createCotabAiChatRoutes(v28Db: V28CatalogDatabase): Router {
     if (!task) {
       task = (async () => {
         try {
-          const itemUrl = `https://exhibition-xl20.onrender.com/api/v28/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`;
+          const itemUrl = `${LOCAL_API_BASE}/api/v28/booths/${encodeURIComponent(boothId)}/ai-live/item?productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`;
           const itemResp = await fetch(itemUrl, { headers: { 'User-Agent': 'ExhibitionFastAudio/1.0' } });
           if (!itemResp.ok) return null;
           const itemJson = (await itemResp.json()) as { audioUrl?: string | null };
           if (!itemJson.audioUrl) return null;
           const fullAudioUrl = itemJson.audioUrl.startsWith('http')
             ? itemJson.audioUrl
-            : `https://exhibition-xl20.onrender.com${itemJson.audioUrl.startsWith('/') ? '' : '/'}${itemJson.audioUrl}`;
+            : `${LOCAL_API_BASE}${itemJson.audioUrl.startsWith('/') ? '' : '/'}${itemJson.audioUrl}`;
           const audioResp = await fetch(fullAudioUrl, { headers: { 'User-Agent': 'ExhibitionFastAudio/1.0' } });
           if (!audioResp.ok) return null;
           const arrBuf = await audioResp.arrayBuffer();

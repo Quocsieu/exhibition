@@ -92,7 +92,7 @@ import {
   toggleFavoriteBoothId,
 } from '../services/v28FavoriteBooths';
 
-const V28_WORLD_CACHE_KEY = 'v28_active_world_fast_v1';
+const V28_WORLD_CACHE_KEY = 'v28_active_world_fast_v2';
 
 function resolveInitialTargetBooth(booths: V28BoothPlacementView[]): V28BoothPlacementView | null {
   if (!booths.length) return null;
