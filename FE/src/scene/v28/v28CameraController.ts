@@ -99,16 +99,16 @@ export function computeV28BoothFocusCamera(
   const signCenterY = (booth.archetypeId === 'wave_pavilion' ? 3.85 : 3.45) * instanceScale;
   const signTopY = signCenterY + 0.55 * instanceScale;
 
-  // Reserve comfortable horizontal margin on portrait phones without pushing camera past opposite booth rows
-  const widthMarginFactor = isPortrait ? 0.64 : 0.51;
-  const distForWidth = halfDepth + (effectiveWidth * widthMarginFactor) / Math.max(0.24, tanHalfFov * aspect);
+  // Balanced portrait mobile framing: full COTAB sign & booth edges stay 100% unclipped while remaining large & crisp
+  const widthMarginFactor = isPortrait ? 0.46 : 0.51;
+  const distForWidth = halfDepth + (effectiveWidth * widthMarginFactor) / Math.max(0.28, tanHalfFov * aspect);
 
-  // Reserve clean headroom at top for the slim Focus HUD bar and floor apron below
-  const verticalHalfSpan = signTopY * (isMobileLandscape ? 0.56 : 0.50);
+  // Reserve clean headroom at top and floor apron below
+  const verticalHalfSpan = signTopY * (isMobileLandscape ? 0.56 : 0.48);
   const distForHeight = halfDepth + verticalHalfSpan / tanHalfFov;
 
   const minSafeDist = halfDepth + 4.15 * instanceScale;
-  const maxSafeDist = isPortrait ? 28.0 : 17.0;
+  const maxSafeDist = isPortrait ? 13.8 : 17.0;
   let localCamZ = THREE.MathUtils.clamp(
     Math.max(distForWidth, distForHeight, 8.0 * instanceScale),
     minSafeDist,

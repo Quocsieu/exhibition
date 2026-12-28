@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { getCotabLocalizedPanelTexture } from './cotabLocalizedPanels';
+const COTAB_ORIG_VI_PANELS = new Map<string, { map: THREE.Texture; flipY: boolean }>();
 import { useFrame } from '@react-three/fiber';
 import { Billboard } from '@react-three/drei';
 import * as THREE from 'three';
@@ -1567,7 +1569,14 @@ function createBoothSignTexture(
   ctx.stroke();
 
   // Left Compact Brand Emblem / Monogram Square (replaced automatically by web logo when available)
-  const displayBrand = (companyName || boothName || `Gian #${boothNumber}`).trim();
+  const displayBrand =
+    boothId === 'v28-46a2b5-b022'
+      ? locale === 'en'
+        ? 'Tropical Agriculture Business Club (COTAB)'
+        : locale === 'zh'
+          ? '越南热带农业企业俱乐部 (COTAB)'
+          : 'CLB Doanh nghiệp Nông nghiệp Nhiệt đới (COTAB)'
+      : (companyName || boothName || `Gian #${boothNumber}`).trim();
   const initials = computeBrandInitials(displayBrand);
   ctx.fillStyle = accent;
   ctx.beginPath();
@@ -1589,7 +1598,7 @@ function createBoothSignTexture(
   const pillR = pillH / 2;
   let rightCursor = w - 24;
 
-  if (isVisited) {
+  if (false && isVisited) {
     const checkR = 22;
     const checkCx = rightCursor - checkR;
     const checkCy = h / 2;
@@ -1612,66 +1621,28 @@ function createBoothSignTexture(
     rightCursor -= checkR * 2 + 12;
   }
 
-  // KHU / ZONE / 展区 pill
-  const zoneLabel = locale === 'en' ? `ZONE ${zoneCode}` : locale === 'zh' ? `展区 ${zoneCode}` : `KHU ${zoneCode}`;
-  const zoneW = locale === 'en' ? 124 : 108;
-  const zoneX = rightCursor - zoneW;
-  ctx.fillStyle = 'rgba(45, 212, 191, 0.16)';
-  ctx.beginPath();
-  ctx.roundRect(zoneX, pillY, zoneW, pillH, pillR);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.5)';
-  ctx.lineWidth = 2;
-  ctx.stroke();
-  ctx.fillStyle = '#ccfbf1';
-  ctx.font = '700 22px "Segoe UI", system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(zoneLabel, zoneX + zoneW / 2, pillY + pillH / 2 + 1);
-  rightCursor = zoneX - 10;
-
-  // #boothNumber pill
-  const numW = 78;
-  const numX = rightCursor - numW;
+  // Unified clean sign bar for ALL booths: large bold booth code pill (A-5, D-22...) + inner room for ♡ and 🔗
+  rightCursor -= 236;
+  const compactLabel = `${zoneCode}-${boothNumber}`;
+  const bigPillH = 56;
+  const bigPillY = (h - bigPillH) / 2;
+  const bigPillR = bigPillH / 2;
+  ctx.font = '900 32px "Segoe UI", system-ui, -apple-system, sans-serif';
+  const compactW = Math.max(122, Math.ceil(ctx.measureText(compactLabel).width) + 38);
+  const compactX = rightCursor - compactW;
   ctx.fillStyle = '#fbbf24';
   ctx.beginPath();
-  ctx.roundRect(numX, pillY, numW, pillH, pillR);
+  ctx.roundRect(compactX, bigPillY, compactW, bigPillH, bigPillR);
   ctx.fill();
-  ctx.fillStyle = '#0f172a';
-  ctx.font = '800 23px "Segoe UI", system-ui, -apple-system, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.fillText(`#${boothNumber}`, numX + numW / 2, pillY + pillH / 2 + 1);
-  rightCursor = numX - 10;
-
-  // Stock status pill (clearly marks booths WITH products vs EMPTY booths from afar)
-  const stockLabel =
-    productCount > 0
-      ? locale === 'en'
-        ? `● ${productCount}`
-        : locale === 'zh'
-          ? `● ${productCount}款`
-          : `● ${productCount} SP`
-      : locale === 'en'
-        ? 'Empty'
-        : locale === 'zh'
-          ? '空位'
-          : 'Trống';
-  ctx.font = '800 21px "Segoe UI", system-ui, -apple-system, sans-serif';
-  const stockW = Math.max(82, Math.ceil(ctx.measureText(stockLabel).width) + 28);
-  const stockX = rightCursor - stockW;
-  ctx.fillStyle = productCount > 0 ? 'rgba(16, 185, 129, 0.24)' : 'rgba(100, 116, 139, 0.34)';
-  ctx.beginPath();
-  ctx.roundRect(stockX, pillY, stockW, pillH, pillR);
-  ctx.fill();
-  ctx.strokeStyle = productCount > 0 ? 'rgba(52, 211, 153, 0.85)' : 'rgba(148, 163, 184, 0.5)';
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
   ctx.lineWidth = 2;
   ctx.stroke();
-  ctx.fillStyle = productCount > 0 ? '#6ee7b7' : '#cbd5e1';
+  ctx.fillStyle = '#0f172a';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(stockLabel, stockX + stockW / 2, pillY + pillH / 2 + 1);
-  rightCursor = stockX - 18;
+  ctx.fillText(compactLabel, compactX + compactW / 2, bigPillY + bigPillH / 2 + 1);
+  rightCursor = compactX - 20;
+
 
   // Primary Enterprise Name — Single-Row Auto-Fitted Typography
   const textX = 136;
@@ -1683,9 +1654,9 @@ function createBoothSignTexture(
   ctx.shadowBlur = 6;
   ctx.shadowOffsetY = 2;
 
-  let fontSize = 42;
+  let fontSize = 54;
   ctx.font = `800 ${fontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
-  while (fontSize > 26 && ctx.measureText(displayBrand).width > maxTextW) {
+  while (fontSize > 32 && ctx.measureText(displayBrand).width > maxTextW) {
     fontSize -= 2;
     ctx.font = `800 ${fontSize}px "Segoe UI", system-ui, -apple-system, sans-serif`;
   }
@@ -1741,7 +1712,11 @@ const HighlightPulseDriver: React.FC<{ targetRef: React.RefObject<THREE.Group | 
   return null;
 };
 
-const TABLETOP_IMG_GEOM = new THREE.PlaneGeometry(1.16, 1.16);
+const TABLETOP_IMG_GEOM = new THREE.PlaneGeometry(0.92, 0.92);
+const TABLETOP_PEDESTAL_DISC_GEOM = new THREE.CylinderGeometry(0.40, 0.44, 0.036, 24);
+const TABLETOP_PEDESTAL_RIM_GEOM = new THREE.CylinderGeometry(0.415, 0.415, 0.012, 24);
+const TABLETOP_PEDESTAL_DISC_MAT = new THREE.MeshStandardMaterial({ color: '#1e293b', roughness: 0.35, metalness: 0.35 });
+const TABLETOP_PEDESTAL_RIM_MAT = new THREE.MeshStandardMaterial({ color: '#eab308', roughness: 0.25, metalness: 0.72 });
 
 let cachedTabletopProductAlphaTex: THREE.CanvasTexture | null = null;
 function getTabletopProductAlphaTexture(): THREE.CanvasTexture {
@@ -1754,10 +1729,17 @@ function getTabletopProductAlphaTexture(): THREE.CanvasTexture {
   if (ctx) {
     ctx.fillStyle = '#000000';
     ctx.fillRect(0, 0, size, size);
-    // Crisp sharp rounded-square mask (no blurry edges or cut-off boxes)
-    ctx.fillStyle = '#ffffff';
+    const cx = size / 2;
+    const cy = size * 0.52;
+    const r = size * 0.46;
+    const grad = ctx.createRadialGradient(cx, cy, r * 0.62, cx, cy, r);
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.76, '#ffffff');
+    grad.addColorStop(0.92, '#777777');
+    grad.addColorStop(1, '#000000');
+    ctx.fillStyle = grad;
     ctx.beginPath();
-    ctx.roundRect(6, 6, size - 12, size - 12, 42);
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
     ctx.fill();
   }
   const tex = new THREE.CanvasTexture(canvas);
@@ -1945,36 +1927,41 @@ const ProductDisplaySlot: React.FC<ProductDisplaySlotProps> = React.memo(
             {isHighlighted && <HighlightPulseDriver targetRef={pulseGroupRef} />}
             {tabletopOnly ? (
               <>
+                {/* Sleek 3D circular showcase pedestal resting directly on the red counter */}
+                <mesh position={[0, 0.018, 0.02]} geometry={TABLETOP_PEDESTAL_DISC_GEOM} material={TABLETOP_PEDESTAL_DISC_MAT} />
+                <mesh position={[0, 0.038, 0.02]} geometry={TABLETOP_PEDESTAL_RIM_GEOM} material={TABLETOP_PEDESTAL_RIM_MAT} />
                 {rawProductImgTex ? (
                   <mesh
-                    key={`raw-${rawImgUrl}-${rawImgIsCutout ? 'cutout' : 'rounded'}`}
-                    position={[0, rawImgIsCutout ? 0.64 : 0.66, rawImgIsCutout ? 0.04 : 0.02]}
-                    scale={rawImgIsCutout ? [1.16, 1.16, 1] : [1, 1, 1]}
+                    key={`raw-${rawImgUrl}-${rawImgIsCutout ? 'cutout' : 'studio'}`}
+                    position={[0, rawImgIsCutout ? 0.46 : 0.44, rawImgIsCutout ? 0.04 : 0.03]}
+                    scale={rawImgIsCutout ? [1.12, 1.12, 1] : [1, 1, 1]}
                     geometry={TABLETOP_IMG_GEOM}
                   >
                     <meshBasicMaterial
                       map={rawProductImgTex}
                       alphaMap={rawImgIsCutout ? undefined : tabletopAlphaTex}
                       transparent
-                      alphaTest={rawImgIsCutout ? 0.04 : 0.5}
+                      alphaTest={0.04}
+                      depthWrite={rawImgIsCutout}
                       toneMapped={false}
                     />
                   </mesh>
                 ) : (
                   cardTexture && (
-                    <mesh key={`card-${cardCacheKey}`} position={[0, 0.66, 0.02]} geometry={TABLETOP_IMG_GEOM}>
+                    <mesh key={`card-${cardCacheKey}`} position={[0, 0.44, 0.03]} geometry={TABLETOP_IMG_GEOM}>
                       <meshBasicMaterial
                         map={cardTexture}
                         alphaMap={tabletopAlphaTex}
                         transparent
-                        alphaTest={0.5}
+                        alphaTest={0.04}
+                        depthWrite={false}
                         toneMapped={false}
                       />
                     </mesh>
                   )
                 )}
                 {tabletopPriceTex && (
-                  <mesh position={[0, 0.08, 0.22]} geometry={TABLETOP_PRICE_GEOM}>
+                  <mesh position={[0, 0.06, 0.36]} geometry={TABLETOP_PRICE_GEOM}>
                     <meshBasicMaterial map={tabletopPriceTex} transparent alphaTest={0.05} toneMapped={false} />
                   </mesh>
                 )}
@@ -2071,6 +2058,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     onOpenLiveRoom,
   }) => {
     const [favHovered, setFavHovered] = useState(false);
+    const [activeStandeePlatform, setActiveStandeePlatform] = useState<'tiktok' | 'facebook' | null>(null);
     const [shareHovered, setShareHovered] = useState(false);
     const [shareCopied, setShareCopied] = useState(false);
     const customGlbUrl = getV28CustomBoothGlbUrl(booth);
@@ -2131,7 +2119,64 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       [booth.slots]
     );
     // Signage canvas texture (visible across all rings on desktop; hidden on far booths in lowDetail to save VRAM)
-    const showSign = !lowDetail || lodTier !== 2;
+    useEffect(() => {
+      if (!isFocused || !modelGroup) return;
+      const raf = window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent('v28-focused-booth-ready', { detail: { boothId: booth.boothId } }));
+      });
+      return () => window.cancelAnimationFrame(raf);
+    }, [isFocused, modelGroup, booth.boothId]);
+
+    const showSign = Boolean(modelGroup) && (!lowDetail || lodTier !== 2);
+    useEffect(() => {
+      if (!modelGroup || booth.boothId !== 'v28-46a2b5-b022') return;
+      const PANEL_NAMES = new Set([
+        'brand_leadership_panel',
+        'brand_hero_panel',
+        'products_matrix_panel',
+        'products_value_chain_panel',
+        'trade_corridors_panel',
+        'trade_members_panel',
+      ]);
+      modelGroup.traverse((obj) => {
+        if (!PANEL_NAMES.has(obj.name)) return;
+        const mesh = obj as THREE.Mesh;
+        if (!mesh.isMesh || !mesh.material) return;
+        const firstMat = (Array.isArray(mesh.material) ? mesh.material[0] : mesh.material) as THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
+        const currentMap = firstMat?.map || null;
+
+        // Capture the original Vietnamese GLB texture once before any swap
+        if (!COTAB_ORIG_VI_PANELS.has(obj.name) && currentMap && !currentMap.userData?.__isCotabLocalized) {
+          currentMap.anisotropy = 16;
+          currentMap.colorSpace = THREE.SRGBColorSpace;
+          COTAB_ORIG_VI_PANELS.set(obj.name, { map: currentMap, flipY: currentMap.flipY });
+        }
+
+        const orig = COTAB_ORIG_VI_PANELS.get(obj.name);
+        const flipY = orig ? orig.flipY : false;
+        const panelLocale = uiLocale === 'en' ? 'en' : uiLocale === 'zh' ? 'zh' : 'vi';
+        const targetTex = getCotabLocalizedPanelTexture(obj.name, panelLocale, flipY) || orig?.map || null;
+
+        if (!targetTex) return;
+
+        // Use a dedicated anti-glare MeshBasicMaterial (never mutates shared GLB proto & zero scene-light blowout)
+        let panelMat = mesh.userData.__cotabPanelBasicMat as THREE.MeshBasicMaterial | undefined;
+        if (!panelMat) {
+          panelMat = new THREE.MeshBasicMaterial({
+            map: targetTex,
+            color: new THREE.Color('#eef2ef'),
+            toneMapped: false,
+            side: THREE.FrontSide,
+          });
+          mesh.userData.__cotabPanelBasicMat = panelMat;
+        } else if (panelMat.map !== targetTex) {
+          panelMat.map = targetTex;
+          panelMat.needsUpdate = true;
+        }
+        mesh.material = panelMat;
+      });
+    }, [modelGroup, uiLocale, booth.boothId]);
+
     const boothNumber = Math.max(1, (Number.isFinite(booth.slotIndex) ? booth.slotIndex : 0) + 1);
     const signKey = !showSign
       ? null
@@ -2340,7 +2385,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
     const signY =
       isCustomGlbBooth && customBoundsSize
-        ? Math.max(signTheme.signY * instanceScale, customBoundsSize.y * customGlbScale + 0.42)
+        ? customBoundsSize.y * customGlbScale + 0.34
         : signTheme.signY * instanceScale;
     const favScale = favHovered ? 1.1 : 1;
     const shareScale = shareHovered ? 1.1 : 1;
@@ -2377,11 +2422,44 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
       >
         {/* 100% Real V27.4 GLB Archetype across ALL LOD rings (V28-AUDIT-006: dispose={null} preserves shared GPU geometries & materials!) */}
         {modelGroup && (
-          <primitive object={modelGroup} scale={[modelRenderScale, modelRenderScale, modelRenderScale]} dispose={null} />
+          <primitive
+            object={modelGroup}
+            scale={[modelRenderScale, modelRenderScale, modelRenderScale]}
+            dispose={null}
+            onClick={(e: { stopPropagation: () => void; object?: THREE.Object3D }) => {
+              if (!isCustomGlbBooth || !isFocused) return;
+              const hitName = e.object?.name || '';
+              if (hitName.endsWith('_panel')) {
+                e.stopPropagation();
+                window.dispatchEvent(new CustomEvent('cotab-panel-open', { detail: { panelId: hitName } }));
+              }
+            }}
+            onPointerMove={(e: { stopPropagation: () => void; object?: THREE.Object3D; clientX?: number; clientY?: number }) => {
+              if (!isCustomGlbBooth || !isFocused) return;
+              const hitName = e.object?.name || '';
+              if (hitName.endsWith('_panel')) {
+                e.stopPropagation();
+                document.body.style.cursor = 'pointer';
+                window.dispatchEvent(
+                  new CustomEvent('cotab-panel-hover', {
+                    detail: { panelId: hitName, x: e.clientX ?? 0, y: e.clientY ?? 0 },
+                  })
+                );
+              } else {
+                document.body.style.cursor = 'auto';
+                window.dispatchEvent(new CustomEvent('cotab-panel-hover', { detail: { panelId: null, x: 0, y: 0 } }));
+              }
+            }}
+            onPointerOut={() => {
+              if (!isCustomGlbBooth) return;
+              document.body.style.cursor = 'auto';
+              window.dispatchEvent(new CustomEvent('cotab-panel-hover', { detail: { panelId: null, x: 0, y: 0 } }));
+            }}
+          />
         )}
 
         {/* Big 360° Floating Emerald Beacon above stocked booths — unmistakable from 30-40m at any angle */}
-        {productCount > 0 && (!lowDetail || lodTier !== 2) && (
+        {false && productCount > 0 && (!lowDetail || lodTier !== 2) && (
           <sprite
             name={`booth-stocked-beacon-${booth.boothId}`}
             position={[0, signY + 0.56 * instanceScale, booth.footprintDepth / 2 + 0.08]}
@@ -2397,13 +2475,42 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* Brand Signage Board + Interactive Favorite/Pin Heart Button (Ring 0 & Ring 1 — double-sided front & rear) */}
-        {signTexture && (
+        {signTexture && (() => {
+          const mobileSignBoost =
+            isFocused && typeof window !== 'undefined' && window.innerWidth < 768 ? 1.24 : 1;
+          return (
           <group
-            position={[0, signY, booth.footprintDepth / 2 + 0.08]}
-            scale={[instanceScale, instanceScale, instanceScale]}
+            position={[0, signY + (mobileSignBoost > 1 ? 0.14 : 0), booth.footprintDepth / 2 + 0.08]}
+            scale={[instanceScale * mobileSignBoost, instanceScale * mobileSignBoost, instanceScale]}
           >
             <mesh geometry={SIGN_BACK_GEOM} material={SIGN_BACK_MAT} />
-            <mesh position={[0, 0, 0.026]} geometry={SIGN_BOARD_GEOM}>
+            <mesh
+              position={[0, 0, 0.026]}
+              geometry={SIGN_BOARD_GEOM}
+              onClick={(e) => {
+                const ux = e.uv?.x ?? 0.5;
+                if (ux <= 0.14) {
+                  e.stopPropagation();
+                  if (booth.boothId === 'v28-46a2b5-b022') {
+                    window.dispatchEvent(new CustomEvent('cotab-home-menu-toggle'));
+                  } else {
+                    window.dispatchEvent(new CustomEvent('v28-return-main-avenue'));
+                  }
+                } else if (booth.boothId === 'v28-46a2b5-b022' && ux >= 0.72 && ux <= 0.88) {
+                  e.stopPropagation();
+                  window.dispatchEvent(new CustomEvent('cotab-zone-menu-toggle'));
+                }
+              }}
+              onPointerMove={(e) => {
+                const ux = e.uv?.x ?? 0.5;
+                if (ux <= 0.14 || (booth.boothId === 'v28-46a2b5-b022' && ux >= 0.72 && ux <= 0.88)) {
+                  document.body.style.cursor = 'pointer';
+                }
+              }}
+              onPointerOut={() => {
+                document.body.style.cursor = 'auto';
+              }}
+            >
               <meshBasicMaterial map={signTexture} transparent alphaTest={0.05} toneMapped={false} />
             </mesh>
             <mesh position={[0, 0, -0.026]} rotation={[0, Math.PI, 0]} geometry={SIGN_BOARD_GEOM}>
@@ -2413,8 +2520,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             {favTexture && onToggleFavorite && (
               <group
                 name={`booth-sign-favorite-${booth.boothId}`}
-                position={[SIGN_FAV_OFFSET_X, 0, 0]}
-                scale={[favScale, favScale, favScale]}
+                position={[SIGN_WIDTH / 2 - 0.44, 0, 0.032]}
+                scale={[favScale * 0.64, favScale * 0.64, favScale * 0.64]}
                 onClick={(e) => {
                   e.stopPropagation();
                   onToggleFavorite(booth);
@@ -2446,8 +2553,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
             {shareTexture && (
               <group
                 name={`booth-sign-share-${booth.boothId}`}
-                position={[SIGN_SHARE_OFFSET_X, 0, 0]}
-                scale={[shareScale, shareScale, shareScale]}
+                position={[SIGN_WIDTH / 2 - 0.16, 0, 0.032]}
+                scale={[shareScale * 0.64, shareScale * 0.64, shareScale * 0.64]}
                 onClick={(e) => {
                   e.stopPropagation();
                   void handleShareBoothClick();
@@ -2476,7 +2583,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               </group>
             )}
           </group>
-        )}
+          );
+        })()}
 
         {/* Focus Approach Indicator (Ring 0 & Ring 1) */}
         {lodTier !== 2 && (
@@ -2523,7 +2631,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
           })()}
 
         {/* Left 3D Standee: TikTok Live (aligned directly in front of left booth pillar) */}
-        {!isCustomGlbBooth && lodTier !== 2 && tiktokStandeeTexture && (
+        {!isCustomGlbBooth && lodTier !== 2 && tiktokStandeeTexture && activeStandeePlatform === 'tiktok' && (
           <group
             name={`booth-live-standee-tiktok-${booth.boothId}`}
             position={[-(booth.footprintWidth / 2 - 1.0), 0, booth.footprintDepth / 2 + 0.25]}
@@ -2556,7 +2664,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
         )}
 
         {/* Right 3D Standee: Facebook Live (aligned directly in front of right booth pillar) */}
-        {!isCustomGlbBooth && lodTier !== 2 && fbStandeeTexture && (
+        {!isCustomGlbBooth && lodTier !== 2 && fbStandeeTexture && activeStandeePlatform === 'facebook' && (
           <group
             name={`booth-live-standee-facebook-${booth.boothId}`}
             position={[booth.footprintWidth / 2 - 1.0, 0, booth.footprintDepth / 2 + 0.25]}
@@ -2634,7 +2742,13 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               hasTiktok={Boolean(tiktokUrl)}
               hasFacebook={Boolean(facebookUrl)}
               isEmptyBooth={productCount === 0}
-              onSelectPlatform={(plat) => openLivePlatform(plat)}
+              onSelectPlatform={(plat) => {
+                if (plat === 'tiktok' || plat === 'facebook') {
+                  setActiveStandeePlatform((prev) => (prev === plat ? null : plat));
+                } else {
+                  openLivePlatform(plat);
+                }
+              }}
             />
           )}
         </group>

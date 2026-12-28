@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { npcWebAudioPlayer } from '../services/npcWebAudioPlayer';
 import {
   getStoredVisitorToken,
   v28Api,
@@ -15,6 +16,11 @@ import {
   type V28CameraMode,
   type V28PlayerState,
 } from '../scene/v28/DynamicExhibitionScene';
+import { CotabDigitalBoardOverlay } from '../components/v28/CotabDigitalBoardOverlay';
+import { CotabAiChatWidget } from '../components/v28/CotabAiChatWidget';
+import { ExpoGlobalSearchBar } from '../components/v28/ExpoGlobalSearchBar';
+import { BoothProductsBottomSheet } from '../components/v28/BoothProductsBottomSheet';
+import { CotabImmersiveReelsHud } from '../components/v28/CotabImmersiveReelsHud';
 import { DynamicWorldHud } from '../components/v28/DynamicWorldHud';
 import { useUiLocale } from '../services/uiLocaleManager';
 import { buildApiUrl } from '../config/apiConfig';
@@ -86,6 +92,84 @@ import {
   toggleFavoriteBoothId,
 } from '../services/v28FavoriteBooths';
 
+const V28_WORLD_CACHE_KEY = 'v28_active_world_fast_v1';
+
+function resolveInitialTargetBooth(booths: V28BoothPlacementView[]): V28BoothPlacementView | null {
+  if (!booths.length) return null;
+  if (typeof window !== 'undefined') {
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const hashMatch = (window.location.hash || '').match(/^#b=([^&]+)/);
+      const rawParam = (qs.get('booth') || (hashMatch ? decodeURIComponent(hashMatch[1]) : '') || '').trim();
+      if (rawParam) {
+        const lower = rawParam.toLowerCase();
+        const byId = booths.find((b) => b.boothId.toLowerCase() === lower);
+        if (byId) return byId;
+        const byCode = booths.find((b) => {
+          const num = (Number.isFinite(b.slotIndex) ? b.slotIndex : 0) + 1;
+          return `${b.zoneCode}-${num}`.toLowerCase() === lower || `${b.zoneCode}${num}`.toLowerCase() === lower || String(num) === lower;
+        });
+        if (byCode) return byCode;
+      }
+    } catch {
+      // ignore
+    }
+  }
+  return booths.find((b) => b.boothId === 'v28-46a2b5-b022') || booths[0] || null;
+}
+
+function readCachedFastWorld(): V28ExhibitionVersionDetail | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const qs = new URLSearchParams(window.location.search);
+    if (qs.get('previewVersionId')) return null;
+    const raw = window.localStorage.getItem(V28_WORLD_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { savedAt?: number; world?: V28ExhibitionVersionDetail };
+    if (!parsed?.world?.booths?.length) return null;
+    if (parsed.savedAt && Date.now() - parsed.savedAt > 86_400_000) return null;
+    return parsed.world;
+  } catch {
+    return null;
+  }
+}
+
+const foreignProductBlobCache = new Map<string, Blob>();
+const foreignProductFetchInFlight = new Map<string, Promise<Blob | null>>();
+
+function fetchAndPredecodeForeignProduct(
+  boothId: string,
+  productId: string,
+  lang: 'en' | 'zh'
+): Promise<Blob | null> {
+  const key = `fprod:${boothId}:${productId}:${lang}`;
+  const cached = foreignProductBlobCache.get(key);
+  if (cached) return Promise.resolve(cached);
+  const existing = foreignProductFetchInFlight.get(key);
+  if (existing) return existing;
+
+  const task = (async () => {
+    try {
+      const url = `/api/cotab-ai-chat/foreign-product-audio?boothId=${encodeURIComponent(boothId)}&productId=${encodeURIComponent(productId)}&lang=${encodeURIComponent(lang)}`;
+      const resp = await fetch(url);
+      if (!resp.ok) return null;
+      const blob = await resp.blob();
+      if (!blob || blob.size < 512) return null;
+      foreignProductBlobCache.set(key, blob);
+      if (npcWebAudioPlayer.isSupported() && !npcWebAudioPlayer.hasDecoded(key)) {
+        void npcWebAudioPlayer.predecodeBlob(key, blob, 1).catch(() => {});
+      }
+      return blob;
+    } catch {
+      return null;
+    } finally {
+      foreignProductFetchInFlight.delete(key);
+    }
+  })();
+  foreignProductFetchInFlight.set(key, task);
+  return task;
+}
+
 export interface DynamicExhibitionPageProps {
   onOpenAdmin: () => void;
 }
@@ -93,11 +177,31 @@ export interface DynamicExhibitionPageProps {
 const ZERO_JOYSTICK_VECTOR = { x: 0, y: 0 };
 
 export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ onOpenAdmin }) => {
-  const [world, setWorld] = useState<V28ExhibitionVersionDetail | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const cachedInitWorldRef = useRef<V28ExhibitionVersionDetail | null | undefined>(undefined);
+  if (cachedInitWorldRef.current === undefined) {
+    cachedInitWorldRef.current = readCachedFastWorld();
+  }
+  const initialCachedWorld = cachedInitWorldRef.current;
+  const initialCachedBooth = initialCachedWorld ? resolveInitialTargetBooth(initialCachedWorld.booths) : null;
+
+  const [world, setWorld] = useState<V28ExhibitionVersionDetail | null>(initialCachedWorld);
+  const [loading, setLoading] = useState<boolean>(!initialCachedWorld);
   const [error, setError] = useState<string>('');
-  const [cameraMode, setCameraMode] = useState<V28CameraMode>('explore');
+  const [initialBoothReady, setInitialBoothReady] = useState<boolean>(false);
+  useEffect(() => {
+    if (initialBoothReady) return;
+    const onReady = () => setInitialBoothReady(true);
+    window.addEventListener('v28-focused-booth-ready', onReady);
+    // Safety cap so curtain can never stay up if user is in explore/overview or slow network
+    const fallbackTimer = window.setTimeout(() => setInitialBoothReady(true), 3600);
+    return () => {
+      window.removeEventListener('v28-focused-booth-ready', onReady);
+      window.clearTimeout(fallbackTimer);
+    };
+  }, [initialBoothReady]);
+  const [cameraMode, setCameraMode] = useState<V28CameraMode>(initialCachedBooth ? 'focus' : 'explore');
   const [firstPersonMode, setFirstPersonMode] = useState<boolean>(false);
+  const [cotabImmersiveMode, setCotabImmersiveMode] = useState<boolean>(false);
   const previousExteriorModeRef = useRef<'overview' | 'explore'>('explore');
 
   useEffect(() => {
@@ -115,7 +219,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
-  const [focusedBooth, setFocusedBooth] = useState<V28BoothPlacementView | null>(null);
+  const [focusedBooth, setFocusedBooth] = useState<V28BoothPlacementView | null>(initialCachedBooth);
   const [boothPageIndex, setBoothPageIndex] = useState<number>(0);
   const [guidedTargetBooth, setGuidedTargetBooth] = useState<V28BoothPlacementView | null>(null);
   const [guidedTargetZone, setGuidedTargetZone] = useState<V28ZoneRecord | null>(null);
@@ -506,12 +610,29 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
 
   const loadActiveWorld = useCallback(async (bypassCache = false) => {
     // V28-AUDIT-024: Only show full-page loader on initial load so live reload NEVER unmounts WebGL <Canvas>!
-    if (!hasLoadedWorldRef.current) {
+    if (!hasLoadedWorldRef.current && !cachedInitWorldRef.current) {
       setLoading(true);
     }
     setError('');
     try {
-      const { world: rawLoaded } = await v28Api.getActiveWorld(previewVersionId, bypassCache);
+      let rawLoaded: V28ExhibitionVersionDetail | null = null;
+      if (!previewVersionId && !bypassCache) {
+        try {
+          const fastResp = await fetch('/api/cotab-ai-chat/world-fast', { headers: { Accept: 'application/json' } });
+          if (fastResp.ok) {
+            const fastJson = (await fastResp.json()) as { world?: V28ExhibitionVersionDetail };
+            if (fastJson?.world?.booths?.length) {
+              rawLoaded = fastJson.world;
+            }
+          }
+        } catch {
+          // fallback to Render API below
+        }
+      }
+      if (!rawLoaded) {
+        const res = await v28Api.getActiveWorld(previewVersionId, bypassCache);
+        rawLoaded = res.world;
+      }
       const demoAgriRequested =
         typeof window !== 'undefined' &&
         new URLSearchParams(window.location.search).get('demoAgri') === '1';
@@ -519,21 +640,80 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         ? applyAgriDemoShowcaseOverlay(rawLoaded).world
         : rawLoaded;
       // Only show booths that have an assigned company in the 3D exhibition world
-      const loaded = previewVersionId
+      const baseLoaded = previewVersionId
         ? overlaid
         : {
             ...overlaid,
             booths: overlaid.booths.filter((b) => Boolean(b.companyId && b.companyId.trim())),
           };
+      const loaded = {
+        ...baseLoaded,
+        booths: baseLoaded.booths.map((b) =>
+          b.boothId === 'v28-46a2b5-b022'
+            ? {
+                ...b,
+                boothName: 'CLB Doanh nghiệp Nông nghiệp Nhiệt đới (COTAB)',
+                companyName: 'CLB Doanh nghiệp Nông nghiệp Nhiệt đới (COTAB)',
+                companyId: 'company-cotab',
+                category: 'Nông nghiệp',
+                color: '#15803d',
+                contactUrl: 'https://cotabvn.com/',
+                tagline: 'Kết nối – Hợp tác – Phát triển bền vững',
+                description:
+                  'Câu lạc bộ Doanh nghiệp Nông nghiệp Nhiệt đới (COTAB) – Kết nối giao thương, xúc tiến thương mại B2B, chuỗi giá trị trái cây nhiệt đới & xuất khẩu bền vững (https://cotabvn.com/).',
+              }
+            : b
+        ).sort((a, b) => {
+          const aCotab = a.boothId === 'v28-46a2b5-b022' ? 1 : 0;
+          const bCotab = b.boothId === 'v28-46a2b5-b022' ? 1 : 0;
+          if (aCotab !== bCotab) return bCotab - aCotab;
+          const aHasProd = (a.slots || []).some((sl) => Boolean(sl.product)) ? 1 : 0;
+          const bHasProd = (b.slots || []).some((sl) => Boolean(sl.product)) ? 1 : 0;
+          if (aHasProd !== bHasProd) return bHasProd - aHasProd;
+          const siA = Number.isFinite(a.slotIndex) ? a.slotIndex : 0;
+          const siB = Number.isFinite(b.slotIndex) ? b.slotIndex : 0;
+          return siA - siB;
+        }),
+        spawnPoint: {
+          x: -6.5,
+          z: 62.0,
+          rotationY: -0.45,
+        },
+      };
+      if (!previewVersionId && typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(
+            V28_WORLD_CACHE_KEY,
+            JSON.stringify({ savedAt: Date.now(), world: loaded })
+          );
+        } catch {
+          // ignore storage quota errors
+        }
+      }
       const isInitial = !hasLoadedWorldRef.current;
       hasLoadedWorldRef.current = true;
       setWorld(loaded);
       if (isInitial) {
-        setPlayerPos({
-          x: loaded.spawnPoint.x,
-          z: loaded.spawnPoint.z,
-          rotationY: loaded.spawnPoint.rotationY,
-        });
+        const targetBooth = resolveInitialTargetBooth(loaded.booths);
+        if (targetBooth) {
+          const lookRot = Math.atan2(
+            targetBooth.positionX - targetBooth.approachPoint.x,
+            targetBooth.positionZ - targetBooth.approachPoint.z
+          );
+          setPlayerPos({
+            x: targetBooth.approachPoint.x,
+            z: targetBooth.approachPoint.z,
+            rotationY: lookRot,
+          });
+          setFocusedBooth((prev) => prev || targetBooth);
+          setCameraMode((prev) => (prev === 'overview' ? prev : 'focus'));
+        } else {
+          setPlayerPos({
+            x: loaded.spawnPoint.x,
+            z: loaded.spawnPoint.z,
+            rotationY: loaded.spawnPoint.rotationY,
+          });
+        }
       } else {
         // Reconcile focused booth & product against refreshed layout
         setFocusedBooth((prev) => {
@@ -566,6 +746,25 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   useEffect(() => {
     loadActiveWorld();
   }, [loadActiveWorld]);
+
+  // Global first-gesture AudioContext unlock for mobile browsers & Zalo WebView
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const unlockOnce = () => {
+      npcWebAudioPlayer.unlockFromUserGesture();
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('click', unlockOnce);
+    };
+    window.addEventListener('touchstart', unlockOnce, { passive: true });
+    window.addEventListener('pointerdown', unlockOnce, { passive: true });
+    window.addEventListener('click', unlockOnce, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', unlockOnce);
+      window.removeEventListener('pointerdown', unlockOnce);
+      window.removeEventListener('click', unlockOnce);
+    };
+  }, []);
 
   // Auto-sync booth liveConfig (Facebook / TikTok / AI Live / Backdrop) in 3D world without full page reload
   useEffect(() => {
@@ -777,6 +976,13 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   }, [loading, world]);
 
   // Phase 6.1: Read-only audio lifecycle telemetry hook for hardware QA & soak verification
+  // Eagerly preload COTAB flagship GLB in parallel with world API so mobile never sees a 3-4s pop-in
+  useEffect(() => {
+    void import('../scene/v28/v28BoothAssets')
+      .then(({ loadV28CustomBoothGlb }) => loadV28CustomBoothGlb('/models/booths/cotab_flagship_booth.glb'))
+      .catch(() => {});
+  }, []);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
     let disposed = false;
@@ -1322,6 +1528,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     productName: string;
   } | null>(null);
   const foreignLiveAudioRef = useRef<HTMLAudioElement | null>(null);
+  const foreignWebAudioAbortRef = useRef<AbortController | null>(null);
   const foreignAudioSeqRef = useRef(0);
   const foreignAdvanceTimerRef = useRef<number | null>(null);
   const lastForeignStartRef = useRef<{ key: string; at: number }>({ key: '', at: 0 });
@@ -1333,10 +1540,23 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       window.clearTimeout(foreignAdvanceTimerRef.current);
       foreignAdvanceTimerRef.current = null;
     }
+    const hadForeignWebAudio = Boolean(foreignWebAudioAbortRef.current);
+    if (foreignWebAudioAbortRef.current) {
+      try {
+        foreignWebAudioAbortRef.current.abort();
+      } catch {
+        // ignore
+      }
+      foreignWebAudioAbortRef.current = null;
+    }
+    if (hadForeignWebAudio) {
+      npcWebAudioPlayer.stop();
+    }
     setForeignLiveSpeaking(false);
     setForeignLiveHighlighted(null);
     if (foreignLiveAudioRef.current) {
       try {
+        npcWebAudioPlayer.detachExternalAudioElement(foreignLiveAudioRef.current);
         foreignLiveAudioRef.current.pause();
         foreignLiveAudioRef.current.currentTime = 0;
         foreignLiveAudioRef.current.src = '';
@@ -1354,8 +1574,62 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     }
   }, [npcSession.isMuted]);
 
+  // Bulletproof Mobile / Zalo WebView Back-button navigation using in-memory stack + History API
+  const visitedBoothStackRef = useRef<string[]>([]);
+  const lastPushedBoothIdRef = useRef<string>('');
+  const boothsListRef = useRef<V28BoothPlacementView[]>([]);
+  boothsListRef.current = world?.booths || [];
+  const selectedProductRef = useRef(selectedProduct);
+  selectedProductRef.current = selectedProduct;
+
+  const isHandlingBackNavRef = useRef<boolean>(false);
+  const [canGoBackBooth, setCanGoBackBooth] = useState<boolean>(false);
+
+  const pushBoothHistorySync = useCallback((boothId: string) => {
+    if (typeof window === 'undefined' || !boothId || isHandlingBackNavRef.current) return;
+    if (lastPushedBoothIdRef.current === boothId) return;
+    const stack = visitedBoothStackRef.current;
+    const nextUrl = `/?booth=${encodeURIComponent(boothId)}#b=${encodeURIComponent(boothId)}`;
+    if (stack.length === 0) {
+      stack.push(boothId);
+      lastPushedBoothIdRef.current = boothId;
+      setCanGoBackBooth(false);
+      try {
+        window.history.replaceState({ v28BoothId: boothId }, '', nextUrl);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+    stack.push(boothId);
+    if (stack.length > 40) stack.shift();
+    lastPushedBoothIdRef.current = boothId;
+    setCanGoBackBooth(stack.length > 1);
+    // Change BOTH ?booth= query AND #b= hash synchronously inside user gesture so Android WebView canGoBack() = true
+    try {
+      window.history.pushState({ v28BoothId: boothId }, '', nextUrl);
+    } catch {
+      window.location.hash = `#b=${encodeURIComponent(boothId)}`;
+    }
+  }, []);
+
   const handleFocusBooth = useCallback((booth: V28BoothPlacementView) => {
+    npcWebAudioPlayer.unlockFromUserGesture();
+    npcWebAudioPlayer.resumePlayback();
+    pushBoothHistorySync(booth.boothId);
     warmBoothProductImages(booth);
+    if (booth.boothId === 'v28-46a2b5-b022' && npcWebAudioPlayer.isSupported()) {
+      for (const lang of ['en', 'zh'] as const) {
+        const url = `/mc/cotab/cotab-welcome-${lang}.mp3`;
+        const cacheKey = `cotab-static:${url}`;
+        if (!npcWebAudioPlayer.hasDecoded(cacheKey)) {
+          void fetch(url)
+            .then((r) => (r.ok ? r.blob() : null))
+            .then((blob) => (blob ? npcWebAudioPlayer.predecodeBlob(cacheKey, blob, 1) : null))
+            .catch(() => {});
+        }
+      }
+    }
     if (cameraMode === 'overview' || cameraMode === 'explore') {
       previousExteriorModeRef.current = cameraMode;
     }
@@ -1381,7 +1655,354 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     } else {
       npcSession.stopPlaybackOnly();
     }
-  }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages, uiLocale, stopForeignAudio]);
+  }, [cameraMode, npcSession, moveAvatarToBoothIfFar, warmBoothProductImages, uiLocale, stopForeignAudio, pushBoothHistorySync]);
+
+  const handleGoBackBooth = useCallback(() => {
+    if (selectedProductRef.current) {
+      setSelectedProduct(null);
+      return;
+    }
+    const stack = visitedBoothStackRef.current;
+    if (stack.length <= 1) {
+      setCanGoBackBooth(false);
+      return;
+    }
+    stack.pop();
+    const prevId = stack[stack.length - 1];
+    setCanGoBackBooth(stack.length > 1);
+    const found = boothsListRef.current.find((b) => b.boothId === prevId);
+    if (!found) return;
+    isHandlingBackNavRef.current = true;
+    lastPushedBoothIdRef.current = found.boothId;
+    handleFocusBooth(found);
+    try {
+      window.history.replaceState(
+        { v28BoothId: found.boothId },
+        '',
+        `/?booth=${encodeURIComponent(found.boothId)}#b=${encodeURIComponent(found.boothId)}`
+      );
+    } catch {
+      // ignore
+    }
+    isHandlingBackNavRef.current = false;
+    const num = (Number.isFinite(found.slotIndex) ? found.slotIndex : 0) + 1;
+    const label = found.companyName || found.boothName || `Gian #${num}`;
+    setMobileSwipeToast(`← ${found.zoneCode}-${num} · ${label}`);
+    if (mobileSwipeToastTimerRef.current !== null) {
+      window.clearTimeout(mobileSwipeToastTimerRef.current);
+    }
+    mobileSwipeToastTimerRef.current = window.setTimeout(() => {
+      setMobileSwipeToast(null);
+      mobileSwipeToastTimerRef.current = null;
+    }, 1600);
+  }, [handleFocusBooth]);
+
+  // Sequential booth tour order: COTAB (#1) -> booths with products -> remaining booths
+  const orderedBooths = useMemo(() => {
+    const list = [...(world?.booths || [])];
+    list.sort((a, b) => {
+      const aCotab = a.boothId === 'v28-46a2b5-b022' ? 1 : 0;
+      const bCotab = b.boothId === 'v28-46a2b5-b022' ? 1 : 0;
+      if (aCotab !== bCotab) return bCotab - aCotab;
+      const aHasProd = (a.slots || []).some((sl) => Boolean(sl.product)) ? 1 : 0;
+      const bHasProd = (b.slots || []).some((sl) => Boolean(sl.product)) ? 1 : 0;
+      if (aHasProd !== bHasProd) return bHasProd - aHasProd;
+      const siA = Number.isFinite(a.slotIndex) ? a.slotIndex : 0;
+      const siB = Number.isFinite(b.slotIndex) ? b.slotIndex : 0;
+      if (siA !== siB) return siA - siB;
+      return (a.zoneCode || '').localeCompare(b.zoneCode || '');
+    });
+    return list;
+  }, [world?.booths]);
+
+  const [mobileSwipeToast, setMobileSwipeToast] = useState<string | null>(null);
+  const mobileSwipeToastTimerRef = useRef<number | null>(null);
+  const [showMobileSwipeHint, setShowMobileSwipeHint] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth <= 900 || 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  });
+  const lastMobileSwipeTsRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (!showMobileSwipeHint || cameraMode !== 'focus' || !focusedBooth) return;
+    const t = window.setTimeout(() => setShowMobileSwipeHint(false), 5500);
+    return () => window.clearTimeout(t);
+  }, [showMobileSwipeHint, cameraMode, focusedBooth]);
+
+  const lastViewedBoothRef = useRef<V28BoothPlacementView | null>(null);
+  if (focusedBooth) {
+    lastViewedBoothRef.current = focusedBooth;
+  }
+  const returnToMainAvenueRef = useRef<(() => void) | null>(null);
+
+  // Clicking the visitor avatar re-centers straight in front of the last viewed booth
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onRecenter = () => {
+      const target = focusedBooth || lastViewedBoothRef.current || orderedBooths[0];
+      if (!target) return;
+      const lookRot = Math.atan2(
+        target.positionX - target.approachPoint.x,
+        target.positionZ - target.approachPoint.z
+      );
+      setTeleportState((prev) => ({
+        nonce: prev.nonce + 1,
+        pos: { x: target.approachPoint.x, z: target.approachPoint.z, rotationY: lookRot, alignCamera: true },
+      }));
+      setPlayerPos({ x: target.approachPoint.x, z: target.approachPoint.z, rotationY: lookRot });
+      handleFocusBooth(target);
+    };
+    window.addEventListener('v28-recenter-last-booth', onRecenter);
+    return () => window.removeEventListener('v28-recenter-last-booth', onRecenter);
+  }, [focusedBooth, orderedBooths, handleFocusBooth]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const isTouchDevice =
+      window.innerWidth <= 900 || 'ontouchstart' in window || (navigator.maxTouchPoints ?? 0) > 0;
+    if (!isTouchDevice || orderedBooths.length < 2) {
+      return;
+    }
+    if (cameraMode !== 'focus' && cameraMode !== 'explore') {
+      return;
+    }
+
+    let touchState: { startX: number; startY: number; startTime: number; cancelled: boolean } | null = null;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        touchState = null;
+        return;
+      }
+      // Do not hijack swipes while any modal / chat / bottom sheet / menu is open
+      if (selectedProduct || npcChatOpen || document.querySelector('[role="dialog"], [role="menu"]')) {
+        touchState = null;
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, a, input, textarea, select, [role="dialog"], [role="menu"], [role="search"], [role="listbox"], [role="region"]')) {
+        touchState = null;
+        return;
+      }
+      const t = e.touches[0];
+      touchState = {
+        startX: t.clientX,
+        startY: t.clientY,
+        startTime: performance.now(),
+        cancelled: false,
+      };
+    };
+
+    const onTouchMove = (e: TouchEvent) => {
+      if (!touchState) return;
+      if (e.touches.length > 1) {
+        touchState.cancelled = true;
+      }
+    };
+
+    const onTouchEnd = (e: TouchEvent) => {
+      if (!touchState || touchState.cancelled) {
+        touchState = null;
+        return;
+      }
+      const st = touchState;
+      touchState = null;
+      const t = e.changedTouches?.[0];
+      if (!t) return;
+
+      const dx = t.clientX - st.startX;
+      const dy = t.clientY - st.startY;
+      const dt = performance.now() - st.startTime;
+      const now = performance.now();
+
+      // A) Horizontal swipes (avoid 28px screen edge so Android/iOS system edge-back is never hijacked)
+      const isAwayFromEdge = st.startX >= 28 && st.startX <= window.innerWidth - 28;
+      if (isAwayFromEdge && Math.abs(dx) >= 72 && Math.abs(dx) >= Math.abs(dy) * 1.55) {
+        if (now - lastMobileSwipeTsRef.current < 380) return;
+
+        // Swipe LEFT while viewing a booth -> exit to Main Avenue (skip during COTAB immersive drag-to-look)
+        if (cameraMode === 'focus' && focusedBooth && !(cotabImmersiveMode && focusedBooth.boothId === 'v28-46a2b5-b022') && dx < 0 && dt <= 550) {
+          lastMobileSwipeTsRef.current = now;
+          lastViewedBoothRef.current = focusedBooth;
+          setShowMobileSwipeHint(false);
+          returnToMainAvenueRef.current?.();
+          return;
+        }
+
+        // Quick Swipe RIGHT while on Main Avenue -> jump back to the last viewed booth
+        if (cameraMode === 'explore' && dx > 0 && dt <= 450) {
+          const targetBooth = lastViewedBoothRef.current || orderedBooths[0];
+          if (targetBooth) {
+            lastMobileSwipeTsRef.current = now;
+            setShowMobileSwipeHint(false);
+            handleFocusBooth(targetBooth);
+          }
+          return;
+        }
+      }
+
+      // B) Vertical swipes in Focus mode: Swipe UP -> next booth, Swipe DOWN -> previous booth
+      if (cameraMode !== 'focus' || !focusedBooth) return;
+      if (Math.abs(dy) < 56 || Math.abs(dy) < Math.abs(dx) * 1.45 || dt > 900) {
+        return;
+      }
+      if (now - lastMobileSwipeTsRef.current < 360) return;
+      lastMobileSwipeTsRef.current = now;
+
+      const curIdx = orderedBooths.findIndex((b) => b.boothId === focusedBooth.boothId);
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const step = dy < 0 ? 1 : -1;
+      const nextIdx = (baseIdx + step + orderedBooths.length) % orderedBooths.length;
+      const nextBooth = orderedBooths[nextIdx];
+      if (!nextBooth) return;
+
+      setShowMobileSwipeHint(false);
+      handleFocusBooth(nextBooth);
+    };
+
+    window.addEventListener('touchstart', onTouchStart, { passive: true });
+    window.addEventListener('touchmove', onTouchMove, { passive: true });
+    window.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      window.removeEventListener('touchstart', onTouchStart);
+      window.removeEventListener('touchmove', onTouchMove);
+      window.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [cameraMode, focusedBooth, orderedBooths, selectedProduct, npcChatOpen, handleFocusBooth]);
+
+  // Desktop mouse wheel / trackpad vertical scroll in Focus mode -> cycle booths sequentially (same as mobile swipe)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    if (cameraMode !== 'focus' || !focusedBooth || orderedBooths.length < 2) return;
+
+    let wheelAccum = 0;
+    let wheelResetTimer: number | null = null;
+
+    const onWheel = (e: WheelEvent) => {
+      if (selectedProduct || npcChatOpen || document.querySelector('[role="dialog"], [role="menu"]')) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (target && target.closest('button, a, input, textarea, select, [role="dialog"], [role="menu"], [role="search"], [role="listbox"], [role="region"]')) {
+        return;
+      }
+      if (Math.abs(e.deltaY) < Math.abs(e.deltaX) * 1.2) return;
+
+      wheelAccum += e.deltaY;
+      if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
+      wheelResetTimer = window.setTimeout(() => {
+        wheelAccum = 0;
+      }, 220);
+
+      if (Math.abs(wheelAccum) < 28) return;
+      const now = performance.now();
+      if (now - lastMobileSwipeTsRef.current < 420) {
+        wheelAccum = 0;
+        return;
+      }
+      lastMobileSwipeTsRef.current = now;
+      const step = wheelAccum > 0 ? 1 : -1;
+      wheelAccum = 0;
+
+      const curIdx = orderedBooths.findIndex((b) => b.boothId === focusedBooth.boothId);
+      const baseIdx = curIdx >= 0 ? curIdx : 0;
+      const nextIdx = (baseIdx + step + orderedBooths.length) % orderedBooths.length;
+      const nextBooth = orderedBooths[nextIdx];
+      if (!nextBooth) return;
+
+      handleFocusBooth(nextBooth);
+      const num = (Number.isFinite(nextBooth.slotIndex) ? nextBooth.slotIndex : nextIdx) + 1;
+      const arrow = step > 0 ? '↓' : '↑';
+      const label = nextBooth.companyName || nextBooth.boothName || `Gian #${num}`;
+      setMobileSwipeToast(`${arrow} ${nextBooth.zoneCode}-${num} · ${label}`);
+      if (mobileSwipeToastTimerRef.current !== null) {
+        window.clearTimeout(mobileSwipeToastTimerRef.current);
+      }
+      mobileSwipeToastTimerRef.current = window.setTimeout(() => {
+        setMobileSwipeToast(null);
+        mobileSwipeToastTimerRef.current = null;
+      }, 1800);
+    };
+
+    window.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      window.removeEventListener('wheel', onWheel);
+      if (wheelResetTimer !== null) window.clearTimeout(wheelResetTimer);
+    };
+  }, [cameraMode, focusedBooth, orderedBooths, selectedProduct, npcChatOpen, handleFocusBooth]);
+
+  // Seed initial booth into stack once on first focus
+  useEffect(() => {
+    if (cameraMode === 'focus' && focusedBooth?.boothId && visitedBoothStackRef.current.length === 0) {
+      pushBoothHistorySync(focusedBooth.boothId);
+    }
+  }, [cameraMode, focusedBooth?.boothId, pushBoothHistorySync]);
+
+  // Listen to BOTH hashchange and popstate (Zalo WebView + Android Chrome + iOS Safari)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    let lastHandledTs = 0;
+
+    const handleBackNavigation = () => {
+      if (isHandlingBackNavRef.current) return;
+      const now = performance.now();
+      if (now - lastHandledTs < 120) return;
+
+      const hash = window.location.hash || '';
+      const hasProductInHash = hash.includes('&p=');
+      const bMatch = hash.match(/^#b=([^&]+)/);
+      const hashBoothId = bMatch ? decodeURIComponent(bMatch[1]) : null;
+
+      // 1. If product modal is open and hash no longer has &p=, close product modal cleanly
+      if (selectedProductRef.current && !hasProductInHash) {
+        lastHandledTs = now;
+        setSelectedProduct(null);
+        return;
+      }
+
+      // 2. Determine previous booth from hash (primary) or in-memory stack (fallback)
+      let targetBoothId = hashBoothId;
+      const stack = visitedBoothStackRef.current;
+      if (targetBoothId && targetBoothId === lastPushedBoothIdRef.current) {
+        return;
+      }
+      if (!targetBoothId && stack.length > 1) {
+        stack.pop();
+        targetBoothId = stack[stack.length - 1] || null;
+      } else if (targetBoothId && stack.length > 1 && stack[stack.length - 2] === targetBoothId) {
+        stack.pop();
+      }
+
+      if (!targetBoothId) return;
+      const found = boothsListRef.current.find((b) => b.boothId === targetBoothId);
+      if (!found) return;
+
+      lastHandledTs = now;
+      isHandlingBackNavRef.current = true;
+      lastPushedBoothIdRef.current = found.boothId;
+      handleFocusBooth(found);
+      isHandlingBackNavRef.current = false;
+      setCanGoBackBooth(visitedBoothStackRef.current.length > 1);
+
+      const num = (Number.isFinite(found.slotIndex) ? found.slotIndex : 0) + 1;
+      const label = found.companyName || found.boothName || `Gian #${num}`;
+      setMobileSwipeToast(`← ${found.zoneCode}-${num} · ${label}`);
+      if (mobileSwipeToastTimerRef.current !== null) {
+        window.clearTimeout(mobileSwipeToastTimerRef.current);
+      }
+      mobileSwipeToastTimerRef.current = window.setTimeout(() => {
+        setMobileSwipeToast(null);
+        mobileSwipeToastTimerRef.current = null;
+      }, 1600);
+    };
+
+    window.addEventListener('hashchange', handleBackNavigation);
+    window.addEventListener('popstate', handleBackNavigation);
+    return () => {
+      window.removeEventListener('hashchange', handleBackNavigation);
+      window.removeEventListener('popstate', handleBackNavigation);
+    };
+  }, [handleFocusBooth]);
 
   const playForeignAudioUrl = useCallback(
     (
@@ -1423,8 +2044,11 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         }
       };
       setForeignLiveHighlighted(options?.highlight ?? null);
-      audio.onplay = () => {
+      audio.onplaying = () => {
         if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(true);
+      };
+      audio.onwaiting = () => {
+        if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(false);
       };
       audio.onended = fireEndedOnce;
       audio.onpause = () => {
@@ -1432,7 +2056,6 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       };
       audio.onerror = fireEndedOnce;
       foreignLiveAudioRef.current = audio;
-      setForeignLiveSpeaking(true);
       void audio.play().catch(() => {
         if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(false);
       });
@@ -1464,6 +2087,74 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
           productName: slot.product.name || fallbackName,
         };
       };
+
+      // Instant Web Audio playback for COTAB flagship booth (#22) using pre-generated static EN/ZH MP3s
+      if (booth.boothId === 'v28-46a2b5-b022') {
+        npcWebAudioPlayer.unlockFromUserGesture();
+        const abortCtrl = new AbortController();
+        foreignWebAudioAbortRef.current = abortCtrl;
+        const cotabFiles = [
+          `/mc/cotab/cotab-welcome-${targetLang}.mp3`,
+          `/mc/cotab/cotab-company_intro-${targetLang}.mp3`,
+          `/mc/cotab/cotab-closing-${targetLang}.mp3`,
+        ];
+        void (async () => {
+          try {
+            const fetchAndDecode = async (url: string) => {
+              const cacheKey = `cotab-static:${url}`;
+              if (npcWebAudioPlayer.hasDecoded(cacheKey)) {
+                return { cacheKey, blob: new Blob([], { type: 'audio/mpeg' }) };
+              }
+              const r = await fetch(url, { signal: abortCtrl.signal });
+              if (!r.ok) return null;
+              const blob = await r.blob();
+              if (npcWebAudioPlayer.isSupported()) {
+                await npcWebAudioPlayer.predecodeBlob(cacheKey, blob, 0);
+              }
+              return { cacheKey, blob };
+            };
+
+            let idx = 0;
+            while (!abortCtrl.signal.aborted && mySeq === foreignAudioSeqRef.current) {
+              const url = cotabFiles[idx % cotabFiles.length];
+              const nextUrl = cotabFiles[(idx + 1) % cotabFiles.length];
+              const entry = await fetchAndDecode(url);
+              if (!entry || abortCtrl.signal.aborted || mySeq !== foreignAudioSeqRef.current) break;
+
+              // Pre-decode the next clip in background so transitions have 0ms gap
+              void fetchAndDecode(nextUrl).catch(() => {});
+
+              await npcWebAudioPlayer.playBlob(entry.cacheKey, entry.blob, {
+                signal: abortCtrl.signal,
+                muted: npcSession.isMuted,
+                startOffsetSec: 0,
+                onStartPlayback: () => {
+                  if (mySeq === foreignAudioSeqRef.current) {
+                    setForeignLiveSpeaking(true);
+                  }
+                },
+              });
+              if (abortCtrl.signal.aborted || mySeq !== foreignAudioSeqRef.current) break;
+              setForeignLiveSpeaking(false);
+              idx += 1;
+              await new Promise<void>((resolve) => {
+                const t = window.setTimeout(resolve, 450);
+                abortCtrl.signal.addEventListener('abort', () => {
+                  window.clearTimeout(t);
+                  resolve();
+                }, { once: true });
+              });
+            }
+          } catch {
+            // aborted or network error
+          } finally {
+            if (mySeq === foreignAudioSeqRef.current) {
+              setForeignLiveSpeaking(false);
+            }
+          }
+        })();
+        return;
+      }
 
       void (async () => {
         try {
@@ -1523,15 +2214,29 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     [npcSession, stopForeignAudio, playForeignAudioUrl]
   );
 
-  // Single-product EN/ZH consultation: stops sequence and speaks only the clicked product
+  // Background preload & pre-decode EN/ZH audio for all products in the currently viewed booth
+  useEffect(() => {
+    if (cameraMode !== 'focus' || !focusedBooth || focusedBooth.boothId === 'v28-46a2b5-b022') return;
+    if (uiLocale !== 'en' && uiLocale !== 'zh') return;
+    if (!focusedBoothProducts.length) return;
+    const lang = uiLocale;
+    const boothId = focusedBooth.boothId;
+    const targets = focusedBoothProducts.slice(0, 6);
+    targets.forEach((prod) => {
+      void fetchAndPredecodeForeignProduct(boothId, prod.id, lang);
+    });
+  }, [cameraMode, focusedBooth, focusedBoothProducts, uiLocale]);
+
+  // Single-product EN/ZH consultation: instant (<20ms) pre-decoded Web Audio playback via Vietnam fast cache
   const playForeignProduct = useCallback(
     (booth: V28BoothPlacementView, product: V28Product, slotId: string, targetLang: 'en' | 'zh') => {
       const startKey = `prod:${booth.boothId}:${product.id}:${targetLang}`;
       const now = Date.now();
-      if (lastForeignStartRef.current.key === startKey && now - lastForeignStartRef.current.at < 900) {
+      if (lastForeignStartRef.current.key === startKey && now - lastForeignStartRef.current.at < 700) {
         return;
       }
       lastForeignStartRef.current = { key: startKey, at: now };
+      npcWebAudioPlayer.unlockFromUserGesture();
       npcSession.stopPlaybackOnly();
       stopForeignAudio();
       const mySeq = foreignAudioSeqRef.current;
@@ -1542,8 +2247,32 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         productName: product.name,
       };
       setForeignLiveHighlighted(highlight);
+      const cacheKey = `fprod:${booth.boothId}:${product.id}:${targetLang}`;
+      const abortCtrl = new AbortController();
+      foreignWebAudioAbortRef.current = abortCtrl;
       void (async () => {
         try {
+          const blob = await fetchAndPredecodeForeignProduct(booth.boothId, product.id, targetLang);
+          if (mySeq !== foreignAudioSeqRef.current || abortCtrl.signal.aborted) return;
+          if (blob && npcWebAudioPlayer.isSupported()) {
+            setForeignLiveSpeaking(true);
+            await npcWebAudioPlayer.playBlob(cacheKey, blob, {
+              signal: abortCtrl.signal,
+              muted: npcSession.isMuted,
+              delayStartSec: 0,
+              onStartPlayback: () => {
+                if (mySeq === foreignAudioSeqRef.current) {
+                  setForeignLiveSpeaking(true);
+                }
+              },
+            });
+            if (mySeq === foreignAudioSeqRef.current) {
+              setForeignLiveSpeaking(false);
+              setForeignLiveHighlighted(null);
+            }
+            return;
+          }
+          // Fallback to direct Render endpoint if proxy cache unavailable
           const res = await fetch(
             buildApiUrl(
               `/api/v28/booths/${encodeURIComponent(booth.boothId)}/ai-live/item?productId=${encodeURIComponent(product.id)}&lang=${encodeURIComponent(targetLang)}`
@@ -1554,7 +2283,9 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
           if (!data.audioUrl || mySeq !== foreignAudioSeqRef.current) return;
           playForeignAudioUrl(data.audioUrl, mySeq, { highlight });
         } catch {
-          // ignore network/autoplay failures
+          if (mySeq === foreignAudioSeqRef.current) {
+            setForeignLiveSpeaking(false);
+          }
         }
       })();
     },
@@ -1607,6 +2338,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
 
   const handleSelectProduct = useCallback(
     (booth: V28BoothPlacementView, product: V28Product, slotId: string) => {
+      npcWebAudioPlayer.unlockFromUserGesture();
+      npcWebAudioPlayer.resumePlayback();
+      if (typeof window !== 'undefined') {
+        const prodHash = `#b=${encodeURIComponent(booth.boothId)}&p=${encodeURIComponent(product.id)}`;
+        if (window.location.hash !== prodHash) {
+          window.location.hash = prodHash;
+        }
+      }
       if (cameraMode === 'overview' || cameraMode === 'explore') {
         previousExteriorModeRef.current = cameraMode;
       }
@@ -1819,6 +2558,24 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     sendTeleport(centerX, targetZ, targetRotY);
   }, [world, playerPos.z, sendTeleport, npcSession]);
 
+  useEffect(() => {
+    const onToggleMute = () => npcSession.toggleMute();
+    window.addEventListener('v28-toggle-npc-mute', onToggleMute);
+    return () => window.removeEventListener('v28-toggle-npc-mute', onToggleMute);
+  }, [npcSession]);
+
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('v28-npc-mute-state', { detail: { muted: npcSession.isMuted } }));
+  }, [npcSession.isMuted]);
+
+  useEffect(() => {
+    const onMainAvenue = () => handleReturnToMainAvenue();
+    window.addEventListener('v28-return-main-avenue', onMainAvenue);
+    return () => window.removeEventListener('v28-return-main-avenue', onMainAvenue);
+  }, [handleReturnToMainAvenue]);
+
+  returnToMainAvenueRef.current = handleReturnToMainAvenue;
+
   const handleReturnToCenter = useCallback(() => {
     if (!world) return;
     npcSession.stopSession();
@@ -1846,6 +2603,12 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
 
   const handleFloorClick = useCallback((x: number, z: number) => {
     if (cameraMode === 'focus') {
+      if (isMobileViewport && focusedBooth?.boothId === 'v28-46a2b5-b022') {
+        if (!cotabImmersiveMode) {
+          setCotabImmersiveMode(true);
+        }
+        return;
+      }
       handleExitBoothFocus(true);
       return;
     }
@@ -1858,7 +2621,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     setSelectedProduct(null);
     setNpcChatOpen(false);
     setChatAnimState('idle');
-  }, [cameraMode, handleExitBoothFocus, npcSession]);
+  }, [cameraMode, cotabImmersiveMode, focusedBooth, handleExitBoothFocus, isMobileViewport, npcSession]);
 
   const handlePlayerMove = useCallback(
     (pos: V28PlayerState) => {
@@ -1867,6 +2630,8 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     },
     [sendMove]
   );
+
+  const lastNpcClickRef = useRef<{ boothId: string; ts: number }>({ boothId: '', ts: 0 });
 
   const handleClickNpc = useCallback(
     (booth: V28BoothPlacementView) => {
@@ -1878,20 +2643,58 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       setSelectedProduct(null);
       setNpcChatOpen(false);
       setCameraMode('focus');
-      if (uiLocale === 'en' || uiLocale === 'zh') {
-        if (foreignLiveSpeaking && focusedBooth?.boothId === booth.boothId) {
+
+      const now = performance.now();
+      const isDoubleClick =
+        lastNpcClickRef.current.boothId === booth.boothId &&
+        now - lastNpcClickRef.current.ts < 380;
+      lastNpcClickRef.current = isDoubleClick
+        ? { boothId: '', ts: 0 }
+        : { boothId: booth.boothId, ts: now };
+
+      const isForeignActive = foreignLiveSpeaking && focusedBooth?.boothId === booth.boothId;
+      const isViActive =
+        npcSession.activeBoothId === booth.boothId &&
+        (npcSession.sessionState === 'SPEAKING' || npcSession.sessionState === 'LOADING');
+      const isAudioPaused = npcWebAudioPlayer.isPausedByUser();
+
+      if (isDoubleClick) {
+        // Double-click -> restart MC presentation from the very beginning
+        npcWebAudioPlayer.resumePlayback();
+        if (uiLocale === 'en' || uiLocale === 'zh') {
           stopForeignAudio();
+          startForeignBoothSequence(booth, uiLocale);
         } else {
+          stopForeignAudio();
+          npcSession.stopSession();
+          npcSession.handleNpcClick(booth);
+        }
+        return;
+      }
+
+      if (uiLocale === 'en' || uiLocale === 'zh') {
+        if (isForeignActive) {
+          if (isAudioPaused) {
+            npcWebAudioPlayer.resumePlayback();
+          } else if (!npcWebAudioPlayer.suspendPlayback()) {
+            stopForeignAudio();
+          }
+        } else {
+          npcWebAudioPlayer.resumePlayback();
           startForeignBoothSequence(booth, uiLocale);
         }
       } else {
-        stopForeignAudio();
-        if (
-          npcSession.activeBoothId === booth.boothId &&
-          (npcSession.sessionState === 'SPEAKING' || npcSession.sessionState === 'LOADING')
-        ) {
-          npcSession.stopPlaybackOnly();
+        if (foreignLiveSpeaking) {
+          stopForeignAudio();
+        }
+        if (isViActive) {
+          if (isAudioPaused) {
+            npcWebAudioPlayer.resumePlayback();
+          } else if (!npcWebAudioPlayer.suspendPlayback()) {
+            npcSession.stopPlaybackOnly();
+          }
         } else {
+          npcWebAudioPlayer.resumePlayback();
           npcSession.handleNpcClick(booth);
         }
       }
@@ -1931,9 +2734,16 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const renderExpoRoof = useCallback(
     ({ cameraMode: cm, isMobilePortrait: mp }: { cameraMode: V28CameraMode; isMobilePortrait: boolean }) =>
       roofBoundsRef && envThemeRef === 'indoor_hall'
-        ? <ParametricExpoRoof roofBounds={roofBoundsRef} cameraMode={cm} isMobilePortrait={mp} />
+        ? (
+            <ParametricExpoRoof
+              roofBounds={roofBoundsRef}
+              cameraMode={cm}
+              isMobilePortrait={mp}
+              focusedBooth={focusedBooth}
+            />
+          )
         : null,
-    [roofBoundsRef, envThemeRef]
+    [roofBoundsRef, envThemeRef, focusedBooth]
   );
 
   if (loading) {
@@ -2005,6 +2815,12 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         world={world}
         cameraMode={cameraMode}
         firstPersonMode={firstPersonMode}
+        immersivePortraitMode={Boolean(
+          cotabImmersiveMode &&
+            isMobileViewport &&
+            cameraMode === 'focus' &&
+            focusedBooth?.boothId === 'v28-46a2b5-b022'
+        )}
         focusedBooth={focusedBooth}
         paginatedBooth={boothPaginationState?.pageBooth ?? null}
         playerTarget={playerTarget}
@@ -2196,6 +3012,115 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         onZoomIn={() => setZoomRequest((z) => ({ delta: -0.15, nonce: z.nonce + 1 }))}
         onZoomOut={() => setZoomRequest((z) => ({ delta: 0.15, nonce: z.nonce + 1 }))}
         onOpenAdmin={onOpenAdmin}
+      />
+          <CotabDigitalBoardOverlay isBoothFocused={cameraMode === 'focus' && focusedBooth?.boothId === 'v28-46a2b5-b022'} />
+
+      {/* Smooth branded reveal curtain: hides half-loaded empty floor until the 3D booth is 100% rendered */}
+      <div
+        aria-hidden={initialBoothReady}
+        style={{
+          position: 'fixed',
+          inset: 0,
+          zIndex: 10060,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 14,
+          background:
+            'radial-gradient(circle at 50% 35%, rgba(16, 185, 129, 0.22), transparent 55%), linear-gradient(160deg, #041510 0%, #072219 55%, #04101c 100%)',
+          color: '#ecfdf5',
+          opacity: initialBoothReady ? 0 : 1,
+          pointerEvents: initialBoothReady ? 'none' : 'auto',
+          transition: 'opacity 0.28s ease-out',
+        }}
+      >
+        <div
+          style={{
+            width: 46,
+            height: 46,
+            borderRadius: '50%',
+            border: '3px solid rgba(52, 211, 153, 0.25)',
+            borderTopColor: '#34d399',
+            animation: 'spin 0.8s linear infinite',
+          }}
+        />
+        <div style={{ fontSize: 16, fontWeight: 800, letterSpacing: 0.3, textAlign: 'center', padding: '0 20px' }}>
+          {focusedBooth?.companyName || focusedBooth?.boothName || 'Triển Lãm Số 3D'}
+        </div>
+        <div style={{ fontSize: 12.5, color: '#a7f3d0', opacity: 0.9 }}>
+          {uiLocale === 'en'
+            ? 'Opening 3D Booth...'
+            : uiLocale === 'zh'
+              ? '正在打开 3D 展位...'
+              : 'Đang mở gian hàng 3D...'}
+        </div>
+      </div>
+      <ExpoGlobalSearchBar
+        booths={orderedBooths}
+        focusedBooth={focusedBooth}
+        cameraMode={cameraMode}
+        isMobile={isMobileViewport}
+        canGoBack={canGoBackBooth || Boolean(selectedProduct)}
+        onGoBack={handleGoBackBooth}
+        onSelectBooth={handleFocusBooth}
+        onSelectProduct={handleSelectProduct}
+      />
+      <BoothProductsBottomSheet
+        booth={focusedBooth}
+        products={focusedBoothProducts}
+        isBoothFocused={cameraMode === 'focus'}
+        isMobile={isMobileViewport}
+        hasSelectedProduct={Boolean(selectedProduct)}
+        onSelectProduct={handleSelectProduct}
+      />
+      <CotabImmersiveReelsHud
+        isCotabMobileFocus={Boolean(
+          isMobileViewport && cameraMode === 'focus' && focusedBooth?.boothId === 'v28-46a2b5-b022'
+        )}
+        immersiveMode={cotabImmersiveMode}
+        isFavorite={Boolean(focusedBooth && favoriteBoothIdSet.has(focusedBooth.boothId))}
+        onToggleImmersive={() => setCotabImmersiveMode((v) => !v)}
+        onToggleFavorite={() => {
+          if (focusedBooth) handleToggleFavoriteBooth(focusedBooth);
+        }}
+        onOpenAiChat={() => setNpcChatOpen(true)}
+        onClickMc={() => {
+          if (focusedBooth) handleClickNpc(focusedBooth);
+        }}
+      />
+      <CotabAiChatWidget
+        isBoothFocused={cameraMode === 'focus' && focusedBooth?.boothId === 'v28-46a2b5-b022'}
+        hideDock={Boolean(cotabImmersiveMode && isMobileViewport)}
+        onEnterImmersive={() => setCotabImmersiveMode(true)}
+        externalOpen={npcChatOpen && focusedBooth?.boothId === 'v28-46a2b5-b022'}
+        onExternalClose={() => setNpcChatOpen(false)}
+        zoneDBooths={(world?.booths || [])
+          .filter((b) => b.zoneCode === 'D')
+          .sort((a, b) => a.slotIndex - b.slotIndex)
+          .map((b) => ({
+            boothId: b.boothId,
+            boothName: b.boothName,
+            zoneCode: b.zoneCode,
+            slotIndex: b.slotIndex,
+            category: b.category,
+          }))}
+        similarBooths={(world?.booths || [])
+          .filter((b) => b.boothId !== 'v28-46a2b5-b022' && (b.category === 'Nông nghiệp' || b.zoneCode === 'D' || b.zoneCode === 'F'))
+          .slice(0, 6)
+          .map((b) => ({
+            boothId: b.boothId,
+            boothName: b.boothName,
+            zoneCode: b.zoneCode,
+            slotIndex: b.slotIndex,
+            category: b.category,
+          }))}
+        onReturnToMainAvenue={handleReturnToMainAvenue}
+        onCloseFocus={() => { setCameraMode('explore'); setFocusedBooth(null); setSelectedProduct(null); }}
+        onSelectBoothById={(targetId) => {
+          const found = (world?.booths || []).find((b) => b.boothId === targetId);
+          if (found) handleFocusBooth(found);
+        }}
       />
     </div>
   );

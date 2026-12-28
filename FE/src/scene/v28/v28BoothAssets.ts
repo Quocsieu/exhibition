@@ -17,6 +17,10 @@ dracoLoader.setDecoderPath(
   typeof window !== 'undefined' ? `${window.location.origin}/draco/` : '/draco/'
 );
 const loader = new GLTFLoader();
+dracoLoader.setWorkerLimit(2);
+if (typeof window !== 'undefined') {
+  try { dracoLoader.preload(); } catch { /* ignore */ }
+}
 loader.setDRACOLoader(dracoLoader);
 const prototypeCache = new Map<V28ArchetypeId, Promise<THREE.Group>>();
 const resolvedPrototypes = new Map<V28ArchetypeId, THREE.Group>();
@@ -312,13 +316,90 @@ export function loadV28CustomBoothGlb(url: string): Promise<THREE.Group> {
             mesh.receiveShadow = true;
             mesh.userData.__v28SharedAsset = true;
             const mats = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
-            const isPlinth = (mesh.name || '').toLowerCase().includes('plinth');
+            const meshNameLower = (mesh.name || '').toLowerCase();
+            // Khoanh 3: Remove front-right totem cleanly so café lounge & 11-members wall stay unobstructed
+            if (meshNameLower === 'trade_totem_panel') {
+              mesh.visible = false;
+              return;
+            }
+            if (
+              url.includes('cotab_flagship_booth') &&
+              !meshNameLower.startsWith('plinth') &&
+              mesh.geometry
+            ) {
+              mesh.updateWorldMatrix(true, false);
+              if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+              const worldBb = mesh.geometry.boundingBox
+                ? mesh.geometry.boundingBox.clone().applyMatrix4(mesh.matrixWorld)
+                : null;
+              const overlapsTotem = Boolean(
+                worldBb && worldBb.max.x > 3.1 && worldBb.max.y > 0.14 && worldBb.max.z > 2.25
+              );
+              const pos = overlapsTotem ? mesh.geometry.getAttribute('position') : null;
+              if (pos && pos.count >= 3) {
+                const vA = new THREE.Vector3();
+                const vB = new THREE.Vector3();
+                const vC = new THREE.Vector3();
+                const matW = mesh.matrixWorld;
+                const idx = mesh.geometry.getIndex();
+                const triCount = idx ? Math.floor(idx.count / 3) : Math.floor(pos.count / 3);
+                let removedAny = false;
+                const keptIndices: number[] = [];
+                for (let t = 0; t < triCount; t++) {
+                  const a = idx ? idx.getX(t * 3) : t * 3;
+                  const b = idx ? idx.getX(t * 3 + 1) : t * 3 + 1;
+                  const c = idx ? idx.getX(t * 3 + 2) : t * 3 + 2;
+                  vA.fromBufferAttribute(pos, a).applyMatrix4(matW);
+                  vB.fromBufferAttribute(pos, b).applyMatrix4(matW);
+                  vC.fromBufferAttribute(pos, c).applyMatrix4(matW);
+                  const cx = (vA.x + vB.x + vC.x) / 3;
+                  const cy = (vA.y + vB.y + vC.y) / 3;
+                  const cz = (vA.z + vB.z + vC.z) / 3;
+                  // Front-right totem sits at x in [3.1..5.3], y > 0.14, z > 2.25 (clear of walls/chairs/louvers)
+                  const inTotem = cx > 3.1 && cy > 0.14 && cz > 2.25;
+                  if (inTotem) {
+                    removedAny = true;
+                  } else {
+                    keptIndices.push(a, b, c);
+                  }
+                }
+                if (removedAny) {
+                  const geom = mesh.geometry.clone();
+                  geom.setIndex(keptIndices);
+                  geom.computeBoundingBox();
+                  geom.computeBoundingSphere();
+                  mesh.geometry = geom;
+                }
+              }
+            }
+            const isPlinth = meshNameLower.includes('plinth');
+            const isInfoPanel = meshNameLower.endsWith('_panel');
             for (const m of mats) {
               if (!m) continue;
               if (isPlinth) {
                 m.polygonOffset = true;
                 m.polygonOffsetFactor = -1;
                 m.polygonOffsetUnits = -1;
+              }
+              if (isInfoPanel && 'map' in m && m.map) {
+                const tex = m.map as THREE.Texture;
+                tex.anisotropy = 16;
+                tex.minFilter = THREE.LinearMipmapLinearFilter;
+                tex.magFilter = THREE.LinearFilter;
+                tex.colorSpace = THREE.SRGBColorSpace;
+                tex.needsUpdate = true;
+                // Render info panels crisp & glare-free so small typography stays razor-sharp at any angle
+                const std = m as THREE.MeshStandardMaterial;
+                std.toneMapped = false;
+                std.metalness = 0;
+                std.roughness = 0.96;
+                std.envMapIntensity = 0.08;
+                std.color = new THREE.Color('#d8dfd9');
+                std.emissiveMap = tex;
+                std.emissive = new THREE.Color('#ffffff');
+                std.emissiveIntensity = 0.36;
+                std.needsUpdate = true;
+                continue;
               }
               if ('metalness' in m && typeof m.metalness === 'number' && m.metalness > 0.55) {
                 m.metalness = 0.55;
@@ -453,4 +534,8 @@ export function getTextureCacheStats(): { count: number; activeRefs: number; est
     activeRefs,
     estimatedMB: Math.round((totalBytes / (1024 * 1024)) * 100) / 100,
   };
+}
+
+if (typeof window !== 'undefined') {
+  void loadV28CustomBoothGlb('/models/booths/cotab_flagship_booth.glb').catch(() => {});
 }

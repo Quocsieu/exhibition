@@ -63,7 +63,7 @@ import { Billboard } from '@react-three/drei';
 import { API_BASE_URL } from '../../config/apiConfig';
 import { globalVoiceManager, useGlobalVoiceSnapshot, type LogicalVoiceId } from '../../services/globalVoiceManager';
 import { npcWebAudioPlayer } from '../../services/npcWebAudioPlayer';
-import { useUiLocale } from '../../services/uiLocaleManager';
+import { setUiLocale, useUiLocale } from '../../services/uiLocaleManager';
 import { useTranslatedText } from '../../services/uiAutoTranslate';
 import type { Booth as LegacyBooth } from '../../types/expo';
 import type { NpcAnimationClipName } from '../../services/npcPresentationService';
@@ -126,6 +126,7 @@ export interface DynamicExhibitionSceneProps {
   world: V28ExhibitionVersionDetail;
   cameraMode: V28CameraMode;
   firstPersonMode?: boolean;
+  immersivePortraitMode?: boolean;
   focusedBooth: V28BoothPlacementView | null;
   playerTarget: { x: number; z: number } | null;
   autoWalkRequest?: { nonce: number; waypoints: RoutePoint[] } | null;
@@ -240,6 +241,144 @@ function createLowerVoicePillTexture(isSpeaking: boolean, voice: LogicalVoiceId)
 
 const HUMAN_MC_PLANE_GEOM = new THREE.PlaneGeometry(1.84, 3.28);
 const HUMAN_MC_PILL_GEOM = new THREE.PlaneGeometry(1.22, 0.31);
+const COTAB_DESK_LANG_GEOM = new THREE.PlaneGeometry(1.24, 0.20);
+
+function drawFivePointStar(ctx: CanvasRenderingContext2D, cx: number, cy: number, outerR: number, innerR: number, color: string) {
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? outerR : innerR;
+    const angle = (Math.PI / 5) * i - Math.PI / 2;
+    const x = cx + Math.cos(angle) * r;
+    const y = cy + Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawVectorFlag(ctx: CanvasRenderingContext2D, kind: 'vi' | 'en' | 'zh', x: number, y: number, w: number, h: number) {
+  ctx.save();
+  ctx.beginPath();
+  ctx.roundRect(x, y, w, h, 7);
+  ctx.clip();
+  if (kind === 'vi') {
+    ctx.fillStyle = '#da251d';
+    ctx.fillRect(x, y, w, h);
+    drawFivePointStar(ctx, x + w / 2, y + h / 2 + 1, h * 0.34, h * 0.14, '#ffde00');
+  } else if (kind === 'en') {
+    ctx.fillStyle = '#012169';
+    ctx.fillRect(x, y, w, h);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = h * 0.22;
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + w, y + h);
+    ctx.moveTo(x + w, y); ctx.lineTo(x, y + h);
+    ctx.stroke();
+    ctx.strokeStyle = '#c8102e';
+    ctx.lineWidth = h * 0.10;
+    ctx.beginPath();
+    ctx.moveTo(x, y); ctx.lineTo(x + w, y + h);
+    ctx.moveTo(x + w, y); ctx.lineTo(x, y + h);
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(x + w * 0.38, y, w * 0.24, h);
+    ctx.fillRect(x, y + h * 0.34, w, h * 0.32);
+    ctx.fillStyle = '#c8102e';
+    ctx.fillRect(x + w * 0.43, y, w * 0.14, h);
+    ctx.fillRect(x, y + h * 0.41, w, h * 0.18);
+  } else {
+    ctx.fillStyle = '#de2910';
+    ctx.fillRect(x, y, w, h);
+    drawFivePointStar(ctx, x + w * 0.24, y + h * 0.34, h * 0.22, h * 0.09, '#ffde00');
+    drawFivePointStar(ctx, x + w * 0.43, y + h * 0.17, h * 0.08, h * 0.035, '#ffde00');
+    drawFivePointStar(ctx, x + w * 0.50, y + h * 0.30, h * 0.08, h * 0.035, '#ffde00');
+    drawFivePointStar(ctx, x + w * 0.50, y + h * 0.46, h * 0.08, h * 0.035, '#ffde00');
+    drawFivePointStar(ctx, x + w * 0.43, y + h * 0.59, h * 0.08, h * 0.035, '#ffde00');
+  }
+  ctx.restore();
+}
+
+function drawVectorSpeaker(ctx: CanvasRenderingContext2D, cx: number, cy: number, muted: boolean) {
+  ctx.save();
+  ctx.fillStyle = '#ffffff';
+  ctx.strokeStyle = muted ? '#f87171' : '#34d399';
+  ctx.lineWidth = 4;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(cx - 16, cy - 7);
+  ctx.lineTo(cx - 7, cy - 7);
+  ctx.lineTo(cx + 4, cy - 16);
+  ctx.lineTo(cx + 4, cy + 16);
+  ctx.lineTo(cx - 7, cy + 7);
+  ctx.lineTo(cx - 16, cy + 7);
+  ctx.closePath();
+  ctx.fill();
+  if (muted) {
+    ctx.beginPath();
+    ctx.moveTo(cx + 10, cy - 8); ctx.lineTo(cx + 22, cy + 8);
+    ctx.moveTo(cx + 22, cy - 8); ctx.lineTo(cx + 10, cy + 8);
+    ctx.stroke();
+  } else {
+    ctx.beginPath();
+    ctx.arc(cx + 6, cy, 9, -0.7, 0.7);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(cx + 6, cy, 16, -0.7, 0.7);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const cotabDeskLangTexCache = new Map<string, THREE.CanvasTexture>();
+function getCotabDeskLangTexture(locale: string, muted: boolean): THREE.CanvasTexture {
+  const key = `v2|${locale}|${muted ? '1' : '0'}`;
+  const hit = cotabDeskLangTexCache.get(key);
+  if (hit) return hit;
+  const c = document.createElement('canvas');
+  c.width = 544;
+  c.height = 88;
+  const ctx = c.getContext('2d')!;
+  ctx.clearRect(0, 0, 544, 88);
+
+  // Sleek dark glass strip resting cleanly along the top edge of the reception desk
+  ctx.fillStyle = 'rgba(10, 18, 34, 0.90)';
+  ctx.beginPath();
+  ctx.roundRect(4, 4, 536, 80, 20);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(251, 191, 36, 0.55)';
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  const slots: Array<'vi' | 'en' | 'zh' | 'mute'> = ['vi', 'en', 'zh', 'mute'];
+  const slotW = 122;
+  const gap = 8;
+  const startX = 16;
+  slots.forEach((id, idx) => {
+    const x = startX + idx * (slotW + gap);
+    const active = id === 'mute' ? !muted : locale === id;
+    ctx.fillStyle = active ? 'rgba(16, 185, 129, 0.30)' : 'rgba(255, 255, 255, 0.06)';
+    ctx.beginPath();
+    ctx.roundRect(x, 12, slotW, 64, 14);
+    ctx.fill();
+    ctx.strokeStyle = active ? '#34d399' : 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = active ? 3 : 1.5;
+    ctx.stroke();
+
+    if (id === 'mute') {
+      drawVectorSpeaker(ctx, x + slotW / 2 - 2, 44, muted);
+    } else {
+      drawVectorFlag(ctx, id, x + 22, 20, 78, 48);
+    }
+  });
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.needsUpdate = true;
+  cotabDeskLangTexCache.set(key, tex);
+  return tex;
+}
 
 type McBgMode = 'arch' | 'transparent' | 'chroma' | 'segmented';
 
@@ -314,7 +453,7 @@ function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMater
     toneMapped: false,
     uniforms: {
       uMap: { value: initialMap },
-      uBrightness: { value: 0.39 },
+      uBrightness: { value: 0.58 },
     },
     vertexShader: `
       varying vec2 vUv;
@@ -339,7 +478,7 @@ function createMcChromaKeyMaterial(initialMap: THREE.Texture): THREE.ShaderMater
           color.g = min(color.g, rbMax + 0.015);
         }
         float luma = dot(color, vec3(0.299, 0.587, 0.114));
-        color = mix(vec3(luma), color, 1.02);
+        color = mix(vec3(luma), color, 1.08);
         color = max(color, vec3(0.0));
         color *= vec3(1.02, 0.99, 0.96) * uBrightness;
         gl_FragColor = vec4(color, alpha * tex.a);
@@ -404,16 +543,16 @@ function createFallbackMcTexture(): THREE.CanvasTexture {
   return tex;
 }
 
-const MC_VOICE_OPEN_THRESHOLD = 0.038;
-const MC_VOICE_CLOSE_THRESHOLD = 0.022;
-const MC_SILENCE_HOLD_SEC = 0.065;
-const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.04;
+const MC_VOICE_OPEN_THRESHOLD = 0.045;
+const MC_VOICE_CLOSE_THRESHOLD = 0.028;
+const MC_SILENCE_HOLD_SEC = 0.04;
+const MC_NO_WEBAUDIO_FALLBACK_SEC = 0.12;
 const MC_MOUTH_LEAD_IN_SEC = 0.36;
 const MC_TALK_RATE_MIN = 0.72;
 const MC_TALK_RATE_MAX = 1.14;
 const MC_TALK_RATE_FALLBACK = 0.92;
-const MC_IDLE_BRIGHTNESS = 0.39;
-const MC_TALKING_BRIGHTNESS = 0.34;
+const MC_IDLE_BRIGHTNESS = 0.58;
+const MC_TALKING_BRIGHTNESS = 0.58;
 
 /** Calibrated from real BE/data/v28_audio syllable peak rates (vi-north 7.74/s, en 7.64/s, vi-south 7.52/s, zh 7.15/s). */
 function getLocaleLipSpeedMult(uiLocale: string, selectedVoice?: string): number {
@@ -468,12 +607,41 @@ const HumanAiMc3D: React.FC<{
   isSpeaking: boolean;
   lookTargetLocalX?: number | null;
   tintColor?: string;
+  basePosition?: [number, number, number];
+  baseScale?: number;
+  pillPosition?: [number, number, number];
+  pillScale?: number;
+  hideBackdropShadow?: boolean;
+  showDeskLangControls?: boolean;
   onActivate: () => void;
-}> = React.memo(({ portraitUrl, talkingVideoUrl, lipSyncVideoUrl, isSpeaking, lookTargetLocalX = null, tintColor = '#ffffff', onActivate }) => {
+}> = React.memo(({
+  portraitUrl,
+  talkingVideoUrl,
+  lipSyncVideoUrl,
+  isSpeaking,
+  lookTargetLocalX = null,
+  tintColor = '#ffffff',
+  basePosition = [0, 2.44, -0.84] as [number, number, number],
+  baseScale = 1,
+  pillPosition = [-1.25, 0.44, 0.78] as [number, number, number],
+  pillScale = 1,
+  hideBackdropShadow = false,
+  showDeskLangControls = false,
+  onActivate,
+}) => {
   const voiceSnapshot = useGlobalVoiceSnapshot();
   const [uiLocale] = useUiLocale();
+  const [deskMuted, setDeskMuted] = useState(false);
+  useEffect(() => {
+    const onMuteSync = (ev: Event) => {
+      const m = Boolean((ev as CustomEvent<{ muted?: boolean }>).detail?.muted);
+      setDeskMuted(m);
+    };
+    window.addEventListener('v28-npc-mute-state', onMuteSync);
+    return () => window.removeEventListener('v28-npc-mute-state', onMuteSync);
+  }, []);
   const [portraitTex, setPortraitTex] = useState<THREE.Texture | null>(null);
-  const [mcBgMode, setMcBgMode] = useState<McBgMode>('arch');
+  const [mcBgMode, setMcBgMode] = useState<McBgMode>('chroma');
   const portraitTexRef = useRef<THREE.Texture | null>(null);
   const matRef = useRef<THREE.MeshBasicMaterial | null>(null);
   const chromaMatRef = useRef<THREE.ShaderMaterial | null>(null);
@@ -631,6 +799,10 @@ const HumanAiMc3D: React.FC<{
     () => getCachedLowerVoicePillTexture(isSpeaking, voiceSnapshot.selectedVoice),
     [isSpeaking, voiceSnapshot.selectedVoice]
   );
+  const deskLangTex = useMemo(
+    () => (showDeskLangControls ? getCotabDeskLangTexture(uiLocale, deskMuted) : null),
+    [showDeskLangControls, uiLocale, deskMuted]
+  );
   const fallbackTex = useMemo(() => createFallbackMcTexture(), []);
   const featherAlphaTex = useMemo(() => getMcFeatherAlphaTexture(), []);
 
@@ -727,16 +899,17 @@ const HumanAiMc3D: React.FC<{
       const lookAlpha = 1 - Math.exp(-4.6 * safeDelta);
       const motionAlpha = 1 - Math.exp(-6.5 * safeDelta);
       mg.rotation.y = THREE.MathUtils.lerp(mg.rotation.y, targetRotY, lookAlpha);
-      mg.position.x = THREE.MathUtils.lerp(mg.position.x, targetPosX, lookAlpha);
+      mg.position.x = THREE.MathUtils.lerp(mg.position.x, basePosition[0] + targetPosX * baseScale, lookAlpha);
 
       const targetRotX = speakingMotion ? -0.03 * ampEnergy + Math.sin(elapsed * 3.4) * 0.02 * ampEnergy : 0;
       const targetRotZ =
         sway * (speakingMotion ? 0.042 : 0.018) + microTilt * 0.03;
       const targetPosY =
-        2.44 +
+        basePosition[1] +
         (speakingMotion
           ? Math.sin(elapsed * 2.8) * 0.014 + ampEnergy * 0.03
-          : breath * 0.01);
+          : breath * 0.01) *
+          baseScale;
       mg.rotation.x = THREE.MathUtils.lerp(mg.rotation.x, targetRotX, motionAlpha);
       mg.rotation.z = THREE.MathUtils.lerp(mg.rotation.z, targetRotZ, motionAlpha);
       mg.position.y = THREE.MathUtils.lerp(mg.position.y, targetPosY, motionAlpha);
@@ -752,9 +925,9 @@ const HumanAiMc3D: React.FC<{
         matRef.current.opacity = transitionPulseRef.current;
       }
 
-      const targetScaleY = 1 + breath * (speakingMotion ? 0.022 : 0.014) + ampEnergy * 0.02;
+      const targetScaleY = baseScale * (1 + breath * (speakingMotion ? 0.022 : 0.014) + ampEnergy * 0.02);
       const nextScaleY = THREE.MathUtils.lerp(mg.scale.y, targetScaleY, motionAlpha);
-      mg.scale.set(1, nextScaleY, 1);
+      mg.scale.set(baseScale, nextScaleY, baseScale);
     }
 
     if (!matRef.current && !chromaMatRef.current) return;
@@ -768,11 +941,20 @@ const HumanAiMc3D: React.FC<{
     // Stay locked on the paused video frame once loaded so stopping/pausing NEVER shifts color or pose!
     const steadyPausedTex = videoReadyRef.current && vTex ? vTex : idleTex;
 
-    if (!isSpeaking || !vid || !vTex || !videoReadyRef.current) {
+    if (!isSpeaking || npcWebAudioPlayer.isPausedByUser() || !vid || !vTex || !videoReadyRef.current) {
+      voiceActiveRef.current = false;
+      smoothedAmpRef.current = 0;
+      silenceTimerRef.current = 0;
+      noWebAudioTimerRef.current = 0;
       if (vid && !vid.paused) {
         vid.pause();
+        try {
+          if (vid.currentTime > 0.05) vid.currentTime = 0;
+        } catch {
+          // ignore
+        }
       }
-      applyMcTexture(steadyPausedTex);
+      applyMcTexture(steadyPausedTex, false);
       return;
     }
 
@@ -856,7 +1038,18 @@ const HumanAiMc3D: React.FC<{
         applyMcTexture(steadyPausedTex, false);
       }
     } else {
-      // Fall back to talking video almost immediately when audio runs via HTMLAudioElement (EN/ZH/KO/TH)
+      // Only allow fallback cadence for non-WebAudio HTMLAudioElement playback (foreign booths without WebAudio)
+      // NEVER blindly animate lips on VI or when muted / between WebAudio clips!
+      if (uiLocale === 'vi' || audioState.muted) {
+        voiceActiveRef.current = false;
+        smoothedAmpRef.current = 0;
+        noWebAudioTimerRef.current = 0;
+        if (!vid.paused) {
+          vid.pause();
+        }
+        applyMcTexture(steadyPausedTex, false);
+        return;
+      }
       const localeLipSpeedMult = getLocaleLipSpeedMult(uiLocale, voiceSnapshot.selectedVoice);
       noWebAudioTimerRef.current += delta;
       if (noWebAudioTimerRef.current >= MC_NO_WEBAUDIO_FALLBACK_SEC) {
@@ -872,7 +1065,7 @@ const HumanAiMc3D: React.FC<{
         if (!vid.paused) {
           vid.pause();
         }
-        applyMcTexture(steadyPausedTex);
+        applyMcTexture(steadyPausedTex, false);
       }
     }
   });
@@ -901,11 +1094,12 @@ const HumanAiMc3D: React.FC<{
   }, [chromaShaderMat, fallbackTex]);
 
   return (
-    <group>
+    <group visible={Boolean(portraitTex)}>
       {/* Human AI MC Presenter behind the red-cloth table (auto cutout + breathing + look-at + backdrop shadow) */}
       <group
         ref={mcMotionGroupRef}
-        position={[0, 2.44, -0.84]}
+        position={basePosition}
+        scale={[baseScale, baseScale, baseScale]}
         onClick={(e) => {
           e.stopPropagation();
           onActivate();
@@ -920,13 +1114,15 @@ const HumanAiMc3D: React.FC<{
         }}
       >
         {/* Soft studio drop shadow cast on booth backdrop behind MC */}
-        <mesh
-          position={[0.04, -0.02, -0.10]}
-          scale={[1.18, 1.04, 1]}
-          geometry={HUMAN_MC_PLANE_GEOM}
-        >
-          <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
-        </mesh>
+        {!hideBackdropShadow && (
+          <mesh
+            position={[0.04, -0.02, -0.10]}
+            scale={[1.18, 1.04, 1]}
+            geometry={HUMAN_MC_PLANE_GEOM}
+          >
+            <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
+          </mesh>
+        )}
         <mesh key={`mc-mesh-${mcBgMode}`} position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
           {mcBgMode === 'chroma' && chromaShaderMat ? (
             <primitive object={chromaShaderMat} attach="material" />
@@ -945,9 +1141,49 @@ const HumanAiMc3D: React.FC<{
         </mesh>
       </group>
 
+      {/* Khoanh 9: Language flags (VI / EN / ZH) + Speaker mute bar mounted right on COTAB reception desk */}
+      {showDeskLangControls && deskLangTex && (
+        <group
+          position={[pillPosition[0] + 0.05, pillPosition[1] + 0.27, pillPosition[2] + 0.03]}
+          rotation={[0, 0.30, 0]}
+          scale={[pillScale, pillScale, pillScale]}
+        >
+          <mesh
+            geometry={COTAB_DESK_LANG_GEOM}
+            onClick={(e) => {
+              e.stopPropagation();
+              const ux = e.uv?.x ?? 0.5;
+              if (ux < 0.25) {
+                setUiLocale('vi');
+              } else if (ux < 0.50) {
+                setUiLocale('en');
+              } else if (ux < 0.75) {
+                setUiLocale('zh');
+              } else {
+                window.dispatchEvent(new CustomEvent('v28-toggle-npc-mute'));
+              }
+            }}
+            onPointerOver={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'pointer';
+            }}
+            onPointerOut={(e) => {
+              e.stopPropagation();
+              document.body.style.cursor = 'auto';
+            }}
+          >
+            <meshBasicMaterial map={deskLangTex} transparent side={THREE.DoubleSide} toneMapped={false} />
+          </mesh>
+        </group>
+      )}
+
       {/* Voice selector pill mounted flat on front-left OUTSIDE scaled red tablecloth (Vietnamese only) */}
       {uiLocale === 'vi' && (
-        <group position={[-1.25, 0.44, 0.78]}>
+        <group
+          position={showDeskLangControls ? [pillPosition[0] + 0.05, pillPosition[1] + 0.02, pillPosition[2] + 0.03] : pillPosition}
+          rotation={showDeskLangControls ? [0, 0.30, 0] : [0, 0, 0]}
+          scale={[pillScale, pillScale, pillScale]}
+        >
           <mesh
             geometry={HUMAN_MC_PILL_GEOM}
             onClick={(e) => {
@@ -1112,6 +1348,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
   world,
   cameraMode,
   firstPersonMode = false,
+  immersivePortraitMode = false,
   focusedBooth,
   paginatedBooth = null,
   playerTarget,
@@ -1160,6 +1397,67 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
 }) => {
   const { camera, gl, size, scene, setEvents } = useThree();
 
+  // Fast 1-2s boot: when landing directly on a focused booth, render ONLY that booth first,
+  // then hydrate the remaining 47 booths & decorative layers 900ms later once the booth is visible!
+  // Immersive Portrait Mode (Real View 1.7m eye-level 3/4 look-around)
+  const immersiveLookRef = useRef<{ panX: number; panY: number }>({ panX: -2.55, panY: 0.14 });
+  useEffect(() => {
+    if (!immersivePortraitMode) {
+      immersiveLookRef.current = { panX: -2.55, panY: 0.14 };
+      return;
+    }
+    const el = gl.domElement;
+    let drag: { lastX: number; lastY: number } | null = null;
+    const onTouchStart = (e: TouchEvent) => {
+      if (e.touches.length !== 1) {
+        drag = null;
+        return;
+      }
+      drag = { lastX: e.touches[0].clientX, lastY: e.touches[0].clientY };
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (!drag || e.touches.length !== 1) return;
+      const t = e.touches[0];
+      const dx = t.clientX - drag.lastX;
+      const dy = t.clientY - drag.lastY;
+      drag.lastX = t.clientX;
+      drag.lastY = t.clientY;
+      // Natural drag-to-look across reception desk, MC, fruit showcase & B2B lounge
+      immersiveLookRef.current.panX = THREE.MathUtils.clamp(
+        immersiveLookRef.current.panX - dx * 0.011,
+        -3.10,
+        2.85
+      );
+      immersiveLookRef.current.panY = THREE.MathUtils.clamp(
+        immersiveLookRef.current.panY + dy * 0.0045,
+        -0.35,
+        1.15
+      );
+    };
+    const onTouchEnd = () => {
+      drag = null;
+    };
+    el.addEventListener('touchstart', onTouchStart, { passive: true });
+    el.addEventListener('touchmove', onTouchMove, { passive: true });
+    el.addEventListener('touchend', onTouchEnd, { passive: true });
+    return () => {
+      el.removeEventListener('touchstart', onTouchStart);
+      el.removeEventListener('touchmove', onTouchMove);
+      el.removeEventListener('touchend', onTouchEnd);
+    };
+  }, [immersivePortraitMode, gl.domElement]);
+
+  const [sceneHydrated, setSceneHydrated] = useState<boolean>(() => !(cameraMode === 'focus' && Boolean(focusedBooth)));
+  useEffect(() => {
+    if (sceneHydrated) return;
+    if (cameraMode !== 'focus') {
+      setSceneHydrated(true);
+      return;
+    }
+    const t = window.setTimeout(() => setSceneHydrated(true), 900);
+    return () => window.clearTimeout(t);
+  }, [sceneHydrated, cameraMode]);
+
   // Task 2: Incremental non-blocking shader prewarm & NPC master preload after initial scene mount
   useEffect(() => {
     let cancelled = false;
@@ -1186,12 +1484,12 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
           }
         }).catch(() => { });
       });
-    }, 800);
+    }, 2800);
     const timer2 = window.setTimeout(() => {
       if (!cancelled && typeof renderer.compileAsync === 'function') {
         void renderer.compileAsync(scene, camera).catch(() => { });
       }
-    }, 2200);
+    }, 4500);
     return () => {
       cancelled = true;
       window.clearTimeout(timer1);
@@ -1748,8 +2046,32 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         hasInitializedCamRef.current = true;
       }
 
-      desiredCamPos.copy(focusPose.cameraPosition);
-      lookTargetVec.copy(focusPose.lookAtTarget);
+      if (immersivePortraitMode) {
+        // Eye-level 1.72m First-Person 3/4 Portrait Camera (like filming inside SIAL Paris booth!)
+        const fwdX = Math.sin(focusedBooth.rotationY);
+        const fwdZ = Math.cos(focusedBooth.rotationY);
+        const rightX = Math.cos(focusedBooth.rotationY);
+        const rightZ = -Math.sin(focusedBooth.rotationY);
+        const camDist = 6.15;
+        const camRightOffset = -1.65;
+        desiredCamPos.set(
+          focusedBooth.positionX + fwdX * camDist + rightX * camRightOffset,
+          1.72,
+          focusedBooth.positionZ + fwdZ * camDist + rightZ * camRightOffset
+        );
+        const { panX, panY } = immersiveLookRef.current;
+        const lookDepth = -0.55;
+        lookTargetVec.set(
+          focusedBooth.positionX + fwdX * lookDepth + rightX * panX,
+          1.92 + panY,
+          focusedBooth.positionZ + fwdZ * lookDepth + rightZ * panX
+        );
+        targetFov = 66;
+        camLerpSpeed = 6.5;
+      } else {
+        desiredCamPos.copy(focusPose.cameraPosition);
+        lookTargetVec.copy(focusPose.lookAtTarget);
+      }
     } else {
       lastFocusedBoothIdRef.current = null;
 
@@ -2029,29 +2351,29 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
         lowDetail={graphicsProfile.resolvedTier === 'performance'}
       />
 
-      {/* V27.5 Visual Heritage Layer: Central Avenue, Champagne Inlays, Welcome Plaza, Check-In Stage & Streamed Cluster Courtyards */}
-      <V27VisualKitLayer
-        world={world}
-        playerX={Math.round(playerPosRef.current.x / 6) * 6}
-        playerZ={Math.round(playerPosRef.current.z / 6) * 6}
-        isOverview={cameraMode === 'overview'}
-        onOpenDirectoryMap={onOpenDirectoryMap}
-      />
-
-      {/* Phase 6: Youth-Themed 3D Entrance Arch (Positioned from live welcomeAreaBounds & centralAvenueBounds; zero layout mutation) */}
-      <YouthEntranceArch3D
-        world={world}
-        leftLogoUrl="/logos/doan-tncs-hcm.png"
-        rightLogoUrl="/logos/hoi-lhtn-vn.png"
-      />
-
-      {/* Zone Overhead Banners */}
-      {world.zones.map((z) => (
-        <ZoneBanner key={z.id} zone={z} />
-      ))}
+      {/* V27.5 Visual Heritage Layer, Entrance Arch & Zone Banners (deferred 900ms during instant single-booth boot) */}
+      {sceneHydrated && (
+        <>
+          <V27VisualKitLayer
+            world={world}
+            playerX={Math.round(playerPosRef.current.x / 6) * 6}
+            playerZ={Math.round(playerPosRef.current.z / 6) * 6}
+            isOverview={cameraMode === 'overview'}
+            onOpenDirectoryMap={onOpenDirectoryMap}
+          />
+          <YouthEntranceArch3D
+            world={world}
+            leftLogoUrl="/logos/doan-tncs-hcm.png"
+            rightLogoUrl="/logos/hoi-lhtn-vn.png"
+          />
+          {world.zones.map((z) => (
+            <ZoneBanner key={z.id} zone={z} />
+          ))}
+        </>
+      )}
 
       {/* Dynamic Booths (6 V27.4 GLB Archetypes reused via shared cache; V28-AUDIT-026: omit unused npcAnimState to preserve React.memo) */}
-      {world.booths.map((booth) => {
+      {(sceneHydrated || !focusedBooth ? world.booths : world.booths.filter((b) => b.boothId === focusedBooth.boothId)).map((booth) => {
         const effectiveBooth =
           paginatedBooth && paginatedBooth.boothId === booth.boothId ? paginatedBooth : booth;
         const isBoothHighlighted = highlightedProduct?.boothId === booth.boothId;
@@ -2075,10 +2397,15 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
 
       {/* Authentic V27.5 Sales Assistant NPCs (Mounted in booth-local space ONLY for Ring 0 Near Booths — 100% V27.5 model, rig & animations!) */}
       {world.booths
-        .filter((b) => !getV28CustomBoothGlbUrl(b) && (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true))
+        .filter((b) => {
+          if (!sceneHydrated && focusedBooth && b.boothId !== focusedBooth.boothId) return false;
+          const customUrl = getV28CustomBoothGlbUrl(b);
+          const allowCustomMc = !customUrl || customUrl.includes('cotab_flagship_booth');
+          return allowCustomMc && (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true);
+        })
         .map((booth) => {
           const isThisNpcActiveBooth = activeNpcBoothId === booth.boothId;
-          const isThisNpcSpeaking = isThisNpcActiveBooth && (npcSessionState === 'SPEAKING' || npcSessionState === 'LOADING' || Boolean(isNpcSpeaking));
+          const isThisNpcSpeaking = isThisNpcActiveBooth && (npcSessionState === 'SPEAKING' || Boolean(isNpcSpeaking));
           const npcStatusLabel = (() => {
             if (!isThisNpcActiveBooth) return '🎙 Nghe tư vấn';
             if (npcSessionState === 'LOADING') return '⏳ Đang chuẩn bị...';
@@ -2099,12 +2426,33 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
             return null;
           }
 
+          const customGlbUrl = getV28CustomBoothGlbUrl(booth);
+          const isCotabCustomGlb = Boolean(customGlbUrl && customGlbUrl.includes('cotab_flagship_booth'));
           const mcAvatar = booth.liveConfig?.mcAvatarConfig;
-          const useHumanAiMc = mcAvatar?.mode !== '3d_npc';
+          const useHumanAiMc = isCotabCustomGlb || mcAvatar?.mode !== '3d_npc';
           const effectivePortraitUrl =
             mcAvatar?.portraitUrl || '/mc/mc-female-portrait.jpg';
           const effectiveTalkingUrl =
             mcAvatar?.talkingVideoUrl || '/mc/mc-female-talking.mp4';
+
+          // Position Human AI MC cleanly behind the white-and-gold reception desk in the COTAB flagship GLB booth
+          const cotabScale = isCotabCustomGlb
+            ? Math.min(
+                ((booth.footprintWidth || 8.4) + 0.6) / 12.06,
+                ((booth.footprintDepth || 6.49) - 0.1) / 8.06
+              )
+            : 1;
+          const cotabMcScale = 0.68;
+          const cotabMcBasePos: [number, number, number] | undefined = isCotabCustomGlb
+            ? [
+                -3.45 * cotabScale,
+                1.08 * cotabScale - 0.03 + (3.28 * cotabMcScale) / 2,
+                -0.32 * cotabScale,
+              ]
+            : undefined;
+          const cotabPillPos: [number, number, number] | undefined = isCotabCustomGlb
+            ? [-3.45 * cotabScale, 0.45 * cotabScale + 0.08, 1.24 * cotabScale]
+            : undefined;
 
           return (
             <group
@@ -2120,6 +2468,12 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
                   isSpeaking={isThisNpcSpeaking}
                   lookTargetLocalX={lookTargetLocalX}
                   tintColor={resolveMcEnvTint(world.environmentTheme)}
+                  basePosition={cotabMcBasePos}
+                  baseScale={isCotabCustomGlb ? cotabMcScale : undefined}
+                  pillPosition={cotabPillPos}
+                  pillScale={isCotabCustomGlb ? 0.82 : undefined}
+                  hideBackdropShadow={isCotabCustomGlb}
+                  showDeskLangControls={isCotabCustomGlb}
                   onActivate={() => {
                     if (shouldSuppressInteractionClick()) return;
                     onClickNpc?.(booth);
@@ -2160,7 +2514,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       <CharacterNavigationRing3D
         world={world}
         liveTransform={getLivePlayerTransform}
-        visible={cameraMode !== 'focus'}
+        visible={cameraMode !== 'focus' && !(typeof window !== 'undefined' && window.innerWidth < 768)}
         guidedRoute={guidedRoute}
         activeTargetBoothId={activeTargetBoothId}
         activeTargetZoneId={activeTargetZoneId}
@@ -2174,7 +2528,7 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
       {renderRoof?.({ cameraMode, isMobilePortrait })}
 
       {/* Authentic V27.5 Stylized Visitor Avatar (hidden in first-person view so camera never clips head) */}
-      {!firstPersonMode && (
+      {!firstPersonMode && !immersivePortraitMode && (
         <AvatarCharacter
           name={playerName}
           color={playerColor}
@@ -2279,6 +2633,58 @@ class WebGLFallbackBoundary extends React.Component<
   }
 }
 
+
+const MobileBottomSheetCameraLift: React.FC = () => {
+  const { camera, size } = useThree();
+  const targetRatioRef = useRef(0);
+  const currentRatioRef = useRef(0);
+  const appliedRef = useRef(false);
+
+  useEffect(() => {
+    const onSheet = (ev: Event) => {
+      const open = Boolean((ev as CustomEvent<{ open?: boolean }>).detail?.open);
+      targetRatioRef.current = open ? 0.25 : 0;
+    };
+    window.addEventListener('cotab-mobile-sheet', onSheet);
+    return () => {
+      window.removeEventListener('cotab-mobile-sheet', onSheet);
+      if ((camera as THREE.PerspectiveCamera).isPerspectiveCamera) {
+        (camera as THREE.PerspectiveCamera).clearViewOffset();
+      }
+    };
+  }, [camera]);
+
+  useFrame((_, rawDelta) => {
+    const cam = camera as THREE.PerspectiveCamera;
+    if (!cam.isPerspectiveCamera) return;
+    const delta = Math.min(Math.max(rawDelta, 0.001), 0.1);
+    const next = THREE.MathUtils.lerp(
+      currentRatioRef.current,
+      targetRatioRef.current,
+      1 - Math.exp(-10 * delta)
+    );
+    if (Math.abs(next - currentRatioRef.current) < 0.0004 && targetRatioRef.current === 0) {
+      if (appliedRef.current) {
+        currentRatioRef.current = 0;
+        cam.clearViewOffset();
+        appliedRef.current = false;
+      }
+      return;
+    }
+    currentRatioRef.current = next;
+    const offsetY = Math.round(size.height * next);
+    if (offsetY > 0) {
+      cam.setViewOffset(size.width, size.height, 0, offsetY, size.width, size.height);
+      appliedRef.current = true;
+    } else if (appliedRef.current) {
+      cam.clearViewOffset();
+      appliedRef.current = false;
+    }
+  });
+
+  return null;
+};
+
 export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = React.memo((props) => {
   const graphicsProfile = useMemo(
     () =>
@@ -2317,6 +2723,7 @@ export const DynamicExhibitionScene: React.FC<DynamicExhibitionSceneProps> = Rea
         onCreated={handleCanvasCreated}
         style={CANVAS_STYLE}
       >
+        <MobileBottomSheetCameraLift />
         <InnerDynamicScene {...props} />
       </Canvas>
     </WebGLFallbackBoundary>

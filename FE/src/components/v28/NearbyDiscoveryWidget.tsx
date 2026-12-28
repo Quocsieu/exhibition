@@ -183,6 +183,7 @@ export const NearbyDiscoveryWidget: React.FC<NearbyDiscoveryWidgetProps> = ({
   // Shows closest booth + short name + distance + Chỉ đường / Đi tới + Expand.
   // Never renders long product list while collapsed; clears joystick & camera dock.
   // =========================================================================
+  if (typeof window !== 'undefined' && window.innerWidth < 768) return null;
   if (!expanded) {
     return (
       <aside

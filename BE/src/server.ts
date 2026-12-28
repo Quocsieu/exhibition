@@ -12,6 +12,7 @@ import { CloudDbSyncManager } from './database/cloudDbSync.js';
 import { ExpoService } from './services/expoService.js';
 import { ExpoController, type DataMutationCallback } from './controllers/expoController.js';
 import { createApiRoutes } from './routes/apiRoutes.js';
+import { createCotabAiChatRoutes } from './routes/cotabAiChatRoutes.js';
 import { createV28ApiRoutes } from './routes/v28Routes.js';
 import { V28ExhibitionService } from './services/v28/exhibitionService.js';
 import { V28VisitorJourneyService } from './services/v28/visitorJourneyService.js';
@@ -167,6 +168,7 @@ export function createApp(
 
   if (v28Db) {
     app.locals.v28Db = v28Db;
+    app.use('/api/cotab-ai-chat', createCotabAiChatRoutes(v28Db));
     const v28ExhibitionService = new V28ExhibitionService(v28Db);
     app.locals.v28ExhibitionService = v28ExhibitionService;
     const v28VisitorJourneyService = new V28VisitorJourneyService(

@@ -57,6 +57,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
   const [dragOffsetY, setDragOffsetY] = useState<number>(0);
   const [uiLocale, t] = useUiLocale();
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'copied' | 'error'>('idle');
+  const [chatMenuOpen, setChatMenuOpen] = useState<boolean>(false);
   const [orderModalOpen, setOrderModalOpen] = useState(false);
   const translatedProductName = useTranslatedText(product.name, uiLocale);
   const translatedCompanyName = useTranslatedText(booth.companyName, uiLocale);
@@ -427,21 +428,26 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
               <button
                 type="button"
                 data-testid="v28-product-buy-now"
-                onClick={() => setOrderModalOpen(true)}
+                onClick={() => {
+                  setChatMenuOpen(false);
+                  setOrderModalOpen(true);
+                }}
                 style={{
-                  flex: 1.1,
+                  flex: 1,
                   minHeight: 44,
+                  padding: '0 16px',
                   borderRadius: 12,
                   border: 'none',
                   background: 'linear-gradient(135deg, #f97316, #ea580c)',
                   color: '#fff',
                   fontWeight: 800,
-                  fontSize: 13.5,
+                  fontSize: 14.5,
+                  whiteSpace: 'nowrap',
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 5,
+                  gap: 6,
                 }}
               >
                 🛒 {t.buyNow}
@@ -470,132 +476,167 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
                   }
                   window.setTimeout(() => setShareFeedback('idle'), 2000);
                 }}
+                title={t.share}
+                aria-label={t.share}
                 style={{
+                  width: 46,
                   minHeight: 44,
-                  padding: '0 12px',
+                  padding: 0,
                   borderRadius: 12,
                   border: shareFeedback === 'copied' ? '1px solid #16a34a' : '1px solid #cbd5e1',
                   background: shareFeedback === 'copied' ? '#dcfce7' : '#ffffff',
                   color: shareFeedback === 'copied' ? '#166534' : '#0f172a',
-                  fontWeight: 700,
-                  fontSize: 13,
+                  fontWeight: 800,
+                  fontSize: 18,
                   cursor: 'pointer',
                   display: 'inline-flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  gap: 4,
-                  whiteSpace: 'nowrap',
+                  flexShrink: 0,
                 }}
               >
-                {shareFeedback === 'copied' ? `✓ ${t.shared}` : shareFeedback === 'error' ? t.shareFailed : `🔗 ${t.share}`}
+                {shareFeedback === 'copied' ? '✓' : '🔗'}
               </button>
             </>
           );
         })()}
-        {onOpenChat ? (
+        <div style={{ position: 'relative', flexShrink: 0 }}>
           <button
             type="button"
-            data-testid="v28-product-open-chat"
-            onClick={onOpenChat}
+            data-testid="v28-product-chat-menu-toggle"
+            aria-label="Chat"
+            title="Chat"
+            onClick={() => setChatMenuOpen((v) => !v)}
             style={{
-              flex: 1,
+              width: 48,
               minHeight: 44,
+              padding: 0,
               borderRadius: 12,
               border: 'none',
-              background: '#0284c7',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 14,
+              background: 'linear-gradient(135deg, #0284c7, #0068ff)',
+              color: '#ffffff',
+              fontSize: 20,
               cursor: 'pointer',
               display: 'inline-flex',
               alignItems: 'center',
               justifyContent: 'center',
-              gap: 6,
+              boxShadow: '0 4px 12px rgba(2, 132, 199, 0.35)',
             }}
           >
-            💬 {t.chatAi}
+            💬
           </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => {
-              onClose();
-              onOpenNpc?.();
-            }}
-            style={{
-              flex: 1,
-              minHeight: 44,
-              borderRadius: 12,
-              border: 'none',
-              background: '#0284c7',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 14,
-              cursor: 'pointer',
-              display: 'inline-flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 6,
-            }}
-          >
-            💬 {t.chatAi}
-          </button>
-        )}
 
-        {(() => {
-          const zaloChatUrl = buildZaloChatUrl(booth.contactPhone);
-          return zaloChatUrl ? (
-            <a
-              href={zaloChatUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              data-testid="v28-product-zalo-chat"
-              aria-label={`Chat Zalo với ${booth.companyName} (${booth.contactPhone})`}
+          {chatMenuOpen && (
+            <div
+              role="menu"
               style={{
-                flex: 1,
-                minHeight: 44,
-                borderRadius: 12,
-                border: '1px solid #0068ff',
-                background: '#0068ff',
-                color: '#ffffff',
-                fontWeight: 700,
-                fontSize: 14,
-                textDecoration: 'none',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                gap: 6,
-              }}
-            >
-              💬 {t.chatZalo}
-            </a>
-          ) : (
-            <button
-              type="button"
-              data-testid="v28-product-zalo-chat"
-              aria-disabled="true"
-              onClick={(e) => e.preventDefault()}
-              title="Doanh nghiệp chưa cập nhật số điện thoại Zalo"
-              style={{
-                flex: 1,
-                minHeight: 44,
-                borderRadius: 12,
+                position: 'absolute',
+                right: 0,
+                bottom: 'calc(100% + 8px)',
+                minWidth: 168,
+                padding: 8,
+                borderRadius: 14,
+                background: '#ffffff',
                 border: '1px solid #cbd5e1',
-                background: '#f1f5f9',
-                color: '#64748b',
-                fontWeight: 700,
-                fontSize: 13.5,
-                cursor: 'not-allowed',
-                display: 'inline-flex',
-                alignItems: 'center',
-                justifyContent: 'center',
+                boxShadow: '0 14px 36px rgba(15, 23, 42, 0.28)',
+                display: 'flex',
+                flexDirection: 'column',
                 gap: 6,
+                zIndex: 40,
               }}
             >
-              💬 {t.chatZalo}
-            </button>
-          );
-        })()}
+              <button
+                type="button"
+                data-testid="v28-product-open-chat"
+                onClick={() => {
+                  setChatMenuOpen(false);
+                  if (onOpenChat) {
+                    onOpenChat();
+                  } else {
+                    onClose();
+                    onOpenNpc?.();
+                  }
+                }}
+                style={{
+                  minHeight: 40,
+                  padding: '0 12px',
+                  borderRadius: 10,
+                  border: 'none',
+                  background: '#0284c7',
+                  color: '#ffffff',
+                  fontWeight: 700,
+                  fontSize: 13.5,
+                  whiteSpace: 'nowrap',
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 8,
+                }}
+              >
+                <span>🤖</span>
+                <span>{t.chatAi}</span>
+              </button>
+
+              {(() => {
+                const zaloChatUrl = buildZaloChatUrl(booth.contactPhone);
+                return zaloChatUrl ? (
+                  <a
+                    href={zaloChatUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="v28-product-zalo-chat"
+                    aria-label={`Chat Zalo với ${booth.companyName} (${booth.contactPhone})`}
+                    onClick={() => setChatMenuOpen(false)}
+                    style={{
+                      minHeight: 40,
+                      padding: '0 12px',
+                      borderRadius: 10,
+                      border: '1px solid #0068ff',
+                      background: '#0068ff',
+                      color: '#ffffff',
+                      fontWeight: 700,
+                      fontSize: 13.5,
+                      whiteSpace: 'nowrap',
+                      textDecoration: 'none',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <span>💬</span>
+                    <span>{t.chatZalo}</span>
+                  </a>
+                ) : (
+                  <button
+                    type="button"
+                    data-testid="v28-product-zalo-chat"
+                    aria-disabled="true"
+                    onClick={(e) => e.preventDefault()}
+                    title="Doanh nghiệp chưa cập nhật số điện thoại Zalo"
+                    style={{
+                      minHeight: 40,
+                      padding: '0 12px',
+                      borderRadius: 10,
+                      border: '1px solid #cbd5e1',
+                      background: '#f1f5f9',
+                      color: '#64748b',
+                      fontWeight: 700,
+                      fontSize: 13.5,
+                      whiteSpace: 'nowrap',
+                      cursor: 'not-allowed',
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 8,
+                    }}
+                  >
+                    <span>💬</span>
+                    <span>{t.chatZalo}</span>
+                  </button>
+                );
+              })()}
+            </div>
+          )}
+        </div>
       </div>
       {orderModalOpen && (
         <QuickOrderModal booth={booth} product={product} onClose={() => setOrderModalOpen(false)} />

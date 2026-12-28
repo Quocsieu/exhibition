@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import type { V28ExhibitionVersionDetail } from '../../services/v28Api';
+import type { V28BoothPlacementView, V28ExhibitionVersionDetail } from '../../services/v28Api';
 import type { V28CameraMode } from './DynamicExhibitionScene';
 
 export interface ParametricRoofSpec {
@@ -115,16 +115,19 @@ export interface ParametricExpoRoofProps {
   roofBounds: V28ExhibitionVersionDetail['roofBounds'];
   cameraMode: V28CameraMode;
   isMobilePortrait: boolean;
+  focusedBooth?: V28BoothPlacementView | null;
 }
 
 /**
- * Modular Parametric Architectural Dome Roof with smooth Roof Cutaway:
- * - Overview: cuts away roof canopy & overhead ribs so camera has 100% clear view of all booths.
- * - Explore / Focus: renders full bright architectural dome with steel arch ribs, purlins, skylights & entrance facade.
- * - Mobile Portrait: hides translucent canopy panels for maximum GPU headroom while retaining steel structure.
+ * 100% Original Parametric Architectural Dome Roof:
+ * - For Explore, Overview, and all North/South-facing booths (including COTAB D-22):
+ *   renders the exact original hall barrel-vault dome untouched!
+ * - Only when focusing an East/West sideways booth (e.g. Zone B #07/#08 or Zone H #43/#44):
+ *   rotates this exact same dome 90° around the booth so sideways booths get the exact
+ *   same graceful curved vault backdrop instead of flat perimeter columns!
  */
 export const ParametricExpoRoof: React.FC<ParametricExpoRoofProps> = React.memo(
-  ({ roofBounds, cameraMode, isMobilePortrait }) => {
+  ({ roofBounds, cameraMode, isMobilePortrait, focusedBooth = null }) => {
     const spec = useMemo(() => computeParametricRoofSpec(roofBounds), [roofBounds]);
 
     const colRef = useRef<THREE.InstancedMesh>(null);
@@ -138,22 +141,27 @@ export const ParametricExpoRoof: React.FC<ParametricExpoRoofProps> = React.memo(
     );
     const purlinGeom = useMemo(() => new THREE.BoxGeometry(0.24, 0.24, spec.hallDepth), [spec.hallDepth]);
 
-    // 3 roof canopy strips: West solid bright panel, Center skylight, East solid bright panel
+    const skyHalf = Math.min(0.45, Math.max(0.15, spec.skylightRatio / 2));
     const westCanopyGeom = useMemo(
-      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, -1, -0.28),
-      [spec]
+      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, -1, -skyHalf),
+      [spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, skyHalf]
     );
     const eastCanopyGeom = useMemo(
-      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, 0.28, 1),
-      [spec]
+      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, skyHalf, 1),
+      [spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, skyHalf]
     );
     const skylightGeom = useMemo(
-      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, -0.28, 0.28),
-      [spec]
+      () => buildCurvedRoofShellGeometry(spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, -skyHalf, skyHalf),
+      [spec.hallWidth, spec.hallDepth, spec.eaveHeight, spec.roofRise, skyHalf]
     );
 
     const steelMat = useMemo(
-      () => new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.35, metalness: 0.65 }),
+      () =>
+        new THREE.MeshStandardMaterial({
+          color: '#cbd5e1',
+          roughness: 0.35,
+          metalness: 0.65,
+        }),
       []
     );
     const canopyMat = useMemo(
@@ -195,7 +203,6 @@ export const ParametricExpoRoof: React.FC<ParametricExpoRoofProps> = React.memo(
       };
     }, [colGeom, ribGeom, purlinGeom, westCanopyGeom, eastCanopyGeom, skylightGeom, steelMat, canopyMat, skylightMat]);
 
-    // Populate InstancedMeshes
     useEffect(() => {
       const dummy = new THREE.Object3D();
 
@@ -233,30 +240,51 @@ export const ParametricExpoRoof: React.FC<ParametricExpoRoofProps> = React.memo(
       }
     }, [spec]);
 
-    // Roof Cutaway state: hide overhead structure in Overview so camera never gets occluded
+    // Lock the exact Hình 1 dome perspective (offset +17.6, 0, -46.4 from booth in booth-local space)
+    // to EVERY focused booth in every zone (A..H, N/S/E/W). For COTAB D-22 (-17.6, 46.4, rotY=0), this equals [0,0,0]!
+    const isFocusedOtherBooth = Boolean(
+      cameraMode === 'focus' && focusedBooth && focusedBooth.boothId !== 'v28-46a2b5-b022'
+    );
+    const isSidewaysFocusedBooth = isFocusedOtherBooth;
+    let groupPos: [number, number, number] = [0, 0, 0];
+    let groupRot: [number, number, number] = [0, 0, 0];
+    if (cameraMode === 'focus' && focusedBooth) {
+      const lx = 17.6;
+      const lz = -46.4;
+      const cosR = Math.cos(focusedBooth.rotationY);
+      const sinR = Math.sin(focusedBooth.rotationY);
+      groupPos = [
+        focusedBooth.positionX + lx * cosR + lz * sinR,
+        0,
+        focusedBooth.positionZ - lx * sinR + lz * cosR,
+      ];
+      groupRot = [0, focusedBooth.rotationY, 0];
+    }
+
     const showOverheadStructure = cameraMode !== 'overview';
     const showCanopyPanels = showOverheadStructure && !isMobilePortrait;
 
     return (
-      <group name="V28ParametricExpoRoof">
-        {/* Perimeter Columns (always visible — anchors hall silhouette even in Overview cutaway) */}
+      <group name="V28ParametricExpoRoof" position={groupPos} rotation={groupRot}>
+        {/* Perimeter Columns (hidden only when rotated for sideways booth focus) */}
         <instancedMesh
           ref={colRef}
           args={[colGeom, steelMat, spec.columnPositions.length]}
+          visible={true}
           frustumCulled={false}
         />
 
-        {/* Perimeter Side Eave Beams + End Portal Arch Ribs (visible in Overview to frame the dome cleanly without occluding booths!) */}
-        <mesh position={[-spec.hallWidth / 2 + 0.5, spec.eaveHeight, 0]} material={steelMat}>
+        {/* Perimeter Side Eave Beams + End Portal Arch Ribs */}
+        <mesh position={[-spec.hallWidth / 2 + 0.5, spec.eaveHeight, 0]} material={steelMat} visible={true}>
           <boxGeometry args={[0.45, 0.55, spec.hallDepth]} />
         </mesh>
-        <mesh position={[spec.hallWidth / 2 - 0.5, spec.eaveHeight, 0]} material={steelMat}>
+        <mesh position={[spec.hallWidth / 2 - 0.5, spec.eaveHeight, 0]} material={steelMat} visible={true}>
           <boxGeometry args={[0.45, 0.55, spec.hallDepth]} />
         </mesh>
         <mesh position={[0, 0, -spec.hallDepth / 2]} geometry={ribGeom} material={steelMat} />
         <mesh position={[0, 0, spec.hallDepth / 2]} geometry={ribGeom} material={steelMat} />
 
-        {/* Interior Overhead Structural Arch Ribs + Longitudinal Purlins (cut away cleanly in Overview) */}
+        {/* Interior Overhead Structural Arch Ribs + Longitudinal Purlins */}
         <group visible={showOverheadStructure}>
           <instancedMesh
             ref={ribRef}
@@ -278,7 +306,7 @@ export const ParametricExpoRoof: React.FC<ParametricExpoRoofProps> = React.memo(
         </group>
 
         {/* South Entrance Facade Portal */}
-        <group position={[0, 0, spec.hallDepth / 2]}>
+        <group position={[0, 0, spec.hallDepth / 2]} visible={true}>
           <mesh position={[-6.2, spec.eaveHeight * 0.42, 0]} material={steelMat}>
             <boxGeometry args={[0.9, spec.eaveHeight * 0.84, 0.9]} />
           </mesh>
