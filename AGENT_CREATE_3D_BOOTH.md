@@ -22,41 +22,36 @@ Mọi gian hàng 3D do Agent tạo ra **BẮT BUỘC** thỏa mãn tuyệt đố
   - Toàn bộ thông tin chữ chi tiết (mô tả doanh nghiệp, Zalo, Website, danh sách sản phẩm, báo giá) đã do **UI/HUD & Modal HTML của Triển lãm V28** đảm nhiệm.
 
 ### 1.2. BẮT BUỘC CÓ KHÔNG GIAN CHO CÔ NHÂN VIÊN TƯ VẤN (CONSULTANT / AI MC BAY)
-- **Lý do từ thực tế COTAB:** COTAB đặt đảo tròn trưng bày ngay tâm `(0, 0, 0)` chiếm trọn vị trí của cô nhân viên tư vấn AI (`HumanAiMc3D` / `SalesAssistantNpc`), khiến khi đưa vào gian `#22` phải ẩn mất cô tư vấn viên.
-- **Yêu cầu bắt buộc về hình học cho Cô Nhân Viên Tư Vấn:**
-  - Phải chừa **Khoang Tư Vấn (Consultant Bay)** thông thoáng tuyệt đối, không bị cột, vòm thấp, đèn thả hay tủ kính che khuất từ hướng khách đi tới (`+Z`).
-  - **Tọa độ gốc mặc định của V28** (trong hệ tọa độ local của gian hàng, đáy sàn `Y = 0`, mặt tiền hướng `+Z`):
-    - **MC AI người thật (`HumanAiMc3D`):** tâm mặt phẳng tại **`[0.0, 2.44, -0.84]`**, kích thước khung `1.84 m (Rộng) × 3.28 m (Cao)` (xem `FE/src/scene/v28/DynamicExhibitionScene.tsx`).
-    - **NPC Tư vấn 3D (`SalesAssistantNpc`):** chân đứng tại **`[0.0, 0.08, -0.82]`**, quay mặt `+Z` (`rotationY = 0`), chiều cao nhân vật `~1.72 m` (xem `FE/src/services/npcPresentationService.ts`).
-    - **Nút chọn giọng nói (`🎙 Nghe tư vấn · Miền Bắc | Miền Nam`):** tại **`[-1.25, 0.44, +0.78]`** (kích thước `1.22 m × 0.31 m`) — không để chậu cây hay cột nhô ra che vùng này.
-  - **Vùng cấm vật cản bắt buộc (Clearance Envelope) quanh vị trí MC (`mcAnchor`):**
-    - Ngang: **`X ∈ [mcX - 1.15 m, mcX + 1.15 m]`** (khoang mở rộng tối thiểu **`2.30 m`**).
-    - Sâu chỗ đứng: **`Z ∈ [mcZ - 0.60 m, mcZ + 0.50 m]`** (mặc định `Z ∈ [-1.45 m, -0.35 m]`), sàn phẳng sạch.
-    - Chiều cao thông thủy (Headroom): tối thiểu **`Y >= 3.30 m`** (không vòm, thanh xà hay đèn thả rủ xuống thấp hơn `3.30 m` phía trước hoặc ngay trên đầu MC).
-  - **Quầy tư vấn phía trước cô nhân viên (Khuyến nghị):**
-    - Đặt trước mặt MC tại **`Z ∈ [-0.30 m, +0.45 m]`**, cao độ mặt quầy **tối đa `0.85 m – 0.92 m`** (ngang thắt lưng để lộ trọn phần thân trên, cử chỉ tay và khuôn mặt cô tư vấn).
-    - Mặt quầy ngay trước mặt MC (`X ∈ [-0.75, +0.75]`) **PHẢI ĐỂ TRỐNG** — không đặt sản phẩm cao, hoa cao, hay tượng che mặt MC.
-  - **Phông nền sạch phía sau MC (`Z ≈ -2.0 m .. -2.7 m`):**
-    - Dựng vách kiến trúc phẳng/lam gỗ/đá mịn có **độ tương phản dịu và màu đồng nhất** (tránh họa tiết lốm đốm rối mắt và **không có chữ**), giúp lớp tách nền video AI MC (MediaPipe cutout / chroma-key) sắc nét, không bị lẫn viền tóc/vai.
+- **Lý do từ thực tế COTAB:** COTAB đặt đảo tròn kín ngay tâm mà không chừa khoang riêng nào cho cô nhân viên tư vấn AI (`HumanAiMc3D` / `SalesAssistantNpc`), khiến khi đưa vào gian `#22` phải ẩn mất cô tư vấn viên.
+- **QUY TẮC VỊ TRÍ LINH HOẠT (RẤT QUAN TRỌNG):**
+  - **KHÔNG bắt buộc phải đặt cô nhân viên ở chính giữa gian hàng!** Agent được **tự do sáng tạo bố cục**: đặt cô nhân viên ở **cánh trái** (quầy lễ tân), **cánh phải** (bàn tư vấn), **góc chéo hướng ra lối đi**, hoặc **ở giữa** — miễn là **CÓ một khoang riêng rõ ràng, dễ nhìn thấy từ lối đi chính (`+Z`)** và **xuất kèm tọa độ chính xác (`mcLocalOffset`, `mcRotationY`, `voicePillOffset`)** để hệ thống V28 gắn cô nhân viên vào đúng vị trí đó.
+  - *(Ghi chú tham chiếu mặc định của V28 nếu không truyền tọa độ riêng: `HumanAiMc3D` đứng tại `[0, 2.44, -0.84]`, `SalesAssistantNpc` tại `[0, 0.08, -0.82]`, nút chọn giọng tại `[-1.25, 0.44, +0.78]`. Với gian hàng custom, hệ thống sẽ dịch chuyển theo tọa độ Agent khai báo trong `V28CustomBoothSpec`.)*
+- **Điều kiện thông thoáng quanh vị trí đặt cô nhân viên (`mcAnchor`):**
+  - **Vùng cấm vật cản (Clearance Envelope) quanh vị trí bạn chọn:**
+    - Ngang: rộng tối thiểu **`1.80 m – 2.30 m`** không cột/vách che ngang mặt từ hướng khách nhìn vào.
+    - Sâu chỗ đứng: khoảng trống tối thiểu **`0.90 m – 1.10 m`** sàn phẳng sạch (cho `HumanAiMc3D` rộng `1.84 m` hoặc `SalesAssistantNpc` 3D cao `~1.72 m`).
+    - Chiều cao thông thủy (Headroom): tối thiểu **`3.20 m – 3.30 m`** (không vòm thấp, thanh xà hay đèn thả rủ xuống cắt ngang đầu/mặt MC).
+  - **Quầy tư vấn phía trước cô nhân viên (nếu có quầy):**
+    - Cao độ mặt quầy **tối đa `0.85 m – 0.92 m`** (ngang thắt lưng để lộ trọn thân trên, cử chỉ tay và khuôn mặt cô tư vấn).
+    - Khoảng mặt quầy ngay trước mặt cô nhân viên (`rộng ~1.30 m`) **phải để trống** — không đặt cây cao, tượng hay sản phẩm che mặt.
+    - Chừa 1 mảng mặt trước quầy/sàn sạch rộng `1.25 m × 0.35 m` để đặt nút chọn giọng nói (`🎙 Nghe tư vấn · Miền Bắc | Miền Nam`).
+  - **Phông nền sạch phía sau cô nhân viên:**
+    - Mảng tường/vách kiến trúc phía sau lưng cô tư vấn nên có màu dịu, tương phản đồng nhất (**không bảng chữ, không họa tiết rối**) để lớp tách nền video AI MC (MediaPipe cutout / chroma-key) luôn sắc nét.
 
-### 1.3. BẮT BUỘC CÓ CHỖ ĐỂ ĐẶT SẢN PHẨM (6 VỊ TRÍ PRODUCT DISPLAY SLOTS)
-- **Lý do từ thực tế COTAB:** COTAB chỉ dựng 4 tủ kính đóng kín có mô hình trái cây cố định bên trong, không có mặt phẳng mở để hệ thống `ProductDisplaySlot` của V28 đặt tự động 6 sản phẩm từ cơ sở dữ liệu (hiển thị ảnh sản phẩm, giá, bấm xem chi tiết/đặt hàng, phát sáng khi MC thuyết minh tới sản phẩm đó).
-- **Yêu cầu bắt buộc cho Khu Đặt Sản Phẩm:**
-  - Phải thiết kế **tối thiểu 6 vị trí đặt sản phẩm (`slot_01` .. `slot_06`)** là các **mặt phẳng ngang, mở phía trên (không đóng hộp kính đậy kín)** trên quầy trưng bày, bục podium, hoặc kệ mở.
-  - **Kích thước chiếm chỗ thực tế của mỗi `ProductDisplaySlot` (V28):**
-    - Dạng `tabletopOnly` (ảnh cắt nền + thẻ giá): rộng `~0.68 m`, sâu `~0.35 m`, cao `~0.95 m`.
-    - Dạng `architectural stand` (khung trưng bày 3D có đế + viền LED): rộng `~0.85 m`, sâu `~0.38 m`, cao `~1.05 m – 1.20 m` (ở `scale = 0.65 – 0.72`).
-  - **Thông số hình học bắt buộc cho từng mặt đặt sản phẩm:**
-    - **Cao độ mặt đặt (`surfaceY`):**
-      - Hàng trước / Quầy / Bục podium: **`Y = 0.80 m – 1.05 m`** (tính từ đáy sàn `Y = 0`).
-      - Hàng kệ bậc 2 / Kệ tường bên (nếu có): **`Y = 1.28 m – 1.75 m`**.
-    - **Khoảng trống trên đầu (`maxHeadroomM`):** tối thiểu **`1.15 m`** tính từ mặt đặt sản phẩm lên tới trần/kệ trên (để khung sản phẩm và nhãn highlight của MC không đâm xuyên mái/kệ).
-    - **Khoảng cách tâm giữa 2 sản phẩm cạnh nhau:** tối thiểu **`0.78 m – 0.90 m`** (tránh chồng thẻ giá hoặc đụng mép khi hover phóng to `1.05×`).
-    - **Độ sâu mặt bàn/bục:** tối thiểu **`0.45 m – 0.65 m`** để đế khung sản phẩm (`0.38 m`) nằm gọn 100%, không bị thò lơ lửng ra ngoài mép.
-    - **Góc quay (`rotationY`):** xoay nhẹ hướng về tâm lối đi phía trước (`+0.05 .. +0.30 rad` cho cánh trái; `-0.05 .. -0.30 rad` cho cánh phải).
-  - **Không che chắn lẫn nhau & không che MC:**
-    - Hàng sau (nếu có) phải cao hơn hàng trước ít nhất **`+0.40 m`** và lệch trục `X` (so le) so với hàng trước.
-    - Toàn bộ 6 slot đặt ở **Cánh Trái (`X ∈ [-3.50, -0.95]`)** và **Cánh Phải (`X ∈ [+0.95, +3.50]`)**, nhường trọn khoảng giữa **`X ∈ [-0.90, +0.90]`** cho Cô Nhân Viên Tư Vấn!
+### 1.3. BẮT BUỘC CÓ CHỖ ĐỂ ĐẶT SẢN PHẨM (PRODUCT DISPLAY ZONES)
+- **Lý do từ thực tế COTAB:** COTAB chỉ dựng 4 tủ kính đóng kín có mô hình cố định bên trong, không có bề mặt mở để hệ thống `ProductDisplaySlot` của V28 tự động bày sản phẩm từ database (ảnh, giá, bấm xem chi tiết/đặt hàng, highlight khi MC thuyết minh).
+- **QUY TẮC BỐ TRÍ LINH HOẠT (RẤT QUAN TRỌNG):**
+  - **KHÔNG bắt buộc phải chia cứng đối xứng 2 cánh trái/phải hay cố định tọa độ nào cả!** Agent hoàn toàn **tự do bố trí theo kiến trúc riêng của từng gian hàng**: đảo trung tâm, quầy chữ L/U, cụm bục podium lệch bậc, kệ tường mở, bàn trưng bày nghệ thuật, hoặc phối hợp nhiều cao độ — **miễn là CÓ đủ 6 chỗ đặt sản phẩm (`slot_01` .. `slot_06`)** rõ ràng, không che cô nhân viên tư vấn, và **xuất kèm bảng tọa độ đo thực tế từ file GLB** vào `V28CustomBoothSpec.productSlots`.
+- **Điều kiện kỹ thuật cho từng vị trí đặt sản phẩm:**
+  - **Bề mặt đặt:** Mặt phẳng ngang, **mở phía trên (không đóng hộp kính đậy kín)**, độ sâu mặt bàn/bục tối thiểu **`0.45 m – 0.60 m`** để đế khung sản phẩm (`0.38 m`) ngồi gọn không bị lơ lửng mép.
+  - **Kích thước thực tế mỗi `ProductDisplaySlot` (V28):**
+    - Dạng `tabletop` (ảnh cắt nền + thẻ giá): rộng `~0.68 m`, sâu `~0.35 m`, cao `~0.95 m`.
+    - Dạng `stand` (khung trưng bày 3D có đế + viền LED): rộng `~0.85 m`, sâu `~0.38 m`, cao `~1.05 m – 1.20 m` (ở `scale = 0.65 – 0.72`).
+  - **Cao độ & khoảng thoáng an toàn:**
+    - Cao độ mặt đặt (`surfaceY`): thường từ **`0.60 m – 1.15 m`** (quầy/bục) hoặc **`1.30 m – 1.85 m`** (kệ tường mở).
+    - Khoảng trống trên đầu (`maxHeadroomM`): tối thiểu **`1.15 m`** tính từ mặt đặt lên tới trần/kệ trên.
+    - Khoảng cách tâm giữa 2 sản phẩm cạnh nhau: tối thiểu **`0.78 m`** để không đụng mép hay chồng thẻ giá.
+    - Xoay góc `rotationY` hướng về phía khách đứng xem tại lối đi (`+Z`). Hàng sau (nếu có) nên cao hơn hàng trước `>= 0.40 m` hoặc đặt lệch vị trí để không bị che khuất.
 
 ### 1.4. KÍCH THƯỚC CHUẨN 1:1 & CHẤT LƯỢNG KỸ THUẬT WEBGL
 - **Thiết kế ĐÚNG TỶ LỆ 1:1 với ô gian hàng V28:**
@@ -80,7 +75,9 @@ Mọi gian hàng 3D do Agent tạo ra **BẮT BUỘC** thỏa mãn tuyệt đố
 | Cao (từ sàn) | `z_bob` (`0.00 .. +3.90`) | `Y_glb = z_bob` | `Y = 0`: Mặt sàn sảnh triển lãm |
 | Trước ↔ Sau | `y_bob` (`-3.00 .. +3.00`) | `Z_glb = -y_bob` | **`+Z` (`-y_bob`): Mặt tiền hướng khách** · **`-Z` (`+y_bob`): Tường sau** |
 
-### 2.2. Sơ đồ mặt bằng chuẩn (Nhìn từ trên xuống — Tọa độ GLB / Three.js)
+### 2.2. Ví dụ minh họa mặt bằng (CHỈ ĐỂ THAM KHẢO — KHÔNG BẮT BUỘC CỐ ĐỊNH VỊ TRÍ)
+
+> **Lưu ý:** Sơ đồ và bảng tọa độ dưới đây chỉ là **1 phương án bố trí gợi ý** (MC ở giữa, sản phẩm 2 bên). Agent **hoàn toàn có thể đặt cô nhân viên tư vấn ở góc trái/phải và đặt đảo sản phẩm ở giữa hoặc dạng chữ L/bất đối xứng** tùy theo đặc thù từng thương hiệu — chỉ cần **đảm bảo CÓ cả 2 khu chức năng này** và xuất đúng tọa độ thực tế trong `V28CustomBoothSpec`.
 
 ```text
                        TƯỜNG SAU (Z = -2.80m · Vách kiến trúc sạch, KHÔNG BẢNG CHỮ)
@@ -191,8 +188,12 @@ export interface V28CustomBoothSpec {
   scaleMode: 'native_1to1' | 'fit_footprint';
   /** Bật/tắt Cô Nhân Viên Tư Vấn AI (BẮT BUỘC true cho mọi gian hàng mới) */
   enableConsultantNpc: boolean;
-  /** Tọa độ cục bộ [x, y, z] cho HumanAiMc3D / SalesAssistantNpc (mặc định [0, 0, -0.84]) */
+  /** Tọa độ cục bộ [x, y, z] tự chọn nơi đặt cô nhân viên trong gian hàng (linh hoạt trái/giữa/phải) */
   mcLocalOffset?: readonly [number, number, number];
+  /** Góc xoay Y (rad) để cô nhân viên quay mặt về phía lối đi/khách tham quan (mặc định 0 = hướng +Z) */
+  mcRotationY?: number;
+  /** Tọa độ cục bộ [x, y, z] cho nút chọn giọng nói (mặc định tự đặt gần phía trước quầy MC) */
+  voicePillOffset?: readonly [number, number, number];
   /** Bật/tắt 6 vị trí đặt sản phẩm (BẮT BUỘC true cho mọi gian hàng mới) */
   enableProductSlots: boolean;
   /** 'tabletop' = ảnh cắt nền + giá đặt lên bàn; 'stand' = khung trưng bày 3D có đế */
@@ -277,8 +278,8 @@ bob render -q --set view_id=0 --out dist/renders/front.png booths/<shop>_booth.p
 Trước khi báo cáo hoàn thành hoặc deploy, Agent phải tự chấm **PASS** toàn bộ 10 mục sau:
 
 - [ ] **1. Không có bảng chứa chữ:** Tuyệt đối không có bảng text, poster nhiều chữ hay totem chữ nhỏ trên tường/sàn 3D. Chỉ có chữ thương hiệu nổi 3D lớn (1–2 từ) trên mái/trán.
-- [ ] **2. Có chỗ cho Cô Nhân Viên Tư Vấn:** `HumanAiMc3D` / `SalesAssistantNpc` hiển thị rõ nét, đứng cân đối sau quầy tư vấn thấp (`<= 0.90 m`), không bị cột/đảo/đèn/vòm che mặt hay đâm xuyên cơ thể; phông nền phía sau sạch dễ tách nền.
-- [ ] **3. Có đủ 6 vị trí đặt Sản phẩm:** Toàn bộ sản phẩm từ database (`slot_01`..`slot_06`) hiển thị khít trên mặt bàn/bục/kệ mở (không lơ lửng, không chìm vào bàn, không chồng chéo nhau, không che cô tư vấn), click mở được chi tiết sản phẩm.
+- [ ] **2. Có chỗ cho Cô Nhân Viên Tư Vấn:** `HumanAiMc3D` / `SalesAssistantNpc` hiển thị rõ nét tại vị trí do thiết kế lựa chọn (trái, giữa hoặc phải — không ép cố định), không bị cột/đảo/đèn/vòm che mặt hay đâm xuyên cơ thể; phông nền phía sau sạch dễ tách nền.
+- [ ] **3. Có đủ chỗ đặt Sản phẩm (6 slot):** Toàn bộ sản phẩm từ database (`slot_01`..`slot_06`) hiển thị khít trên mặt bàn/bục/kệ mở theo đúng bố cục riêng của gian hàng (không lơ lửng, không chìm vào bàn, không chồng chéo nhau, không che cô tư vấn), click mở được chi tiết sản phẩm.
 - [ ] **4. Đúng hướng & đúng ô gian hàng:** Mặt tiền hướng thẳng ra lối đi (`+Z`), vừa khít ô `8.4 m × 6.49 m`, không chồng lấn gian hàng hàng xóm.
 - [ ] **5. Biển tên gian hàng V28 thoáng:** Thanh tên gian `#XX · KHU X` nằm gọn phía trên mái gian hàng, không cắt ngang chữ thương hiệu 3D.
 - [ ] **6. Không Z-fighting:** Bệ sàn, thảm, viền chỉ không bị nhấp nháy/rách hình khi xoay camera.
