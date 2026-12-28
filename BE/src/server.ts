@@ -50,6 +50,11 @@ export function createApp(
   productImageService?: V28ProductImageService
 ): Express {
   const app = express();
+  app.disable('x-powered-by');
+  app.use((_req, res, next) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    next();
+  });
   // Phase 3 Hardening: Explicit env-validated trust proxy (defaults safely to false; never hardcoded true)
   app.set('trust proxy', resolveTrustProxyConfig());
   app.use(
