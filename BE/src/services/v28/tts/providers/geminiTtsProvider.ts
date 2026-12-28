@@ -63,6 +63,17 @@ export const GEMINI_TTS_VOICES: readonly TtsVoiceOption[] = [
   },
 ];
 
+export function sanitizeGeminiVoiceId(rawVoiceId?: string): string {
+  const trimmed = String(rawVoiceId || '').trim();
+  if (!trimmed) return 'Aoede';
+  const matched = GEMINI_TTS_VOICES.find((v) => v.id.toLowerCase() === trimmed.toLowerCase());
+  if (matched) return matched.id;
+  if (/^(Charon|Fenrir)$/i.test(trimmed)) {
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1).toLowerCase();
+  }
+  return 'Aoede';
+}
+
 function isValidWav(buf: Buffer): boolean {
   return (
     buf.length > 44 &&
@@ -240,7 +251,7 @@ export class GeminiTtsProvider implements TtsProviderAdapter {
     }
 
     const modelId = req.modelId?.trim() || cfg.geminiModel;
-    const voiceId = req.voiceId?.trim() || cfg.geminiVoice;
+    const voiceId = sanitizeGeminiVoiceId(req.voiceId?.trim() || cfg.geminiVoice);
     const language = req.language?.trim() || 'vi-VN';
     const isVietnamese = language.toLowerCase().startsWith('vi');
     const style =

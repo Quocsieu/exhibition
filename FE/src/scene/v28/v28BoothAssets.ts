@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
 import type { V28ArchetypeId } from '../../services/v28Api';
+import type { ArchitecturalDisplayStyle } from '../sceneTextures';
+import type { V28SlotId } from './v28ProductSlotLayouts';
 
 const ARCHETYPE_GLB_PATHS: Record<V28ArchetypeId, string> = {
   signature_ring: '/models/booths/v27_4/booth_01_signature_ring_v27_4.glb',
@@ -258,6 +260,9 @@ export function cloneArchetypeShared(prototype: THREE.Group): THREE.Group {
   if (prototype.userData.__customBoundsSize) {
     cloned.userData.__customBoundsSize = prototype.userData.__customBoundsSize;
   }
+  if (prototype.userData.__customOffset) {
+    cloned.userData.__customOffset = prototype.userData.__customOffset;
+  }
   return cloned;
 }
 
@@ -267,15 +272,182 @@ export function cloneArchetypeShared(prototype: THREE.Group): THREE.Group {
 const customGlbCache = new Map<string, Promise<THREE.Group>>();
 const resolvedCustomGlbs = new Map<string, THREE.Group>();
 
+export interface V28CustomBoothProductSlot {
+  slotId: V28SlotId;
+  position: readonly [number, number, number];
+  rotationY: number;
+  scale: number;
+  maxHeadroomM?: number;
+  displayStyle?: ArchitecturalDisplayStyle;
+}
+
+export interface V28CustomBoothSpec {
+  glbUrl: string;
+  scaleMode: 'native_1to1' | 'fit_footprint';
+  enableConsultantNpc: boolean;
+  mcLocalOffset?: readonly [number, number, number];
+  mcRotationY?: number;
+  voicePillOffset?: readonly [number, number, number];
+  enableProductSlots: boolean;
+  productDisplayMode: 'tabletop' | 'stand';
+  productSlots: ReadonlyArray<V28CustomBoothProductSlot>;
+}
+
+const CUSTOM_BOOTH_SPECS: ReadonlyArray<{
+  boothId: string;
+  zoneCode: string;
+  slotIndex: number;
+  spec: V28CustomBoothSpec;
+}> = [
+  {
+    boothId: 'v28-46a2b5-b022',
+    zoneCode: 'D',
+    slotIndex: 21,
+    spec: {
+      glbUrl: '/models/booths/cotab_flagship_booth.glb',
+      scaleMode: 'fit_footprint',
+      enableConsultantNpc: false,
+      enableProductSlots: false,
+      productDisplayMode: 'tabletop',
+      productSlots: [],
+    },
+  },
+  {
+    boothId: 'v28-46a2b5-b023',
+    zoneCode: 'D',
+    slotIndex: 22,
+    spec: {
+      glbUrl: '/models/booths/hung_thinh_booth.glb',
+      scaleMode: 'native_1to1',
+      enableConsultantNpc: true,
+      mcLocalOffset: [-1.85, 0.0, -0.85],
+      mcRotationY: 0.14,
+      voicePillOffset: [-1.85, 0.44, 0.82],
+      enableProductSlots: true,
+      productDisplayMode: 'stand',
+      productSlots: [
+        { slotId: 'slot_01', position: [0.68, 0.84, 0.75], rotationY: -0.09, scale: 0.62 },
+        { slotId: 'slot_02', position: [1.95, 0.84, 0.75], rotationY: -0.17, scale: 0.62 },
+        { slotId: 'slot_03', position: [3.18, 0.86, 0.72], rotationY: -0.26, scale: 0.62 },
+        { slotId: 'slot_04', position: [0.15, 1.38, -0.95], rotationY: -0.07, scale: 0.62 },
+        { slotId: 'slot_05', position: [1.70, 1.38, -0.95], rotationY: -0.16, scale: 0.62 },
+        { slotId: 'slot_06', position: [3.25, 1.38, -0.85], rotationY: -0.24, scale: 0.62 },
+      ],
+    },
+  },
+  {
+    boothId: 'v28-46a2b5-b024',
+    zoneCode: 'D',
+    slotIndex: 23,
+    spec: {
+      glbUrl: '/models/booths/nnt_food_booth.glb',
+      scaleMode: 'native_1to1',
+      enableConsultantNpc: true,
+      mcLocalOffset: [1.35, 0.0, -0.88],
+      mcRotationY: -0.10,
+      voicePillOffset: [1.35, 0.44, 0.82],
+      enableProductSlots: true,
+      productDisplayMode: 'stand',
+      productSlots: [
+        { slotId: 'slot_01', position: [-0.85, 0.84, 0.75], rotationY: 0.09, scale: 0.62 },
+        { slotId: 'slot_02', position: [-2.05, 0.84, 0.75], rotationY: 0.17, scale: 0.62 },
+        { slotId: 'slot_03', position: [-3.22, 0.86, 0.72], rotationY: 0.26, scale: 0.62 },
+        { slotId: 'slot_04', position: [-0.35, 1.38, -0.95], rotationY: 0.07, scale: 0.62 },
+        { slotId: 'slot_05', position: [-1.88, 1.38, -0.95], rotationY: 0.16, scale: 0.62 },
+        { slotId: 'slot_06', position: [-3.28, 1.38, -0.85], rotationY: 0.24, scale: 0.62 },
+      ],
+    },
+  },
+  {
+    boothId: 'v28-46a2b5-b046',
+    zoneCode: 'H',
+    slotIndex: 45,
+    spec: {
+      glbUrl: '/models/booths/mekong_herbals_booth.glb',
+      scaleMode: 'native_1to1',
+      enableConsultantNpc: true,
+      mcLocalOffset: [0.0, 0.0, -0.88],
+      mcRotationY: 0.0,
+      voicePillOffset: [-1.15, 0.44, 0.92],
+      enableProductSlots: true,
+      productDisplayMode: 'stand',
+      productSlots: [
+        { slotId: 'slot_01', position: [-2.00, 0.88, 0.55], rotationY: 0.16, scale: 0.66 },
+        { slotId: 'slot_02', position: [-3.25, 1.02, -0.15], rotationY: 0.24, scale: 0.66 },
+        { slotId: 'slot_03', position: [-1.85, 1.18, -0.95], rotationY: 0.14, scale: 0.66 },
+        { slotId: 'slot_04', position: [1.95, 0.88, 0.55], rotationY: -0.16, scale: 0.66 },
+        { slotId: 'slot_05', position: [1.80, 1.18, -0.95], rotationY: -0.14, scale: 0.66 },
+        { slotId: 'slot_06', position: [3.15, 1.16, -0.85], rotationY: -0.24, scale: 0.66 },
+      ],
+    },
+  },
+  {
+    boothId: 'v28-46a2b5-b048',
+    zoneCode: 'H',
+    slotIndex: 47,
+    spec: {
+      glbUrl: '/models/booths/linh_dan_booth.glb',
+      scaleMode: 'native_1to1',
+      enableConsultantNpc: true,
+      mcLocalOffset: [1.85, 0.0, -0.85],
+      mcRotationY: -0.14,
+      voicePillOffset: [1.85, 0.44, 0.82],
+      enableProductSlots: true,
+      productDisplayMode: 'stand',
+      productSlots: [
+        { slotId: 'slot_01', position: [-0.68, 0.84, 0.75], rotationY: 0.09, scale: 0.62 },
+        { slotId: 'slot_02', position: [-1.95, 0.84, 0.75], rotationY: 0.17, scale: 0.62 },
+        { slotId: 'slot_03', position: [-3.18, 0.86, 0.72], rotationY: 0.26, scale: 0.62 },
+        { slotId: 'slot_04', position: [-0.15, 1.38, -0.95], rotationY: 0.07, scale: 0.62 },
+        { slotId: 'slot_05', position: [-1.70, 1.38, -0.95], rotationY: 0.16, scale: 0.62 },
+        { slotId: 'slot_06', position: [-3.25, 1.38, -0.85], rotationY: 0.24, scale: 0.62 },
+      ],
+    },
+  },
+  {
+    boothId: 'v28-46a2b5-b047',
+    zoneCode: 'H',
+    slotIndex: 46,
+    spec: {
+      glbUrl: '/models/booths/pico_agriviet_booth.glb',
+      scaleMode: 'native_1to1',
+      enableConsultantNpc: true,
+      mcLocalOffset: [-1.15, 0.0, -0.88],
+      mcRotationY: 0.10,
+      voicePillOffset: [-1.15, 0.44, 0.82],
+      enableProductSlots: true,
+      productDisplayMode: 'stand',
+      productSlots: [
+        { slotId: 'slot_01', position: [0.92, 0.84, 0.75], rotationY: -0.09, scale: 0.62 },
+        { slotId: 'slot_02', position: [2.10, 0.84, 0.75], rotationY: -0.17, scale: 0.62 },
+        { slotId: 'slot_03', position: [3.25, 0.86, 0.72], rotationY: -0.26, scale: 0.62 },
+        { slotId: 'slot_04', position: [0.55, 1.38, -0.95], rotationY: -0.07, scale: 0.62 },
+        { slotId: 'slot_05', position: [1.95, 1.38, -0.95], rotationY: -0.16, scale: 0.62 },
+        { slotId: 'slot_06', position: [3.30, 1.38, -0.85], rotationY: -0.24, scale: 0.62 },
+      ],
+    },
+  },
+];
+
+export function getV28CustomBoothSpec(booth: {
+  boothId?: string;
+  zoneCode?: string;
+  slotIndex?: number;
+}): V28CustomBoothSpec | null {
+  const hit = CUSTOM_BOOTH_SPECS.find(
+    (entry) =>
+      entry.boothId === booth.boothId ||
+      (booth.zoneCode === entry.zoneCode && booth.slotIndex === entry.slotIndex)
+  );
+  return hit ? hit.spec : null;
+}
+
 export function getV28CustomBoothGlbUrl(booth: {
   boothId?: string;
   zoneCode?: string;
   slotIndex?: number;
 }): string | null {
-  if (booth.boothId === 'v28-46a2b5-b022' || (booth.zoneCode === 'D' && booth.slotIndex === 21)) {
-    return '/models/booths/cotab_flagship_booth.glb';
-  }
-  return null;
+  return getV28CustomBoothSpec(booth)?.glbUrl ?? null;
 }
 
 export function getCachedCustomBoothGlb(url: string): THREE.Group | null {
@@ -334,6 +506,11 @@ export function loadV28CustomBoothGlb(url: string): Promise<THREE.Group> {
           x: Math.max(0.1, size.x || 12),
           y: Math.max(0.1, size.y || 5.4),
           z: Math.max(0.1, size.z || 8),
+        };
+        wrapper.userData.__customOffset = {
+          x: raw.position.x,
+          y: raw.position.y,
+          z: raw.position.z,
         };
         resolvedCustomGlbs.set(url, wrapper);
         resolve(wrapper);

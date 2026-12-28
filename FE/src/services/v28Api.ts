@@ -811,6 +811,7 @@ export const v28Api = {
     productId?: string;
     userId: string;
     message: string;
+    locale?: 'vi' | 'en' | 'zh';
   }) =>
     v28Request<V28AiChatResponse>('/ai/chat', {
       method: 'POST',

@@ -1,0 +1,568 @@
+# Pico Agriviet Flagship 3D Exhibition Booth (8.40m x 6.00m x 3.80m, 1:1 Scale)
+# Theme: High-Tech Smart-Agri & Citrus Export Gallery
+# Palette: High-Tech Agri Green #2E8B57 / #3FA34D | Crisp White Travertine #FAF7F2 | Champagne Bronze #D9B45A
+#          Glazed Skylight Glass (transmission 0.82) | Citrus Accents #FC6A09 / #FC9902 | Espresso Walnut #3C322B
+# Coordinate system: bob Z-up (+X right, +Y depth, +Z up; visitor at -Y looking toward +Y -> GLB +Z front)
+
+view_id = 0
+
+# ---------------------------------------------------------------------------
+# 1. LAYER 3: MULTI-LAYER PLINTH, CURVED TRAVERTINE ISLANDS & INLAYS (0 coplanar faces)
+# ---------------------------------------------------------------------------
+# Symmetric outer trim (8.46 x 6.06 m, z0=0.000..0.045) & main plinth (8.40 x 6.00 m, z0=0.005..0.120)
+plinth_trim = box(8.46, 6.06, 0.045, z0=0.000) | bevel(top_rim, 0.012, segs=1)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+plinth_base = box(8.40, 6.00, 0.115, z0=0.005) | bevel(top_rim, 0.014, segs=1)
+  | mat("matte", color="#2E5E3E", color2="#244C32", metallic=0.0, roughness=0.34)
+
+# 3 overlapping curved crisp-white travertine stone islands (cyl+scale, z0=0.112..0.128, +8mm proud of plinth_base)
+_pad_left = cyl(1.28, 0.016, z0=0.112, segs=32) | scale(0.95, 1.60, 1.0) | move(-2.60, 0.22, 0)
+_pad_mc = cyl(1.52, 0.016, z0=0.112, segs=32) | scale(1.12, 1.24, 1.0) | move(-0.92, 0.12, 0)
+_pad_right = cyl(1.64, 0.016, z0=0.112, segs=32) | scale(1.14, 1.18, 1.0) | move(2.12, 0.16, 0)
+plinth_travertine = _pad_left | add(_pad_mc) | add(_pad_right)
+  | mat("matte", color="#FAF7F2", color2="#EDE8DF", metallic=0.0, roughness=0.38)
+
+# Champagne-bronze & subtle citrus guide inlays (z0=0.120..0.136, +8mm proud of travertine, disjoint in XY)
+_inlay_front = box(5.40, 0.070, 0.016, z0=0.120) | bevel(vertical, 0.02, segs=2) | move(0.0, -2.44, 0)
+_inlay_sub = box(4.40, 0.045, 0.016, z0=0.120) | bevel(vertical, 0.015, segs=2) | move(0.0, -2.28, 0)
+_inlay_mc_step = box(1.25, 0.055, 0.016, z0=0.120) | bevel(vertical, 0.018, segs=2) | move(-1.15, -1.78, 0)
+_inlay_gal_step = box(1.45, 0.055, 0.016, z0=0.120) | bevel(vertical, 0.018, segs=2) | rot(0, 0, -8) | move(1.95, -1.82, 0)
+plinth_inlay = join(_inlay_front, [_inlay_sub, _inlay_mc_step, _inlay_gal_step])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.30)
+
+_citrus_inlay_l = box(0.56, 0.070, 0.016, z0=0.120) | bevel(vertical, 0.02, segs=2) | move(-3.14, -2.44, 0)
+_citrus_inlay_r = box(0.56, 0.070, 0.016, z0=0.120) | bevel(vertical, 0.02, segs=2) | move(3.14, -2.44, 0)
+plinth_citrus_inlay = join(_citrus_inlay_l, [_citrus_inlay_r])
+  | mat("matte", color="#FC6A09", metallic=0.0, roughness=0.38)
+
+# ---------------------------------------------------------------------------
+# 2. LAYER 2: LAYERED SMART-AGRI WALLS, LOUVERS & ILLUMINATED LIGHT COLUMNS
+# ---------------------------------------------------------------------------
+# Calm crisp-white matte backdrop directly behind MC (x in [-2.25, -0.05], y_bob >= +1.45; zero text boards)
+mc_backdrop_wall = box(2.22, 0.24, 3.10, z0=0.112) | bevel(vertical, 0.02, segs=2) | move(-1.15, 2.46, 0)
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.48)
+
+# Angled multi-plane walls: Left Agri-Green wing, Right Travertine gallery wall, Far-Right angled wing
+_wall_rear_l = box(1.56, 0.22, 3.06, z0=0.112) | bevel(vertical, 0.025, segs=2) | rot(0, 0, 12) | move(-3.12, 2.42, 0)
+_wall_rear_r = box(2.28, 0.22, 3.10, z0=0.112) | bevel(vertical, 0.025, segs=2) | rot(0, 0, -6) | move(1.18, 2.42, 0)
+_wall_wing_r = box(1.92, 0.22, 3.02, z0=0.112) | bevel(vertical, 0.025, segs=2) | rot(0, 0, -34) | move(3.18, 1.92, 0)
+_wall_flank_l = box(0.22, 2.15, 3.00, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(-3.88, 0.15, 0)
+_wall_flank_r = box(0.22, 1.95, 3.00, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(4.06, -0.35, 0)
+
+# Travertine wall planes (Right gallery + Left flank backdrop)
+layered_walls_travertine = join(_wall_rear_r, [_wall_flank_l])
+  | mat("matte", color="#FAF7F2", color2="#EEE9DF", metallic=0.0, roughness=0.44)
+
+# High-Tech Agri Green angled walls + vertical architectural louvers
+_louver_r = [box(0.055, 0.09, 2.82, z0=0.22) | move(-0.85 + 0.17 * i, -0.145, 0) | rot(0, 0, -6) | move(1.18, 2.42, 0) for i in range(11)]
+_louver_wr = [box(0.055, 0.09, 2.74, z0=0.22) | move(-0.72 + 0.18 * i, -0.145, 0) | rot(0, 0, -34) | move(3.18, 1.92, 0) for i in range(9)]
+_louver_fl = [box(0.09, 0.055, 2.72, z0=0.22) | move(-3.73, -0.72 + 0.21 * i, 0) for i in range(9)]
+_louver_fr = [box(0.09, 0.055, 2.72, z0=0.22) | move(3.92, -1.10 + 0.19 * i, 0) for i in range(9)]
+
+layered_walls_green = join(_wall_rear_l, [_wall_wing_r, _wall_flank_r] + _louver_r + _louver_wr + _louver_fl + _louver_fr)
+  | mat("matte", color="#2E8B57", color2="#257347", metallic=0.0, roughness=0.42)
+
+# Sculptural inward-sweeping greenhouse buttress ribs at front corners + rear piers & walnut wall panels
+_buttress_prof = [(-0.075, -0.10), (0.075, -0.10), (0.075, 0.10), (-0.075, 0.10)]
+_buttress_l = sweep(_buttress_prof, bezier([(-3.92, -1.94, 0.12), (-3.84, -2.02, 1.75), (-3.68, -1.90, 3.24)], segs=18))
+_buttress_r = sweep(_buttress_prof, bezier([( 4.02, -1.94, 0.12), ( 3.96, -2.02, 1.75), ( 3.80, -1.90, 3.24)], segs=18))
+_pier_rl = box(0.28, 0.30, 3.14, z0=0.112) | bevel(vertical, 0.05, segs=3) | move(-3.86, 2.42, 0)
+_pier_rr = box(0.28, 0.30, 3.14, z0=0.112) | bevel(vertical, 0.05, segs=3) | move(3.98, 2.42, 0)
+_walnut_panel_l = box(0.10, 1.85, 2.84, z0=0.18) | move(-3.76, 0.15, 0)
+_walnut_panel_r = box(0.10, 1.65, 2.84, z0=0.18) | move(3.94, -0.35, 0)
+espresso_framing = join(_buttress_l, [_buttress_r, _pier_rl, _pier_rr, _walnut_panel_l, _walnut_panel_r])
+  | mat("walnut", color="#3C322B", metallic=0.0, roughness=0.48)
+
+# Subtle Citrus architectural vertical reveal blades on right & wing walls
+_citrus_blade_1 = box(0.045, 0.06, 2.80, z0=0.22) | rot(0, 0, -6) | move(2.14, 2.18, 0)
+_citrus_blade_2 = box(0.045, 0.06, 2.76, z0=0.22) | rot(0, 0, -34) | move(2.50, 2.16, 0)
+_citrus_blade_3 = box(0.06, 0.045, 2.72, z0=0.22) | move(3.91, -1.32, 0)
+citrus_wall_accents = join(_citrus_blade_1, [_citrus_blade_2, _citrus_blade_3])
+  | mat("matte", color="#FC6A09", metallic=0.0, roughness=0.36)
+
+# Champagne-bronze wall caps, buttress shoes & joint trims
+_cap_mc = box(2.26, 0.28, 0.055, z0=3.20) | move(-1.15, 2.46, 0)
+_cap_rl = box(1.62, 0.28, 0.055, z0=3.16) | rot(0, 0, 12) | move(-3.12, 2.42, 0)
+_cap_rr = box(2.34, 0.28, 0.055, z0=3.20) | rot(0, 0, -6) | move(1.18, 2.42, 0)
+_cap_wr = box(1.98, 0.28, 0.055, z0=3.12) | rot(0, 0, -34) | move(3.18, 1.92, 0)
+_cap_fl = box(0.28, 2.22, 0.055, z0=3.10) | move(-3.88, 0.15, 0)
+_cap_fr = box(0.28, 2.02, 0.055, z0=3.10) | move(4.05, -0.35, 0)
+_pier_shoes = [
+  box(0.32, 0.34, 0.070, z0=0.112) | bevel(vertical, 0.05, segs=3) | move(px, py, 0)
+  for (px, py) in [(-3.92, -1.94), (4.02, -1.94), (-3.86, 2.42), (3.98, 2.42)]
+]
+wall_bronze_trims = join(_pier_shoes + [_cap_mc, _cap_rl, _cap_rr, _cap_wr, _cap_fl, _cap_fr])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+# Illuminated Light Columns (Trụ ánh sáng) embedded along wall joints & front portal flanks
+_light_col_pts = [
+  (-2.29, 2.34),
+  (-0.01, 2.36),
+  ( 2.32, 2.28),
+  ( 3.98, 1.32),
+  (-3.84, 1.32),
+  (-3.72, -1.60),
+  ( 3.90, -1.60),
+]
+_lc_cores = [cyl(0.062, 2.92, z0=0.20, segs=18) | move(lx, ly, 0) for (lx, ly) in _light_col_pts]
+light_column_cores = join(_lc_cores)
+  | mat("neon", color="#FFFDF5", emissive="#FFF4D6", emission=0.78, metallic=0.0, roughness=0.28)
+
+_lc_sleeves = [cyl(0.095, 2.88, z0=0.22, segs=20) | shell(0.010) | move(lx, ly, 0) for (lx, ly) in _light_col_pts]
+light_column_glass = join(_lc_sleeves)
+  | mat("glass", color=(0.95, 0.99, 0.97), metallic=0.0, roughness=0.22, transmission=0.68, ior=1.46)
+
+_lc_rings = [
+  cyl(0.112, 0.055, z0=lz, segs=20) | move(lx, ly, 0)
+  for (lx, ly) in _light_col_pts
+  for lz in (0.155, 3.09)
+]
+light_column_caps = join(_lc_rings)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+# Warm architectural wall-wash LED strip under right gallery wall cap
+wall_wash_led = box(2.15, 0.04, 0.025, z0=3.15) | rot(0, 0, -6) | move(1.18, 2.29, 0)
+  | mat("neon", color="#FFF6DC", emissive="#FFE5A8", emission=0.70, metallic=0.0, roughness=0.25)
+
+# ---------------------------------------------------------------------------
+# 3. LAYER 1: GLAZED SKYLIGHT GLASS & BRIGHT LOUVER CANOPY ARCHES + HALO + 3D TITLE
+# ---------------------------------------------------------------------------
+# 12 Swooping bright crisp-white greenhouse pergola arches rising in a vaulted skylight arch (maxZ <= 3.82m)
+_arch_prof = [(-0.040, -0.050), (0.040, -0.050), (0.040, 0.050), (-0.040, 0.050)]
+_arch_xs = linspace(-3.72, 3.72, 12)
+_canopy_arches = [
+  sweep(
+    _arch_prof,
+    bezier([
+      (ax,  2.40, 3.24 - 0.015 * abs(ax)),
+      (ax,  0.10, 3.75 - 0.025 * abs(ax)),
+      (ax, -2.22 + 0.032 * ax * ax, 3.68 - 0.042 * abs(ax))
+    ], segs=22)
+  )
+  for ax in _arch_xs
+]
+canopy_bright_arches = join(_canopy_arches)
+  | mat("matte", color="#FAF7F2", color2="#ECE7DD", metallic=0.0, roughness=0.34)
+
+# Transverse vaulted greenhouse arch ribs spanning Left-to-Right (maxZ <= 3.82m)
+_vault_prof = [(-0.042, -0.042), (0.042, -0.042), (0.042, 0.042), (-0.042, 0.042)]
+_vault_ys = (-1.92, -0.60, 0.72, 2.04)
+_vault_ribs = [
+  sweep(
+    _vault_prof,
+    bezier([
+      (-3.84, vy, 3.22),
+      ( 0.00, vy - 0.14, 3.76 if vy > -1.2 else 3.70),
+      ( 3.84, vy, 3.22)
+    ], segs=24)
+  )
+  for vy in _vault_ys
+]
+canopy_vault_ribs = join(_vault_ribs)
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.36)
+
+# Deep Agri-Forest arched front signage ribbon (0.61m tall so size=0.33 title has >=0.10m top & bottom margin!)
+_fascia_curve = bezier([
+  (-3.84, -1.90, 3.28),
+  (-1.85, -2.20, 3.36),
+  ( 0.00, -2.24, 3.38),
+  ( 1.85, -2.20, 3.36),
+  ( 3.84, -1.90, 3.28)
+], segs=24)
+_fascia_ribbon = sweep([(-0.085, -0.305), (0.085, -0.305), (0.085, 0.305), (-0.085, 0.305)], _fascia_curve)
+canopy_fascia_green = _fascia_ribbon
+  | mat("matte", color="#164D2E", color2="#113B23", metallic=0.0, roughness=0.40)
+
+# Sleek horizontal white louver wing slats flanking the curved canopy sides + side beams
+_wing_slats_l = [
+  box(0.82, 0.12, 0.036, z0=3.17 + 0.11 * i) | rot(0, -4, 10) | move(-3.18, -2.01, 0)
+  for i in range(3)
+]
+_wing_slats_r = [
+  box(0.82, 0.12, 0.036, z0=3.17 + 0.11 * i) | rot(0, 4, -10) | move(3.18, -2.01, 0)
+  for i in range(3)
+]
+_side_beam_l = box(0.20, 4.46, 0.16, z0=3.12) | move(-3.88, 0.22, 0)
+_side_beam_r = box(0.20, 4.46, 0.16, z0=3.12) | move(4.02, 0.22, 0)
+canopy_louvers_white = join(_wing_slats_l + _wing_slats_r + [_side_beam_l, _side_beam_r])
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.36)
+
+# Champagne-bronze arched fascia trims & skylight ridge ribs
+_fascia_trim_top = sweep([(-0.10, -0.022), (0.10, -0.022), (0.10, 0.022), (-0.10, 0.022)],
+  bezier([(-3.86, -1.90, 3.59), (-1.85, -2.20, 3.67), (0.0, -2.24, 3.69), (1.85, -2.20, 3.67), (3.86, -1.90, 3.59)], segs=24))
+_fascia_trim_bot = sweep([(-0.10, -0.022), (0.10, -0.022), (0.10, 0.022), (-0.10, 0.022)],
+  bezier([(-3.86, -1.90, 2.97), (-1.85, -2.20, 3.05), (0.0, -2.24, 3.07), (1.85, -2.20, 3.05), (3.86, -1.90, 2.97)], segs=24))
+_ridge_prof = [(-0.020, -0.020), (0.020, -0.020), (0.020, 0.020), (-0.020, 0.020)]
+_bronze_crest_ribs = [
+  sweep(
+    _ridge_prof,
+    bezier([
+      (ax,  2.38, 3.30 - 0.015 * abs(ax)),
+      (ax,  0.10, 3.785 - 0.025 * abs(ax)),
+      (ax, -2.20 + 0.032 * ax * ax, 3.72 - 0.042 * abs(ax))
+    ], segs=20)
+  )
+  for ax in linspace(-3.04, 3.04, 6)
+]
+canopy_bronze_trim = join([_fascia_trim_top, _fascia_trim_bot] + _bronze_crest_ribs)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.30)
+
+# Glazed Skylight Glass Panels (transmission=0.82, roughness=0.08, metallic=0.0) arcing overhead
+_skylight_bays = [
+  sweep(
+    [(-0.295, -0.009), (0.295, -0.009), (0.295, 0.009), (-0.295, 0.009)],
+    bezier([(sx, 2.25, 3.28 - 0.015 * abs(sx)), (sx, 0.10, 3.72 - 0.025 * abs(sx)), (sx, -2.02 + 0.028 * sx * sx, 3.65 - 0.042 * abs(sx))], segs=18)
+  )
+  for sx in linspace(-3.04, 3.04, 10)
+]
+canopy_skylight_glass = join(_skylight_bays)
+  | mat("glass", color=(0.86, 0.97, 0.93), metallic=0.0, roughness=0.08, transmission=0.82, ior=1.48)
+
+# Soft warm-white curved LED cove under arched front fascia
+canopy_fascia_led = sweep([(-0.024, -0.012), (0.024, -0.012), (0.024, 0.012), (-0.024, 0.012)],
+  bezier([(-3.45, -1.94, 2.97), (-1.75, -2.19, 3.04), (0.0, -2.23, 3.06), (1.75, -2.19, 3.04), (3.45, -1.94, 2.97)], segs=22))
+  | mat("neon", color="#FFF4D8", emissive="#FFE6B0", emission=0.72, metallic=0.0, roughness=0.25)
+
+# 3D Extruded Brand Title in Bright Champagne Gold against Deep Agri Forest fascia (>= 0.10m top & bottom margin!)
+brand_title_3d = text3d("PICO AGRIVIET", size=0.33, depth=0.065) | rot(90, 0, 0)
+  | move(0.0, -2.295, 3.34)
+  | mat("brass", color="#F3DF8A", metallic=0.45, roughness=0.29)
+
+# Suspended Geometric Light Halo (torus + warm-white glow) over Right Export Gallery (z >= 3.05m -> headroom >= 1.67m above 1.38m rear slots)
+_halo_cx = 1.95
+_halo_cy = 0.12
+_halo_outer = torus(0.96, 0.032, segs=36) | move(_halo_cx, _halo_cy, 3.20)
+_halo_inner = torus(0.58, 0.026, segs=30) | move(_halo_cx, _halo_cy, 3.10)
+_halo_rods_out = [
+  cyl(0.011, 0.44, z0=3.20, segs=10) | move(_halo_cx + 0.96 * cos(radians(a)), _halo_cy + 0.96 * sin(radians(a)), 0)
+  for a in (45, 135, 225, 315)
+]
+_halo_rods_in = [
+  cyl(0.010, 0.56, z0=3.10, segs=10) | move(_halo_cx + 0.58 * cos(radians(a)), _halo_cy + 0.58 * sin(radians(a)), 0)
+  for a in (0, 120, 240)
+]
+canopy_halo_bronze = join(_halo_outer, [_halo_inner] + _halo_rods_out + _halo_rods_in)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.30)
+
+_halo_glow_out = torus(0.92, 0.018, segs=36) | move(_halo_cx, _halo_cy, 3.178)
+_halo_glow_in = torus(0.55, 0.016, segs=30) | move(_halo_cx, _halo_cy, 3.078)
+canopy_halo_glow = join(_halo_glow_out, [_halo_glow_in])
+  | mat("neon", color="#FFF9E6", emissive="#FFEAB5", emission=0.90, metallic=0.0, roughness=0.22)
+
+# ---------------------------------------------------------------------------
+# 4. LAYER 4: MC FLUTED RECEPTION DESK, B2B NOOK & BIOPHILIC GREENERY
+# ---------------------------------------------------------------------------
+# 4A. Fluted Curved Agri-Green & Crisp-White Reception Desk at (-1.15, -0.15) (z_glb=+0.15 <= +0.55, top=0.85m)
+_desk_x = -1.15
+_desk_y = -0.15
+desk_body_green = box(1.48, 0.52, 0.675, z0=0.125) | bevel(vertical, 0.21, segs=8) | move(_desk_x, _desk_y, 0)
+  | mat("matte", color="#2E8B57", color2="#247045", metallic=0.0, roughness=0.40)
+
+desk_top_white = box(1.56, 0.58, 0.048, z0=0.802) | bevel(vertical, 0.22, segs=8) | bevel(top_rim, 0.010, segs=1) | move(_desk_x, _desk_y, 0)
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.38)
+
+_desk_slats = [
+  box(0.036, 0.032, 0.59, z0=0.190) | bevel(vertical, 0.008, segs=1) | move(_desk_x + sx, _desk_y - 0.262, 0)
+  for sx in linspace(-0.52, 0.52, 15)
+]
+desk_flutes_white = join(_desk_slats)
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.42)
+
+_desk_kick = box(1.52, 0.55, 0.056, z0=0.118) | bevel(vertical, 0.21, segs=8) | move(_desk_x, _desk_y, 0)
+_desk_crest = cyl(0.11, 0.025, axis=y, segs=24) | move(_desk_x, _desk_y - 0.278, 0.49)
+desk_bronze_trim = join(_desk_kick, [_desk_crest])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+desk_cove_led = box(1.51, 0.54, 0.020, z0=0.784) | bevel(vertical, 0.20, segs=6) | move(_desk_x, _desk_y, 0)
+  | mat("neon", color="#FFF4D8", emissive="#FFE2A3", emission=0.65, metallic=0.0, roughness=0.25)
+
+# 4B. Far-Left Compact B2B Smart-Agri Nook strictly within x in [-3.75, -2.65], y_bob in [-1.45, -0.35]
+_b2b_x = -3.20
+_b2b_y = -0.90
+b2b_table_top = cyl(0.34, 0.038, z0=0.682, segs=28) | bevel(top_rim, 0.008, segs=1) | move(_b2b_x, _b2b_y, 0)
+  | mat("matte", color="#FAF7F2", metallic=0.0, roughness=0.32)
+
+_b2b_base = cyl(0.21, 0.040, z0=0.120, segs=24) | move(_b2b_x, _b2b_y, 0)
+_b2b_col = cyl(0.052, 0.535, z0=0.155, segs=18) | move(_b2b_x, _b2b_y, 0)
+b2b_table_bronze = join(_b2b_base, [_b2b_col])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+_b2b_cup_1 = cyl(0.034, 0.062, z0=0.716, segs=16) | move(_b2b_x - 0.11, _b2b_y + 0.09, 0)
+_b2b_cup_2 = cyl(0.034, 0.062, z0=0.716, segs=16) | move(_b2b_x + 0.11, _b2b_y - 0.09, 0)
+b2b_cups = join(_b2b_cup_1, [_b2b_cup_2])
+  | mat("ceramic", color="#2E8B57", metallic=0.0, roughness=0.22)
+
+# 2 compact curved walnut/green lounge chairs strictly inside x in [-3.75, -2.65], y_bob in [-1.45, -0.35]
+_b2b_chairs = [
+  (-3.46, -0.64, -42),
+  (-2.94, -1.16, 138),
+]
+_chair_shells = [
+  box(0.38, 0.36, 0.042, z0=0.36) | bevel(vertical, 0.11, segs=4)
+  | add(box(0.055, 0.36, 0.31, z0=0.38) | bevel(vertical, 0.02, segs=2) | move(-0.16, 0, 0))
+  | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _b2b_chairs
+]
+b2b_chair_walnut = join(_chair_shells)
+  | mat("walnut", color="#3C322B", metallic=0.0, roughness=0.46)
+
+_chair_cushions = [
+  box(0.31, 0.31, 0.068, z0=0.395) | bevel(top_rim, 0.018, segs=2) | move(0.018, 0, 0)
+  | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _b2b_chairs
+]
+b2b_chair_cushions = join(_chair_cushions)
+  | mat("fabric", color="#2E8B57", metallic=0.0, roughness=0.72, sheen=0.4)
+
+_chair_legs = [
+  cyl(0.014, 0.25, z0=0.120, segs=10) | move(lx, ly, 0) | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _b2b_chairs
+  for lx in (-0.13, 0.13)
+  for ly in (-0.12, 0.12)
+]
+b2b_chair_legs = join(_chair_legs)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+# 4C. 4 Biophilic Greenery Planters (revolve ceramic pots + sweep(bezier) lush foliage)
+# Placed along perimeter corners & left garden transition so B2B nook & MC stay 100% unobstructed
+_pot_locs = [
+  (-3.72, -2.48, 0.114),
+  (-2.50,  1.88, 0.114),
+  ( 3.72, -2.48, 0.114),
+  (-3.45,  0.55, 0.114),
+]
+_pots = [
+  revolve([(0.0, 0.0), (0.17, 0.0), (0.24, 0.42), (0.215, 0.44), (0.185, 0.39), (0.0, 0.39)], segs=22) | move(px, py, pz)
+  for (px, py, pz) in _pot_locs
+]
+biophilic_planters = join(_pots)
+  | mat("ceramic", color="#FAF7F2", metallic=0.0, roughness=0.36)
+
+_pot_rings = [torus(0.225, 0.012, segs=22) | move(px, py, pz + 0.415) for (px, py, pz) in _pot_locs]
+biophilic_planter_bronze = join(_pot_rings)
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.32)
+
+_soils = [cyl(0.185, 0.035, z0=pz + 0.37, segs=18) | move(px, py, 0) for (px, py, pz) in _pot_locs]
+_stems = [cyl(0.022, 0.46, z0=pz + 0.36, segs=10) | move(px, py, 0) for (px, py, pz) in _pot_locs]
+biophilic_soil = join(_soils + _stems)
+  | mat("walnut", color="#3C322B", metallic=0.0, roughness=0.72)
+
+_leaf_prof = [(-0.055, -0.008), (0.0, -0.013), (0.055, -0.008), (0.055, 0.008), (0.0, 0.013), (-0.055, 0.008)]
+_leaf_unit = sweep(_leaf_prof, bezier([(0, 0, 0), (0.14, 0, 0.24), (0.36, 0, 0.29), (0.50, 0, 0.12)], segs=10), scale=[0.35, 0.9, 1.1, 0.25])
+_leaves = [
+  _leaf_unit | scale(0.84 if tier == 0 else 0.64) | rot(0, -14 if tier == 1 else 0, a + tier * 32) | move(px, py, pz + (0.74 if tier == 0 else 0.85))
+  for (px, py, pz) in _pot_locs
+  for tier in (0, 1)
+  for a in (0, 60, 120, 180, 240, 300)
+]
+biophilic_foliage = join(_leaves)
+  | mat("leaf", color="#3FA34D", color2="#2E8B57", metallic=0.0, roughness=0.42, subsurface=0.2)
+
+# ---------------------------------------------------------------------------
+# 5. LAYER 5: 6 SCULPTURAL EXPORT GALLERY PEDESTALS (MC-Clearance Safe & Staggered)
+#    Exact locked GLB -> bob (x, -z, y):
+#      slot_01: (0.92, -0.75, 0.84), rot -5 deg
+#      slot_02: (2.10, -0.75, 0.84), rot -10 deg
+#      slot_03: (3.25, -0.72, 0.86), rot -15 deg
+#      slot_04: (0.55, +0.95, 1.38), rot -4 deg  (cap xMin >= +0.06m > 0.00m MC clear!)
+#      slot_05: (1.95, +0.95, 1.38), rot -9 deg
+#      slot_06: (3.30, +0.85, 1.38), rot -14 deg
+# ---------------------------------------------------------------------------
+# Slot 01: Curved organic hero export island (0.92, -0.75, 0.84), rot -5 deg
+_s1_step = box(1.04, 0.64, 0.075, z0=0.118) | bevel(vertical, 0.27, segs=8) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+_s1_body = box(0.92, 0.54, 0.612, z0=0.180) | bevel(vertical, 0.23, segs=8) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+_s1_flutes = [
+  cyl(0.018, 0.54, z0=0.21, segs=10) | move(sx, -0.268, 0) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+  for sx in linspace(-0.27, 0.27, 9)
+]
+_s1_top = box(1.00, 0.62, 0.048, z0=0.792) | bevel(vertical, 0.25, segs=8) | bevel(top_rim, 0.010, segs=1) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+_s1_collar = box(0.95, 0.57, 0.032, z0=0.762) | bevel(vertical, 0.24, segs=8) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+_s1_glow = box(0.97, 0.59, 0.016, z0=0.778) | bevel(vertical, 0.24, segs=8) | rot(0, 0, -5) | move(0.92, -0.75, 0)
+
+# Slot 02: Fluted elliptical export podium (2.10, -0.75, 0.84), rot -10 deg
+_s2_base = cyl(0.35, 0.06, z0=0.118, segs=28) | scale(1.25, 0.88, 1.0) | rot(0, 0, -10) | move(2.10, -0.75, 0)
+_s2_body = cyl(0.30, 0.627, z0=0.165, segs=28) | scale(1.25, 0.88, 1.0) | rot(0, 0, -10) | move(2.10, -0.75, 0)
+_s2_flutes = [
+  cyl(0.022, 0.56, z0=0.19, segs=10) | move(0.375 * cos(radians(a)), 0.264 * sin(radians(a)), 0) | rot(0, 0, -10) | move(2.10, -0.75, 0)
+  for a in range(0, 360, 24)
+]
+_s2_top = cyl(0.46, 0.048, z0=0.792, segs=32) | scale(1.06, 0.72, 1.0) | bevel(top_rim, 0.008, segs=1) | rot(0, 0, -10) | move(2.10, -0.75, 0)
+_s2_collar = cyl(0.44, 0.032, z0=0.765, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -10) | move(2.10, -0.75, 0)
+_s2_glow = torus(0.43, 0.010, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -10) | move(2.10, -0.75, 0.788)
+
+# Slot 03: Stepped cylindrical travertine drum with elliptical export cap (3.25, -0.72, 0.86), rot -15 deg
+_s3_step = cyl(0.38, 0.09, z0=0.118, segs=28) | move(3.25, -0.72, 0)
+_s3_body = cyl(0.31, 0.622, z0=0.190, segs=28) | move(3.25, -0.72, 0)
+_s3_top = cyl(0.46, 0.048, z0=0.812, segs=32) | scale(1.06, 0.72, 1.0) | bevel(top_rim, 0.008, segs=1) | rot(0, 0, -15) | move(3.25, -0.72, 0)
+_s3_collar = cyl(0.44, 0.034, z0=0.782, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -15) | move(3.25, -0.72, 0)
+_s3_glow = torus(0.43, 0.010, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -15) | move(3.25, -0.72, 0.806)
+
+# Slot 04: Tall fluted travertine & agri-green column pedestal (0.55, +0.95, 1.38), rot -4 deg
+_s4_step = cyl(0.36, 0.14, z0=0.118, segs=28) | move(0.55, 0.95, 0)
+_s4_body = cyl(0.28, 1.090, z0=0.240, segs=28) | move(0.55, 0.95, 0)
+_s4_flutes = [
+  cyl(0.020, 1.03, z0=0.26, segs=10) | move(0.285 * cos(radians(a)), 0.285 * sin(radians(a)), 0) | move(0.55, 0.95, 0)
+  for a in range(0, 360, 20)
+]
+_s4_top = cyl(0.46, 0.050, z0=1.330, segs=32) | scale(1.06, 0.72, 1.0) | bevel(top_rim, 0.008, segs=1) | rot(0, 0, -4) | move(0.55, 0.95, 0)
+_s4_collar = cyl(0.44, 0.034, z0=1.300, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -4) | move(0.55, 0.95, 0)
+_s4_glow = torus(0.43, 0.010, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -4) | move(0.55, 0.95, 1.324)
+
+# Slot 05: Tall stepped oval agri-green & walnut louver podium (1.95, +0.95, 1.38), rot -9 deg
+_s5_step = cyl(0.37, 0.14, z0=0.118, segs=28) | scale(1.24, 0.88, 1.0) | rot(0, 0, -9) | move(1.95, 0.95, 0)
+_s5_body = cyl(0.30, 1.090, z0=0.240, segs=28) | scale(1.24, 0.88, 1.0) | rot(0, 0, -9) | move(1.95, 0.95, 0)
+_s5_flutes = [
+  cyl(0.020, 1.03, z0=0.26, segs=10) | move(0.372 * cos(radians(a)), 0.264 * sin(radians(a)), 0) | rot(0, 0, -9) | move(1.95, 0.95, 0)
+  for a in range(0, 360, 24)
+]
+_s5_top = cyl(0.46, 0.050, z0=1.330, segs=32) | scale(1.06, 0.72, 1.0) | bevel(top_rim, 0.008, segs=1) | rot(0, 0, -9) | move(1.95, 0.95, 0)
+_s5_collar = cyl(0.44, 0.034, z0=1.300, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -9) | move(1.95, 0.95, 0)
+_s5_glow = torus(0.43, 0.010, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -9) | move(1.95, 0.95, 1.324)
+
+# Slot 06: Far-right rear tall flared chalice travertine & bronze hero podium (3.30, +0.85, 1.38), rot -14 deg
+_s6_step = cyl(0.38, 0.14, z0=0.118, segs=28) | move(3.30, 0.85, 0)
+_s6_chalice = revolve([
+  (0.0, 0.0), (0.31, 0.0), (0.24, 0.38), (0.23, 0.74), (0.31, 1.09), (0.0, 1.09)
+], segs=28) | move(3.30, 0.85, 0.24)
+_s6_top = cyl(0.46, 0.050, z0=1.330, segs=32) | scale(1.06, 0.72, 1.0) | bevel(top_rim, 0.008, segs=1) | rot(0, 0, -14) | move(3.30, 0.85, 0)
+_s6_collar = cyl(0.44, 0.036, z0=1.300, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -14) | move(3.30, 0.85, 0)
+_s6_glow = torus(0.43, 0.010, segs=32) | scale(1.06, 0.72, 1.0) | rot(0, 0, -14) | move(3.30, 0.85, 1.324)
+
+pedestals_green = join(_s1_body, [_s2_body, _s3_step, _s5_body] + _s4_flutes)
+  | mat("matte", color="#2E8B57", color2="#247045", metallic=0.0, roughness=0.40)
+
+pedestals_travertine = join(_s1_step, [_s1_top, _s2_top, _s3_body, _s3_top, _s4_step, _s4_body, _s4_top, _s5_step, _s5_top, _s6_step, _s6_chalice, _s6_top] + _s1_flutes)
+  | mat("matte", color="#FAF7F2", color2="#EDE8DF", metallic=0.0, roughness=0.38)
+
+pedestals_walnut = join(_s2_flutes + _s5_flutes)
+  | mat("walnut", color="#3C322B", metallic=0.0, roughness=0.46)
+
+pedestals_bronze = join(_s1_collar, [_s2_base, _s2_collar, _s3_collar, _s4_collar, _s5_collar, _s6_collar])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.30)
+
+pedestals_led = join(_s1_glow, [_s2_glow, _s3_glow, _s4_glow, _s5_glow, _s6_glow])
+  | mat("neon", color="#FFF4D8", emissive="#FFE3A8", emission=0.70, metallic=0.0, roughness=0.24)
+
+# ---------------------------------------------------------------------------
+# 6. LAYER 6: SIGNATURE 3D SCULPTURE (Far-Left Rear Hydroponic Citrus Tower)
+#    Strictly bounded within x in [-3.65, -2.70], y_bob in [+1.45, +2.10], 0 text
+# ---------------------------------------------------------------------------
+_sc_x = -3.18
+_sc_y = 1.78
+
+_sc_plinth = cyl(0.30, 0.14, z0=0.120, segs=28) | scale(1.25, 0.88, 1.0) | move(_sc_x, _sc_y, 0)
+_sc_ped = cyl(0.25, 0.44, z0=0.245, segs=28) | scale(1.22, 0.86, 1.0) | move(_sc_x, _sc_y, 0)
+_sc_cap = cyl(0.28, 0.045, z0=0.675, segs=28) | scale(1.24, 0.88, 1.0) | bevel(top_rim, 0.008, segs=1) | move(_sc_x, _sc_y, 0)
+sculpture_base_green = join(_sc_plinth, [_sc_ped, _sc_cap])
+  | mat("matte", color="#2E8B57", metallic=0.0, roughness=0.38)
+
+_sc_glow_base = torus(0.255, 0.013, segs=28) | scale(1.22, 0.86, 1.0) | move(_sc_x, _sc_y, 0.720)
+_sc_core_water = cyl(0.042, 1.62, z0=0.705, segs=18) | move(_sc_x, _sc_y, 0)
+sculpture_hydro_glow = join(_sc_glow_base, [_sc_core_water])
+  | mat("neon", color="#E6FFF2", emissive="#B8FFE0", emission=0.75, metallic=0.0, roughness=0.22)
+
+# Central glass nutrient column + 3 concentric glass rings (rx<=0.35, ry<=0.24 -> inside [-3.65,-2.70]x[+1.45,+2.10])
+_sc_glass_col = cyl(0.075, 1.68, z0=0.705, segs=24) | shell(0.008) | move(_sc_x, _sc_y, 0)
+_sc_glass_rings = [
+  torus(0.255, 0.018, segs=28) | scale(1.24, 0.86, 1.0) | move(_sc_x, _sc_y, rz)
+  for rz in (1.06, 1.52, 1.98)
+]
+sculpture_glass = join(_sc_glass_col, _sc_glass_rings)
+  | mat("glass", color=(0.91, 0.98, 0.95), metallic=0.0, roughness=0.08, transmission=0.82, ior=1.48)
+
+# Bronze trellis rings & 4 vertical trellis rods + top crown halo
+_sc_bronze_rings = [
+  torus(0.278, 0.011, segs=28) | scale(1.24, 0.86, 1.0) | move(_sc_x, _sc_y, rz)
+  for rz in (1.06, 1.52, 1.98)
+]
+_sc_rods = [
+  cyl(0.011, 1.72, z0=0.71, segs=10) | move(_sc_x + 0.34 * cos(radians(a)), _sc_y + 0.235 * sin(radians(a)), 0)
+  for a in (45, 135, 225, 315)
+]
+_sc_crown = torus(0.17, 0.017, segs=24) | rot(90, 0, 0) | move(_sc_x, _sc_y, 2.52)
+_sc_finial_stem = cyl(0.018, 0.14, z0=2.36, segs=12) | move(_sc_x, _sc_y, 0)
+sculpture_bronze = join(_sc_bronze_rings + _sc_rods + [_sc_crown, _sc_finial_stem])
+  | mat("brass", color="#D9B45A", metallic=0.45, roughness=0.30)
+
+# Sculpted 3D citrus/pomelo spheres & curved green leaves perched along the concentric tiers
+_citrus_coords = [
+  (_sc_x - 0.21, _sc_y - 0.12, 1.12, 0.076),
+  (_sc_x + 0.22, _sc_y + 0.10, 1.14, 0.072),
+  (_sc_x + 0.18, _sc_y - 0.14, 1.58, 0.074),
+  (_sc_x - 0.20, _sc_y + 0.12, 1.60, 0.070),
+  (_sc_x - 0.15, _sc_y - 0.12, 2.04, 0.068),
+  (_sc_x + 0.17, _sc_y + 0.10, 2.06, 0.066),
+]
+_citrus_fruits_o = [
+  sphere(r, segs=18, rings=12) | scale(1.06, 1.06, 0.88) | move(cx, cy, cz)
+  for (cx, cy, cz, r) in (_citrus_coords[0], _citrus_coords[2], _citrus_coords[4])
+]
+_citrus_fruits_a = [
+  sphere(r, segs=18, rings=12) | scale(1.04, 1.04, 0.90) | move(cx, cy, cz)
+  for (cx, cy, cz, r) in (_citrus_coords[1], _citrus_coords[3], _citrus_coords[5])
+]
+sculpture_citrus_orange = join(_citrus_fruits_o)
+  | mat("matte", color="#FC6A09", metallic=0.0, roughness=0.34, clearcoat=0.20)
+sculpture_citrus_amber = join(_citrus_fruits_a)
+  | mat("matte", color="#FC9902", metallic=0.0, roughness=0.34, clearcoat=0.20)
+
+# Sculpted green pomelo orb inside crown + curved citrus leaves around tiers
+_sc_pomelo = sphere(0.090, segs=20, rings=14) | scale(1.0, 1.0, 0.92) | move(_sc_x, _sc_y, 2.52)
+_sc_leaf_unit = sweep(
+  [(-0.026, -0.004), (0.0, -0.006), (0.026, -0.004), (0.026, 0.004), (0.0, 0.006), (-0.026, 0.004)],
+  bezier([(0, 0, 0), (0.06, 0, 0.065), (0.15, 0, 0.075), (0.21, 0, 0.02)], segs=8),
+  scale=[0.4, 1.0, 1.1, 0.25]
+)
+_sc_leaves = [
+  _sc_leaf_unit | rot(0, -10, a + tier * 35) | move(_sc_x + 0.08 * cos(radians(a)), _sc_y + 0.06 * sin(radians(a)), tier)
+  for tier in (1.02, 1.48, 1.94, 2.34)
+  for a in (20, 110, 200, 290)
+]
+sculpture_foliage = join([_sc_pomelo] + _sc_leaves)
+  | mat("leaf", color="#3FA34D", color2="#2E8B57", metallic=0.0, roughness=0.40, subsurface=0.20)
+
+# ---------------------------------------------------------------------------
+# 7. GLB SCENE HIERARCHY & STUDIO VERIFICATION CAMERAS
+# ---------------------------------------------------------------------------
+group("pico_agriviet_booth/plinth", [
+  "plinth_trim", "plinth_base", "plinth_travertine", "plinth_inlay", "plinth_citrus_inlay"
+], pivot=(0, 0, 0))
+
+group("pico_agriviet_booth/walls", [
+  "mc_backdrop_wall", "layered_walls_travertine", "layered_walls_green", "espresso_framing",
+  "citrus_wall_accents", "wall_bronze_trims", "light_column_cores", "light_column_glass",
+  "light_column_caps", "wall_wash_led"
+], pivot=(0, 0, 0))
+
+group("pico_agriviet_booth/canopy", [
+  "canopy_bright_arches", "canopy_vault_ribs", "canopy_fascia_green", "canopy_louvers_white",
+  "canopy_bronze_trim", "canopy_skylight_glass", "canopy_fascia_led", "brand_title_3d",
+  "canopy_halo_bronze", "canopy_halo_glow"
+], pivot=(0, 0, 3.45))
+
+group("pico_agriviet_booth/interiors", [
+  "desk_body_green", "desk_top_white", "desk_flutes_white", "desk_bronze_trim", "desk_cove_led",
+  "b2b_table_top", "b2b_table_bronze", "b2b_cups", "b2b_chair_walnut", "b2b_chair_cushions", "b2b_chair_legs",
+  "biophilic_planters", "biophilic_planter_bronze", "biophilic_soil", "biophilic_foliage"
+], pivot=(-1.8, -0.5, 0.12))
+
+group("pico_agriviet_booth/product_pedestals", [
+  "pedestals_green", "pedestals_travertine", "pedestals_walnut", "pedestals_bronze", "pedestals_led"
+], pivot=(1.95, 0.2, 0.12))
+
+group("pico_agriviet_booth/hydroponic_sculpture", [
+  "sculpture_base_green", "sculpture_hydro_glow", "sculpture_glass", "sculpture_bronze",
+  "sculpture_citrus_orange", "sculpture_citrus_amber", "sculpture_foliage"
+], pivot=(-3.18, 1.78, 0.12))
+
+world(top=(0.95, 0.96, 0.95), horizon=(0.97, 0.98, 0.97), bottom=(0.90, 0.92, 0.91), strength=0.95)
+ground(color=(0.88, 0.90, 0.89), roughness=0.65)
+light("area", at=(0.0, -7.2, 6.2), look=(0.0, 0.2, 1.4), power=1350, size=(6.8, 3.2), color=(1.0, 0.98, 0.95))
+light("area", at=(-4.8, -4.8, 4.8), look=(-2.0, 0.5, 1.3), power=720, size=(3.2, 2.5), color=(1.0, 0.97, 0.92))
+light("area", at=(4.8, -4.8, 4.8), look=(1.9, 0.2, 1.3), power=720, size=(3.2, 2.5), color=(1.0, 0.97, 0.92))
+
+_cam_at = (0.0, -9.4, 3.25) if view_id == 0 else ((4.8, -7.6, 3.55) if view_id == 1 else (-4.4, -7.2, 2.95))
+_cam_look = (0.0, 0.2, 1.55) if view_id == 0 else ((0.3, 0.3, 1.45) if view_id == 1 else (-1.2, 0.4, 1.45))
+camera(_cam_at, _cam_look, fov=45)
+render(size=(1440, 810), spp=32, bounces=8, tonemap="aces", clamp=10)

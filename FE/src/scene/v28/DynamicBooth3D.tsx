@@ -8,7 +8,7 @@ import {
   cloneArchetypeShared,
   getCachedArchetypePrototype,
   getCachedCustomBoothGlb,
-  getV28CustomBoothGlbUrl,
+  getV28CustomBoothSpec,
   loadV28ArchetypePrototype,
   loadV28CustomBoothGlb,
 } from './v28BoothAssets';
@@ -2073,7 +2073,8 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const [favHovered, setFavHovered] = useState(false);
     const [shareHovered, setShareHovered] = useState(false);
     const [shareCopied, setShareCopied] = useState(false);
-    const customGlbUrl = getV28CustomBoothGlbUrl(booth);
+    const customSpec = getV28CustomBoothSpec(booth);
+    const customGlbUrl = customSpec?.glbUrl ?? null;
     const isCustomGlbBooth = Boolean(customGlbUrl);
 
     const [modelGroup, setModelGroup] = useState<THREE.Group | null>(() => {
@@ -2330,17 +2331,27 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     const customBoundsSize = modelGroup?.userData?.__customBoundsSize as
       | { x: number; y: number; z: number }
       | undefined;
+    const customOffset =
+      (modelGroup?.userData?.__customOffset as { x: number; y: number; z: number } | undefined) ?? {
+        x: 0,
+        y: 0.015,
+        z: 0,
+      };
     const customGlbScale = isCustomGlbBooth && customBoundsSize
       ? Math.min(
           ((booth.footprintWidth || 8.4) + 0.6) / customBoundsSize.x,
           ((booth.footprintDepth || 6.49) - 0.1) / customBoundsSize.z
         )
       : instanceScale;
-    const modelRenderScale = isCustomGlbBooth ? customGlbScale : instanceScale;
+    const modelRenderScale = isCustomGlbBooth
+      ? customSpec?.scaleMode === 'native_1to1'
+        ? 1
+        : customGlbScale
+      : instanceScale;
     const signTheme = ARCHETYPE_SIGN_THEME[booth.archetypeId] || ARCHETYPE_SIGN_THEME.signature_ring;
     const signY =
       isCustomGlbBooth && customBoundsSize
-        ? Math.max(signTheme.signY * instanceScale, customBoundsSize.y * customGlbScale + 0.42)
+        ? Math.max(signTheme.signY * instanceScale, customBoundsSize.y * modelRenderScale + 0.42)
         : signTheme.signY * instanceScale;
     const favScale = favHovered ? 1.1 : 1;
     const shareScale = shareHovered ? 1.1 : 1;
@@ -2706,6 +2717,56 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
               })()}
           </group>
         )}
+
+        {/* Custom GLB Booth Products arranged directly on the physical GLB counters/podiums */}
+        {isCustomGlbBooth &&
+          customSpec?.enableProductSlots &&
+          customSpec.productSlots.length > 0 &&
+          lodTier === 0 &&
+          visibleSlotCap > 0 && (
+            <group
+              position={[
+                customOffset.x * modelRenderScale,
+                customOffset.y * modelRenderScale,
+                customOffset.z * modelRenderScale,
+              ]}
+              scale={[modelRenderScale, modelRenderScale, modelRenderScale]}
+            >
+              {customSpec.productSlots.slice(0, visibleSlotCap).map((slotSpec) => {
+                const matchedSlot = booth.slots.find((s) => s.slotId === slotSpec.slotId);
+                const matchedProduct = matchedSlot?.product ?? null;
+                if (!matchedProduct) return null;
+                const slotArchetypeSpec: V28ArchetypeSlotSpec = {
+                  slotId: slotSpec.slotId,
+                  furnitureZone: 'counter',
+                  furnitureSurface: 'Custom GLB Display',
+                  position: slotSpec.position,
+                  rotationY: slotSpec.rotationY,
+                  scale: slotSpec.scale,
+                  maxHeadroomM: slotSpec.maxHeadroomM ?? 1.5,
+                  displayStyle: slotSpec.displayStyle ?? 'physical-stand',
+                };
+                const isSlotHighlighted = Boolean(
+                  highlightedSlotId &&
+                    highlightedProductId &&
+                    slotSpec.slotId === highlightedSlotId &&
+                    matchedProduct.id === highlightedProductId
+                );
+                return (
+                  <ProductDisplaySlot
+                    key={slotSpec.slotId}
+                    spec={slotArchetypeSpec}
+                    product={matchedProduct}
+                    slotId={slotSpec.slotId}
+                    brandColor={booth.color}
+                    isHighlighted={isSlotHighlighted}
+                    tabletopOnly={customSpec.productDisplayMode === 'tabletop'}
+                    onSelect={handleSelectSlotProduct}
+                  />
+                );
+              })}
+            </group>
+          )}
       </group>
     );
   }

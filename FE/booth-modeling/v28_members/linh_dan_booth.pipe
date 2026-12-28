@@ -1,0 +1,636 @@
+# Linh Dan Group Flagship 3D Exhibition Booth (8.40m x 6.00m x 3.80m, 1:1 Scale)
+# Level: COTAB Flagship 6-Layer Craft Level
+# Palette: Deep Forest Green #216B38 | Emerald Leaf #00A048 | Champagne Gold #D8B858 / #E5C924 | Crisp Ivory Travertine #F8FAF8 | Warm Teak #6E4B2E
+# Coordinate system: bob Z-up (+X right, +Y depth, +Z up; visitor at -Y looking toward +Y -> GLB +Z front)
+
+view_id = 0
+
+# ===========================================================================
+# LAYER 3: MULTI-LAYER ANTI-Z-FIGHTING PLINTH & FLOORING (>= 8mm steps)
+# ===========================================================================
+plinth_trim = box(8.46, 6.06, 0.045, z0=0.000) | bevel(top_rim, 0.012, segs=1)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+plinth_base = box(8.40, 6.00, 0.115, z0=0.005) | bevel(top_rim, 0.016, segs=1)
+  | mat("marble", color="#216B38", color2="#18522A", metallic=0.0, roughness=0.28)
+
+# 3 non-overlapping beveled oval ivory-travertine marble floor islands (z0=0.112..0.128, +8mm proud)
+_pad_gallery = cyl(1.75, 0.016, z0=0.112, segs=36) | bevel(top_rim, 0.003, segs=1)
+  | scale(1.22, 1.06, 1.0) | move(-1.82, 0.12, 0)
+_pad_mc = cyl(1.04, 0.016, z0=0.112, segs=32) | bevel(top_rim, 0.003, segs=1)
+  | scale(1.04, 1.14, 1.0) | move(1.85, 0.55, 0)
+_pad_b2b = cyl(0.72, 0.016, z0=0.112, segs=30) | bevel(top_rim, 0.003, segs=1)
+  | scale(1.02, 1.06, 1.0) | move(3.285, -1.50, 0)
+plinth_travertine = join(_pad_gallery, [_pad_mc, _pad_b2b])
+  | mat("marble", color="#F8FAF8", color2="#E8EFEA", metallic=0.0, roughness=0.34)
+
+# Champagne-gold geometric floor inlays (z0=0.120..0.136, +8mm proud of travertine pads; zero overlap)
+_inlay_front = box(6.30, 0.070, 0.016, z0=0.120) | bevel(top_rim, 0.003, segs=1) | move(0.0, -2.54, 0)
+_inlay_diag_l = box(0.065, 1.12, 0.016, z0=0.120) | bevel(top_rim, 0.003, segs=1) | rot(0, 0, 28) | move(-2.68, -1.96, 0)
+_inlay_center_axis = box(0.070, 1.46, 0.016, z0=0.120) | bevel(top_rim, 0.003, segs=1) | move(0.45, -1.72, 0)
+_inlay_mc_lead = box(0.070, 1.62, 0.016, z0=0.120) | bevel(top_rim, 0.003, segs=1) | move(1.85, -1.64, 0)
+_inlay_b2b_frame = box(0.065, 0.62, 0.016, z0=0.120) | bevel(top_rim, 0.003, segs=1) | rot(0, 0, -28) | move(2.74, -2.20, 0)
+plinth_inlay = join(_inlay_front, [_inlay_diag_l, _inlay_center_axis, _inlay_mc_lead, _inlay_b2b_frame])
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+# ===========================================================================
+# LAYER 2: LAYERED LUXURY SHOWROOM WALLS (Angled +/-15 deg wings, niches, louvers, LED washes)
+# ===========================================================================
+# 2A. Ivory Travertine primary wall slabs, sculpted pilasters & corner piers
+_wall_l_rear = box(3.86, 0.22, 3.36, z0=0.112) | bevel(vertical, 0.025, segs=2) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_wall_l_side = box(0.22, 3.55, 3.30, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(-4.05, -0.12, 0)
+_pilaster_c_l = box(0.28, 0.30, 3.64, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(-0.08, 2.66, 0)
+_wall_c_bridge = box(0.76, 0.22, 3.44, z0=0.112) | bevel(vertical, 0.02, segs=2) | move(0.36, 2.62, 0)
+_pilaster_mc_l = box(0.24, 0.28, 3.62, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(0.68, 2.55, 0)
+_pilaster_mc_r = box(0.24, 0.28, 3.62, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(3.04, 2.55, 0)
+_wall_r_rear = box(1.10, 0.22, 3.36, z0=0.112) | bevel(vertical, 0.025, segs=2) | rot(0, 0, -15) | move(3.48, 2.38, 0)
+_wall_r_side = box(0.22, 3.70, 3.30, z0=0.112) | bevel(vertical, 0.025, segs=2) | move(3.98, 0.10, 0)
+_pier_base_l = box(0.34, 0.36, 0.68, z0=0.112) | bevel(vertical, 0.05, segs=3) | move(-3.92, -2.08, 0)
+_pier_base_r = box(0.34, 0.36, 0.68, z0=0.112) | bevel(vertical, 0.05, segs=3) | move( 3.92, -2.08, 0)
+
+walls_travertine = join(_wall_l_rear, [
+  _wall_l_side, _pilaster_c_l, _wall_c_bridge, _pilaster_mc_l, _pilaster_mc_r,
+  _wall_r_rear, _wall_r_side, _pier_base_l, _pier_base_r
+]) | mat("marble", color="#F8FAF8", color2="#E9EFEA", metallic=0.0, roughness=0.42)
+
+# 2B. Calm matte Alabaster-Sage MC Backdrop behind Right-Center MC (x in [+0.75, +2.95], y >= +1.45)
+mc_backdrop_wall = box(2.26, 0.22, 3.42, z0=0.112) | bevel(vertical, 0.02, segs=2) | move(1.86, 2.55, 0)
+  | mat("matte", color="#ECF2ED", metallic=0.0, roughness=0.50)
+
+# 2C. Deep Forest Green (#216B38) recessed niches, sculpted piers & central portal medallion
+_niche_l_rear = box(3.16, 0.05, 2.74, z0=0.42) | move(0, -0.125, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_niche_l_side = box(0.05, 2.86, 2.66, z0=0.42) | move(-3.93, -0.12, 0)
+_niche_r_side = box(0.05, 2.94, 2.66, z0=0.42) | move(3.86, 0.10, 0)
+_pier_fl = box(0.28, 0.30, 2.68, z0=0.76) | bevel(vertical, 0.04, segs=3) | move(-3.92, -2.08, 0)
+_pier_fr = box(0.28, 0.30, 2.68, z0=0.76) | bevel(vertical, 0.04, segs=3) | move( 3.92, -2.08, 0)
+# Sculpted central portal brand fascia (width 4.10m, open cantilevered arch wings either side!)
+_portal_medallion = box(4.10, 0.32, 0.42, z0=3.34) | bevel(vertical, 0.10, segs=5) | move(0.0, -2.08, 0)
+_side_cornice_l = box(0.26, 4.78, 0.24, z0=3.38) | move(-4.03, 0.25, 0)
+_side_cornice_r = box(0.26, 4.78, 0.24, z0=3.38) | move( 3.96, 0.25, 0)
+
+walls_forest_green = join(_niche_l_rear, [
+  _niche_l_side, _niche_r_side, _pier_fl, _pier_fr,
+  _portal_medallion, _side_cornice_l, _side_cornice_r
+]) | mat("matte", color="#216B38", metallic=0.0, roughness=0.40)
+
+# 2D. Architectural Vertical Louvers (alternating Emerald #00A048 & Warm Teak #6E4B2E)
+_louver_lr_em = [
+  box(0.045, 0.085, 2.64, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, 18)
+  | move(lx, -0.172, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+  for lx in linspace(-1.40, 1.40, 8)
+]
+_louver_ls_em = [
+  box(0.085, 0.045, 2.56, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, -14)
+  | move(-3.88, ly, 0)
+  for ly in linspace(-1.35, 1.05, 7)
+]
+_louver_rs_em = [
+  box(0.085, 0.045, 2.56, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, 14)
+  | move(3.81, ly, 0)
+  for ly in linspace(-1.15, 1.35, 7)
+]
+# Fluted emerald strips on front piers
+_pier_flutes = [
+  box(0.030, 0.030, 2.48, z0=0.84) | move(px + ox, -2.23, 0)
+  for px in (-3.92, 3.92)
+  for ox in (-0.08, 0.0, 0.08)
+]
+walls_louvers_emerald = join(_louver_lr_em + _louver_ls_em + _louver_rs_em + _pier_flutes)
+  | mat("matte", color="#00A048", metallic=0.0, roughness=0.44)
+
+_louver_lr_tk = [
+  box(0.045, 0.085, 2.64, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, 18)
+  | move(lx, -0.172, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+  for lx in linspace(-1.20, 1.20, 7)
+]
+_louver_ls_tk = [
+  box(0.085, 0.045, 2.56, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, -14)
+  | move(-3.88, ly, 0)
+  for ly in linspace(-1.15, 0.85, 6)
+]
+_louver_rs_tk = [
+  box(0.085, 0.045, 2.56, z0=0.47) | bevel(vertical, 0.010, segs=1) | rot(0, 0, 14)
+  | move(3.81, ly, 0)
+  for ly in linspace(-0.94, 1.14, 6)
+]
+walls_louvers_teak = join(_louver_lr_tk + _louver_ls_tk + _louver_rs_tk)
+  | mat("walnut", color="#6E4B2E", metallic=0.0, roughness=0.46, plank=0.06)
+
+# 2E. Champagne-gold wall trim caps, niche frames & pier collars
+_cap_l_rear = box(3.94, 0.28, 0.075, z0=3.45) | bevel(vertical, 0.025, segs=2) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_cap_l_side = box(0.28, 3.63, 0.075, z0=3.39) | bevel(vertical, 0.025, segs=2) | move(-4.05, -0.12, 0)
+_cap_pil_cl = box(0.34, 0.36, 0.08, z0=3.73) | move(-0.08, 2.66, 0)
+_cap_pil_mcl = box(0.30, 0.34, 0.08, z0=3.71) | move(0.68, 2.55, 0)
+_cap_pil_mcr = box(0.30, 0.34, 0.08, z0=3.71) | move(3.04, 2.55, 0)
+_cap_mc_wall = box(2.30, 0.28, 0.075, z0=3.51) | move(1.86, 2.55, 0)
+_cap_r_rear = box(1.18, 0.28, 0.075, z0=3.45) | bevel(vertical, 0.025, segs=2) | rot(0, 0, -15) | move(3.48, 2.38, 0)
+_cap_r_side = box(0.28, 3.78, 0.075, z0=3.39) | bevel(vertical, 0.025, segs=2) | move(3.98, 0.10, 0)
+
+_niche_lr_top = box(3.26, 0.08, 0.05, z0=3.15) | move(0, -0.140, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_niche_lr_bot = box(3.26, 0.08, 0.05, z0=0.39) | move(0, -0.140, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_niche_ls_top = box(0.08, 2.94, 0.05, z0=3.07) | move(-3.92, -0.12, 0)
+_niche_ls_bot = box(0.08, 2.94, 0.05, z0=0.39) | move(-3.92, -0.12, 0)
+_niche_rs_top = box(0.08, 3.02, 0.05, z0=3.07) | move(3.85, 0.10, 0)
+_niche_rs_bot = box(0.08, 3.02, 0.05, z0=0.39) | move(3.85, 0.10, 0)
+
+# Champagne-gold frame molding around the center sculpture travertine bay
+_sc_frame_l = box(0.04, 0.06, 2.65, z0=0.55) | move(0.08, 2.50, 0)
+_sc_frame_r = box(0.04, 0.06, 2.65, z0=0.55) | move(0.56, 2.50, 0)
+_sc_frame_t = box(0.54, 0.06, 0.05, z0=3.18) | move(0.32, 2.50, 0)
+
+_pier_shoes = [
+  box(0.38, 0.40, 0.08, z0=0.112) | bevel(vertical, 0.05, segs=3) | move(px, -2.08, 0)
+  for px in (-3.92, 3.92)
+]
+_pier_mid_bands = [
+  box(0.36, 0.38, 0.045, z0=0.755) | bevel(vertical, 0.05, segs=3) | move(px, -2.08, 0)
+  for px in (-3.92, 3.92)
+]
+_pier_caps = [
+  box(0.36, 0.38, 0.06, z0=3.39) | bevel(vertical, 0.05, segs=3) | move(px, -2.08, 0)
+  for px in (-3.92, 3.92)
+]
+_portal_trim_top = box(4.18, 0.38, 0.045, z0=3.74) | bevel(vertical, 0.10, segs=5) | move(0.0, -2.08, 0)
+_portal_trim_bot = box(4.18, 0.38, 0.045, z0=3.31) | bevel(vertical, 0.10, segs=5) | move(0.0, -2.08, 0)
+
+walls_champagne_trim = join(_cap_l_rear, [
+  _cap_l_side, _cap_pil_cl, _cap_pil_mcl, _cap_pil_mcr, _cap_mc_wall, _cap_r_rear, _cap_r_side,
+  _niche_lr_top, _niche_lr_bot, _niche_ls_top, _niche_ls_bot, _niche_rs_top, _niche_rs_bot,
+  _sc_frame_l, _sc_frame_r, _sc_frame_t, _portal_trim_top, _portal_trim_bot
+] + _pier_shoes + _pier_mid_bands + _pier_caps) | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+# 2F. Warm architectural LED strip washes in wall niches, sculpture bay & portal soffit
+_led_lr_t = box(3.04, 0.03, 0.025, z0=3.12) | move(0, -0.155, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_led_lr_b = box(3.04, 0.03, 0.025, z0=0.44) | move(0, -0.155, 0) | rot(0, 0, 15) | move(-2.02, 2.22, 0)
+_led_ls_t = box(0.03, 2.74, 0.025, z0=3.04) | move(-3.90, -0.12, 0)
+_led_rs_t = box(0.03, 2.82, 0.025, z0=3.04) | move(3.83, 0.10, 0)
+_led_sc_t = box(0.46, 0.03, 0.025, z0=3.15) | move(0.32, 2.48, 0)
+_led_mc_wash = box(2.14, 0.03, 0.025, z0=3.48) | move(1.86, 2.43, 0)
+_led_portal = box(3.80, 0.04, 0.025, z0=3.29) | move(0.0, -2.08, 0)
+
+walls_led_wash = join(_led_lr_t, [_led_lr_b, _led_ls_t, _led_rs_t, _led_sc_t, _led_mc_wash, _led_portal])
+  | mat("neon", color="#FFF1C2", emissive="#FFE394", emission=1.1, metallic=0.0, roughness=0.25)
+
+# ===========================================================================
+# LAYER 1: COFFERED CHAMPAGNE CANOPY, SCULPTED PORTAL ARCHES & CHANDELIER
+# ===========================================================================
+# 1A. 11 Sweeping Warm-Teak Arched Coffered Ribs (z >= 3.48m over MC, max <= 3.83m)
+_rib_prof = [(-0.032, -0.055), (0.032, -0.055), (0.032, 0.055), (-0.032, 0.055)]
+_rib_xs = linspace(-3.65, 3.65, 11)
+_teak_ribs = [
+  sweep(
+    _rib_prof,
+    bezier([(rx, 2.46, 3.40), (rx, 0.30, 3.76), (rx, -2.05, 3.55)], segs=18)
+  )
+  for rx in _rib_xs
+]
+# 2 Sweeping wing arch beams connecting the corner piers to the central portal medallion
+_wing_arch_l = sweep(
+  [(-0.05, -0.06), (0.05, -0.06), (0.05, 0.06), (-0.05, 0.06)],
+  bezier([(-3.92, -2.08, 3.40), (-3.00, -2.08, 3.64), (-2.00, -2.08, 3.56)], segs=14)
+)
+_wing_arch_r = sweep(
+  [(-0.05, -0.06), (0.05, -0.06), (0.05, 0.06), (-0.05, 0.06)],
+  bezier([( 3.92, -2.08, 3.40), ( 3.00, -2.08, 3.64), ( 2.00, -2.08, 3.56)], segs=14)
+)
+canopy_teak_ribs = join(_teak_ribs + [_wing_arch_l, _wing_arch_r])
+  | mat("walnut", color="#6E4B2E", metallic=0.0, roughness=0.45, plank=0.08)
+
+# 1B. 11 Champagne-Gold Soffit Rib Inlays + Coffered Purlins + Sweeping Front Crown & Wing Arches
+_gold_rib_prof = [(-0.018, -0.016), (0.018, -0.016), (0.018, 0.016), (-0.018, 0.016)]
+_gold_rib_inlays = [
+  sweep(
+    _gold_rib_prof,
+    bezier([(rx, 2.46, 3.335), (rx, 0.30, 3.695), (rx, -2.05, 3.485)], segs=18)
+  )
+  for rx in _rib_xs
+]
+_coffer_purlins = [
+  box(7.60, 0.075, 0.055, z0=pz) | move(0.0, py, 0)
+  for (py, pz) in [(-1.10, 3.62), (0.15, 3.71), (1.35, 3.63), (2.32, 3.43)]
+]
+_portal_crown_arch = sweep(
+  [(-0.042, -0.028), (0.042, -0.028), (0.042, 0.028), (-0.042, 0.028)],
+  bezier([(-3.95, -2.08, 3.36), (-1.95, -2.08, 3.81), (0.0, -2.08, 3.82), (1.95, -2.08, 3.81), (3.95, -2.08, 3.36)], segs=28)
+)
+_wing_gold_l = sweep(
+  [(-0.035, -0.020), (0.035, -0.020), (0.035, 0.020), (-0.035, 0.020)],
+  bezier([(-3.92, -2.08, 3.33), (-3.00, -2.08, 3.57), (-2.00, -2.08, 3.49)], segs=14)
+)
+_wing_gold_r = sweep(
+  [(-0.035, -0.020), (0.035, -0.020), (0.035, 0.020), (-0.035, 0.020)],
+  bezier([( 3.92, -2.08, 3.33), ( 3.00, -2.08, 3.57), ( 2.00, -2.08, 3.49)], segs=14)
+)
+canopy_champagne_arches = join(_gold_rib_inlays + _coffer_purlins + [_portal_crown_arch, _wing_gold_l, _wing_gold_r])
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+# 1C. Large 3D Extruded Brand Title on Sculpted Front Portal Medallion (zero text boards)
+brand_title_3d = text3d("LINH DAN", size=0.44, depth=0.055) | rot(90, 0, 0)
+  | move(0.0, -2.248, 3.55)
+  | mat("brass", color="#E5C924", metallic=0.45, roughness=0.30)
+
+# 1D. Multi-Ring Concentric Champagne-Gold Chandelier over Left Gallery (-1.85, +0.10)
+# Lowest element at z=3.008m (>= 3.00m -> maxHeadroomM >= 1.60m above rear 1.38m slots)
+_ch_cx = -1.85
+_ch_cy = 0.10
+_ch_ring_out = torus(1.15, 0.030, segs=36) | move(_ch_cx, _ch_cy, 3.28)
+_ch_ring_mid = torus(0.76, 0.026, segs=32) | move(_ch_cx, _ch_cy, 3.16)
+_ch_ring_in  = torus(0.40, 0.022, segs=28) | move(_ch_cx, _ch_cy, 3.04)
+_ch_rods_out = [
+  cyl(0.010, 0.42, z0=3.28, segs=8)
+  | move(_ch_cx + 1.15 * cos(radians(a)), _ch_cy + 1.15 * sin(radians(a)), 0)
+  for a in (45, 135, 225, 315)
+]
+_ch_rods_mid = [
+  cyl(0.009, 0.54, z0=3.16, segs=8)
+  | move(_ch_cx + 0.76 * cos(radians(a)), _ch_cy + 0.76 * sin(radians(a)), 0)
+  for a in (0, 90, 180, 270)
+]
+_ch_rods_in = [
+  cyl(0.008, 0.66, z0=3.04, segs=8)
+  | move(_ch_cx + 0.40 * cos(radians(a)), _ch_cy + 0.40 * sin(radians(a)), 0)
+  for a in (60, 180, 300)
+]
+_ch_orb_caps = [
+  cyl(0.020, 0.022, z0=3.238, segs=10)
+  | move(_ch_cx + 1.15 * cos(radians(a)), _ch_cy + 1.15 * sin(radians(a)), 0)
+  for a in range(0, 360, 30)
+] + [
+  cyl(0.018, 0.022, z0=3.118, segs=10)
+  | move(_ch_cx + 0.76 * cos(radians(a)), _ch_cy + 0.76 * sin(radians(a)), 0)
+  for a in range(0, 360, 45)
+]
+chandelier_brass = join([_ch_ring_out, _ch_ring_mid, _ch_ring_in] + _ch_rods_out + _ch_rods_mid + _ch_rods_in + _ch_orb_caps)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.29)
+
+_ch_glow_out = torus(1.11, 0.014, segs=36) | move(_ch_cx, _ch_cy, 3.26)
+_ch_glow_mid = torus(0.72, 0.013, segs=32) | move(_ch_cx, _ch_cy, 3.14)
+_ch_glow_in  = torus(0.36, 0.011, segs=28) | move(_ch_cx, _ch_cy, 3.02)
+_ch_orbs = [
+  sphere(0.034, segs=12, rings=8)
+  | move(_ch_cx + 1.15 * cos(radians(a)), _ch_cy + 1.15 * sin(radians(a)), 3.210)
+  for a in range(0, 360, 30)
+] + [
+  sphere(0.030, segs=12, rings=8)
+  | move(_ch_cx + 0.76 * cos(radians(a)), _ch_cy + 0.76 * sin(radians(a)), 3.092)
+  for a in range(0, 360, 45)
+]
+chandelier_glow = join([_ch_glow_out, _ch_glow_mid, _ch_glow_in] + _ch_orbs)
+  | mat("neon", color="#FFF4CC", emissive="#FFE599", emission=1.5, metallic=0.0, roughness=0.22)
+
+# ===========================================================================
+# LAYER 4: FLUTED CURVED CONCIERGE DESK, BIOPHILIC PLANTERS & B2B LUXURY NOOK
+# ===========================================================================
+# 4A. Fluted Curved Teak & Ivory-Marble Concierge Desk at (1.85, -0.15)
+_desk_x = 1.85
+_desk_y = -0.15
+_desk_rot = -8
+
+desk_kick_gold = box(1.58, 0.50, 0.068, z0=0.120) | bevel(vertical, 0.18, segs=6)
+  | rot(0, 0, _desk_rot) | move(_desk_x, _desk_y, 0)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+desk_body = box(1.54, 0.48, 0.610, z0=0.182) | bevel(vertical, 0.18, segs=6)
+  | rot(0, 0, _desk_rot) | move(_desk_x, _desk_y, 0)
+  | mat("matte", color="#216B38", metallic=0.0, roughness=0.40)
+
+_desk_slats = [
+  box(0.036, 0.032, 0.575, z0=0.198) | bevel(vertical, 0.008, segs=1)
+  | move(sx, -0.244, 0) | rot(0, 0, _desk_rot) | move(_desk_x, _desk_y, 0)
+  for sx in linspace(-0.56, 0.56, 17)
+]
+desk_teak_flutes = join(_desk_slats)
+  | mat("walnut", color="#6E4B2E", metallic=0.0, roughness=0.46, plank=0.06)
+
+desk_cove_led = box(1.58, 0.51, 0.022, z0=0.785) | bevel(vertical, 0.18, segs=6)
+  | rot(0, 0, _desk_rot) | move(_desk_x, _desk_y, 0)
+  | mat("neon", color="#FFF1C2", emissive="#FFE394", emission=1.2, metallic=0.0, roughness=0.22)
+
+desk_top = box(1.66, 0.56, 0.048, z0=0.802) | bevel(vertical, 0.20, segs=6) | bevel(top_rim, 0.010, segs=1)
+  | rot(0, 0, _desk_rot) | move(_desk_x, _desk_y, 0)
+  | mat("marble", color="#F8FAF8", color2="#E8EFEA", metallic=0.0, roughness=0.32)
+
+# 4B. Far-Right Compact B2B Luxury Nook strictly in x in [+2.82, +3.75], y in [-2.05, -0.95]
+_nook_tx = 3.285
+_nook_ty = -1.50
+_tbl_base = cyl(0.21, 0.035, z0=0.120, segs=24) | move(_nook_tx, _nook_ty, 0)
+_tbl_col  = cyl(0.052, 0.54, z0=0.150, segs=18) | move(_nook_tx, _nook_ty, 0)
+_tbl_ring = cyl(0.16, 0.020, z0=0.662, segs=20) | move(_nook_tx, _nook_ty, 0)
+b2b_table_brass = join(_tbl_base, [_tbl_col, _tbl_ring])
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+b2b_table_top = cyl(0.34, 0.042, z0=0.678, segs=32) | bevel(top_rim, 0.008, segs=1)
+  | move(_nook_tx, _nook_ty, 0)
+  | mat("marble", color="#F8FAF8", color2="#E5ECE7", metallic=0.0, roughness=0.30)
+
+_cup_xy = [(3.19, -1.36), (3.38, -1.64)]
+_saucers = [cyl(0.052, 0.010, z0=0.718, segs=16) | move(cx, cy, 0) for (cx, cy) in _cup_xy]
+_cups = [cone(0.026, 0.034, 0.050, z0=0.724, segs=16) | move(cx, cy, 0) for (cx, cy) in _cup_xy]
+b2b_espresso_cups = join(_saucers + _cups)
+  | mat("ceramic", color="#216B38", metallic=0.0, roughness=0.22)
+
+_chair_specs = [
+  (3.10, -1.20, -70),
+  (3.47, -1.80, 110),
+]
+_ch_frames = [
+  box(0.34, 0.38, 0.045, z0=0.36) | bevel(vertical, 0.12, segs=4)
+  | add(box(0.050, 0.38, 0.34, z0=0.38) | bevel(vertical, 0.02, segs=2) | move(-0.145, 0, 0))
+  | add(box(0.24, 0.042, 0.22, z0=0.38) | bevel(vertical, 0.015, segs=2) | move(-0.04, -0.17, 0))
+  | add(box(0.24, 0.042, 0.22, z0=0.38) | bevel(vertical, 0.015, segs=2) | move(-0.04,  0.17, 0))
+  | rot(0, 0, ang) | move(cx, cy, 0)
+  for (cx, cy, ang) in _chair_specs
+]
+b2b_chair_teak = join(_ch_frames)
+  | mat("walnut", color="#6E4B2E", metallic=0.0, roughness=0.44)
+
+_ch_cushions = [
+  box(0.28, 0.30, 0.075, z0=0.398) | bevel(top_rim, 0.022, segs=2) | move(0.02, 0, 0)
+  | add(box(0.06, 0.28, 0.24, z0=0.46) | bevel(top_rim, 0.018, segs=2) | move(-0.095, 0, 0))
+  | rot(0, 0, ang) | move(cx, cy, 0)
+  for (cx, cy, ang) in _chair_specs
+]
+b2b_chair_cushions = join(_ch_cushions)
+  | mat("fabric", color="#00A048", metallic=0.0, roughness=0.72, sheen=0.45)
+
+_ch_legs = [
+  cyl(0.015, 0.25, z0=0.120, segs=10) | move(lx, ly, 0) | rot(0, 0, ang) | move(cx, cy, 0)
+  for (cx, cy, ang) in _chair_specs
+  for lx in (-0.12, 0.12)
+  for ly in (-0.14, 0.14)
+]
+b2b_chair_legs = join(_ch_legs)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+# 4C. 4 Architectural Ceramic Revolve Planters with Lush 3-Tier Sweep(Bezier) Fronds
+_pot_specs = [
+  (-3.62, -2.52, 0.120, 0.64),
+  (-3.65,  1.74, 0.120, 0.52),
+  ( 3.55,  1.95, 0.120, 0.58),
+  ( 3.62, -2.55, 0.120, 0.62),
+]
+_pots = [
+  revolve([
+    (0.0, 0.0), (0.16, 0.0), (0.24, 0.24), (0.23, 0.44),
+    (0.19, 0.50), (0.17, 0.46), (0.0, 0.46)
+  ], segs=24) | move(px, py, pz)
+  for (px, py, pz, sc) in _pot_specs
+]
+planters_ceramic = join(_pots)
+  | mat("ceramic", color="#F5F7F4", metallic=0.0, roughness=0.34)
+
+_pot_rings = [
+  torus(0.205, 0.014, segs=24) | move(px, py, pz + 0.48)
+  for (px, py, pz, sc) in _pot_specs
+]
+planters_brass_rims = join(_pot_rings)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+_pot_soils = [cyl(0.17, 0.03, z0=pz + 0.445, segs=18) | move(px, py, 0) for (px, py, pz, sc) in _pot_specs]
+_pot_stems = [
+  cyl(0.018, 0.40, z0=pz + 0.44, segs=10) | rot(0, 6, a) | move(px, py, 0)
+  for (px, py, pz, sc) in _pot_specs
+  for a in (0, 120, 240)
+]
+planters_soil = join(_pot_soils + _pot_stems)
+  | mat("walnut", color="#4A3423", metallic=0.0, roughness=0.72)
+
+_frond_prof = [(-0.068, -0.009), (0.0, -0.016), (0.068, -0.009), (0.068, 0.009), (0.0, 0.016), (-0.068, 0.009)]
+_frond_out = sweep(_frond_prof, bezier([(0, 0, 0), (0.18, 0, 0.24), (0.44, 0, 0.26), (0.66, 0, 0.06)], segs=12), scale=[0.35, 0.95, 1.15, 0.22])
+_frond_mid = sweep(_frond_prof, bezier([(0, 0, 0), (0.14, 0, 0.30), (0.34, 0, 0.40), (0.50, 0, 0.28)], segs=12), scale=[0.32, 0.88, 1.08, 0.20])
+_frond_top = sweep(_frond_prof, bezier([(0, 0, 0), (0.08, 0, 0.28), (0.18, 0, 0.46), (0.28, 0, 0.48)], segs=12), scale=[0.30, 0.82, 0.98, 0.18])
+_fronds_t0 = [
+  _frond_out | scale(sc * 0.95) | rot(0, 0, a) | move(px, py, pz + 0.62)
+  for (px, py, pz, sc) in _pot_specs
+  for a in (0, 51, 102, 154, 205, 257, 308)
+]
+_fronds_t1 = [
+  _frond_mid | scale(sc * 0.86) | rot(0, 0, a + 24) | move(px, py, pz + 0.72)
+  for (px, py, pz, sc) in _pot_specs
+  for a in (0, 60, 120, 180, 240, 300)
+]
+_fronds_t2 = [
+  _frond_top | scale(sc * 0.76) | rot(0, 0, a + 45) | move(px, py, pz + 0.78)
+  for (px, py, pz, sc) in _pot_specs
+  for a in (0, 90, 180, 270)
+]
+planters_foliage = join(_fronds_t0 + _fronds_t1 + _fronds_t2)
+  | mat("leaf", color="#00A048", metallic=0.0, roughness=0.42, subsurface=0.22)
+
+# ===========================================================================
+# LAYER 5: 6 SCULPTURAL BOUTIQUE GALLERY PEDESTALS (Staggered perspective gaps)
+# EXACT GLB [X, Y, Z] -> bob (x, -z, y):
+#   slot_01: (-0.68, -0.75, 0.84), rot= 5.0
+#   slot_02: (-1.95, -0.75, 0.84), rot=10.0
+#   slot_03: (-3.18, -0.72, 0.86), rot=15.0
+#   slot_04: (-0.15, +0.95, 1.38), rot= 4.0
+#   slot_05: (-1.70, +0.95, 1.38), rot= 9.0
+#   slot_06: (-3.25, +0.85, 1.38), rot=14.0
+# ===========================================================================
+_island_front_arc = sweep(
+  [(-0.38, -0.025), (0.38, -0.025), (0.36, 0.025), (-0.36, 0.025)],
+  bezier([(-3.30, -0.72, 0.145), (-1.95, -0.76, 0.145), (-0.58, -0.75, 0.145)], segs=24)
+)
+_island_rear_arc = sweep(
+  [(-0.38, -0.025), (0.38, -0.025), (0.36, 0.025), (-0.36, 0.025)],
+  bezier([(-3.35, 0.85, 0.145), (-1.70, 0.96, 0.145), (-0.08, 0.95, 0.145)], segs=24)
+)
+pedestals_gallery_islands = join(_island_front_arc, [_island_rear_arc])
+  | mat("marble", color="#F4F7F4", color2="#E3EBE6", metallic=0.0, roughness=0.34)
+
+# Oval/elliptical pedestal bases & wide 0.936m x 0.648m top caps so scale=0.62 stand bases sit 100% flush
+_ped_specs = [
+  (-0.68, -0.75, 0.84, 0.42, 0.30,  5.0, 0),  # slot_01 (front-inner)
+  (-1.95, -0.75, 0.84, 0.41, 0.29, 10.0, 1),  # slot_02 (front-mid)
+  (-3.18, -0.72, 0.86, 0.41, 0.29, 15.0, 2),  # slot_03 (front-outer)
+  (-0.15,  0.95, 1.38, 0.40, 0.28,  4.0, 1),  # slot_04 (rear-inner, open gap right of slot_01)
+  (-1.70,  0.95, 1.38, 0.41, 0.28,  9.0, 2),  # slot_05 (rear-mid, open gap between slot_01 & slot_02)
+  (-3.25,  0.85, 1.38, 0.41, 0.29, 14.0, 1),  # slot_06 (rear-outer, open gap between slot_02 & slot_03)
+]
+
+_ped_steps = [
+  cyl(rx + 0.03, 0.085, z0=0.162, segs=28) | bevel(top_rim, 0.010, segs=1)
+  | scale(1.0, ry / rx, 1.0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+]
+_ped_bodies_cyl = [
+  cyl(rx - 0.03, h - 0.29, z0=0.238, segs=28) | scale(1.0, ry / rx, 1.0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+  if kind != 2
+]
+_ped_bodies_rev = [
+  revolve([
+    (0.0, 0.0), (rx - 0.01, 0.0), (rx - 0.055, (h - 0.29) * 0.45),
+    (rx - 0.02, h - 0.29), (0.0, h - 0.29)
+  ], segs=28) | scale(1.0, ry / rx, 1.0) | move(0, 0, 0.238)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+  if kind == 2
+]
+pedestals_forest_bodies = join(_ped_steps + _ped_bodies_cyl + _ped_bodies_rev)
+  | mat("matte", color="#216B38", metallic=0.0, roughness=0.38)
+
+_ped_flutes_em = [
+  cyl(0.020, h - 0.31, z0=0.248, segs=10)
+  | move((rx - 0.020) * cos(radians(a)), (ry - 0.020) * sin(radians(a)), 0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+  if kind == 1
+  for a in range(0, 360, 30)
+]
+pedestals_flutes_emerald = join(_ped_flutes_em)
+  | mat("matte", color="#00A048", metallic=0.0, roughness=0.42)
+
+_ped_flutes_tk = [
+  cyl(0.020, h - 0.31, z0=0.248, segs=10)
+  | move((rx - 0.020) * cos(radians(a)), (ry - 0.020) * sin(radians(a)), 0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+  if kind == 0
+  for a in range(0, 360, 24)
+]
+pedestals_flutes_teak = join(_ped_flutes_tk)
+  | mat("walnut", color="#6E4B2E", metallic=0.0, roughness=0.46)
+
+_ped_neck_rings = [
+  cyl(0.445, 0.036, z0=h - 0.088, segs=32) | scale(1.03, 0.71, 1.0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+]
+_ped_waist_rings = [
+  torus(rx - 0.042, 0.012, segs=28) | scale(1.0, ry / rx, 1.0)
+  | rot(0, 0, rz) | move(px, py, 0.238 + (h - 0.29) * 0.45)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+  if kind == 2
+]
+_ped_base_rings = [
+  torus(rx + 0.012, 0.014, segs=28) | scale(1.0, ry / rx, 1.0)
+  | rot(0, 0, rz) | move(px, py, 0.242)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+]
+pedestals_brass_rings = join(_ped_neck_rings + _ped_waist_rings + _ped_base_rings)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.30)
+
+_ped_leds = [
+  torus(0.438, 0.011, segs=32) | scale(1.03, 0.71, 1.0)
+  | rot(0, 0, rz) | move(px, py, h - 0.056)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+]
+pedestals_led_halos = join(_ped_leds)
+  | mat("neon", color="#FFF1C2", emissive="#FFE394", emission=1.25, metallic=0.0, roughness=0.22)
+
+# Flat Open Oval Ivory-Travertine Marble Top Caps (0.936m x 0.648m; EXACT top z = 0.84, 0.84, 0.86, 1.38, 1.38, 1.38)
+_ped_tops = [
+  cyl(0.45, 0.052, z0=h - 0.052, segs=32) | bevel(top_rim, 0.007, segs=1)
+  | scale(1.04, 0.72, 1.0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rx, ry, rz, kind) in _ped_specs
+]
+pedestals_marble_tops = join(_ped_tops)
+  | mat("marble", color="#F8FAF8", color2="#EAEFEA", metallic=0.0, roughness=0.30)
+
+# ===========================================================================
+# LAYER 6: SIGNATURE 3D SCULPTURE (Center-Rear Sunburst Asparagus & Champagne Halo)
+# Strictly bounded within x in [+0.10, +0.80], y_bob in [+1.55, +2.15] (0 text)
+# ===========================================================================
+_sc_x = 0.45
+_sc_y = 1.85
+
+_sc_step = cyl(0.28, 0.08, z0=0.120, segs=30) | bevel(top_rim, 0.010, segs=1)
+  | scale(1.06, 0.92, 1.0) | move(_sc_x, _sc_y, 0)
+_sc_body = revolve([
+  (0.0, 0.0), (0.24, 0.0), (0.19, 0.28), (0.23, 0.48), (0.0, 0.48)
+], segs=28) | scale(1.04, 0.92, 1.0) | move(_sc_x, _sc_y, 0.195)
+sculpture_plinth_base = join(_sc_step, [_sc_body])
+  | mat("marble", color="#216B38", color2="#18522A", metallic=0.0, roughness=0.34)
+
+sculpture_plinth_top = cyl(0.26, 0.048, z0=0.672, segs=30) | bevel(top_rim, 0.008, segs=1)
+  | scale(1.04, 0.92, 1.0) | move(_sc_x, _sc_y, 0)
+  | mat("marble", color="#F8FAF8", color2="#E8EFEA", metallic=0.0, roughness=0.30)
+
+sculpture_plinth_led = torus(0.245, 0.011, segs=30) | scale(1.05, 0.92, 1.0)
+  | move(_sc_x, _sc_y, 0.200)
+  | mat("neon", color="#FFF1C2", emissive="#FFE394", emission=1.3, metallic=0.0, roughness=0.22)
+
+_spear_prof = [(-0.018, -0.012), (0.018, -0.012), (0.012, 0.014), (-0.012, 0.014)]
+_spear_specs = [
+  ( 0.00,  0.00, 2.38,  0.00,  0.00),
+  (-0.08, -0.04, 2.18, -0.04, -0.02),
+  ( 0.08, -0.04, 2.22,  0.04, -0.02),
+  (-0.14,  0.03, 1.98, -0.08,  0.02),
+  ( 0.14,  0.03, 2.02,  0.08,  0.02),
+  (-0.05,  0.09, 2.12, -0.03,  0.05),
+  ( 0.05,  0.09, 2.14,  0.03,  0.05),
+  (-0.18, -0.05, 1.78, -0.10, -0.03),
+  ( 0.18, -0.05, 1.82,  0.10, -0.03),
+]
+_spears = [
+  sweep(
+    _spear_prof,
+    bezier([
+      (_sc_x + ox * 0.45, _sc_y + oy * 0.45, 0.715),
+      (_sc_x + ox * 1.15, _sc_y + oy * 1.15, 0.72 + (zt - 0.72) * 0.55),
+      (_sc_x + ox + dx, _sc_y + oy + dy, zt)
+    ], segs=16),
+    scale=[1.15, 0.85, 0.18]
+  )
+  for (ox, oy, zt, dx, dy) in _spear_specs
+]
+_spear_tips = [
+  cone(0.014, 0.002, 0.065, z0=zt - 0.01, segs=8) | move(_sc_x + ox + dx, _sc_y + oy + dy, 0)
+  for (ox, oy, zt, dx, dy) in _spear_specs
+]
+sculpture_asparagus_spears = join(_spears + _spear_tips)
+  | mat("leaf", color="#00A048", metallic=0.0, roughness=0.38, subsurface=0.22)
+
+_sc_halo_out = torus(0.31, 0.018, segs=36) | rot(90, 0, 0) | move(_sc_x, _sc_y, 1.72)
+_sc_halo_in  = torus(0.22, 0.014, segs=32) | rot(90, 0, 0) | move(_sc_x, _sc_y, 1.72)
+_sc_collar   = cyl(0.245, 0.028, z0=0.648, segs=28) | scale(1.04, 0.92, 1.0) | move(_sc_x, _sc_y, 0)
+_sc_rays = [
+  box(0.014, 0.018, 0.10, z0=0.22) | rot(0, a, 0) | move(_sc_x, _sc_y, 1.72)
+  for a in range(0, 360, 30)
+]
+_sc_core_orb = sphere(0.055, segs=16, rings=12) | move(_sc_x, _sc_y, 1.72)
+sculpture_champagne_halo = join([_sc_halo_out, _sc_halo_in, _sc_collar, _sc_core_orb] + _sc_rays)
+  | mat("brass", color="#D8B858", metallic=0.45, roughness=0.28)
+
+# ===========================================================================
+# GLB SCENE-GRAPH HIERARCHY (linh_dan_booth/*)
+# ===========================================================================
+group("linh_dan_booth/plinth", ["plinth_trim", "plinth_base", "plinth_travertine", "plinth_inlay"], pivot=(0, 0, 0))
+group("linh_dan_booth/walls", [
+  "walls_travertine", "mc_backdrop_wall", "walls_forest_green",
+  "walls_louvers_emerald", "walls_louvers_teak", "walls_champagne_trim", "walls_led_wash"
+], pivot=(0, 2.2, 0))
+group("linh_dan_booth/canopy", [
+  "canopy_teak_ribs", "canopy_champagne_arches", "brand_title_3d",
+  "chandelier_brass", "chandelier_glow"
+], pivot=(0, 0, 3.4))
+group("linh_dan_booth/interiors", [
+  "desk_kick_gold", "desk_body", "desk_teak_flutes", "desk_cove_led", "desk_top",
+  "b2b_table_brass", "b2b_table_top", "b2b_espresso_cups",
+  "b2b_chair_teak", "b2b_chair_cushions", "b2b_chair_legs",
+  "planters_ceramic", "planters_brass_rims", "planters_soil", "planters_foliage"
+], pivot=(1.85, -0.5, 0.12))
+group("linh_dan_booth/pedestals", [
+  "pedestals_gallery_islands", "pedestals_forest_bodies", "pedestals_flutes_emerald",
+  "pedestals_flutes_teak", "pedestals_brass_rings", "pedestals_led_halos", "pedestals_marble_tops"
+], pivot=(-1.85, 0.15, 0.12))
+group("linh_dan_booth/sculpture", [
+  "sculpture_plinth_base", "sculpture_plinth_top", "sculpture_plinth_led",
+  "sculpture_asparagus_spears", "sculpture_champagne_halo"
+], pivot=(0.45, 1.85, 0.12))
+
+# ===========================================================================
+# STUDIO RENDER CHECK CAMERAS
+# ===========================================================================
+world(top=(0.94, 0.96, 0.94), horizon=(0.96, 0.98, 0.96), bottom=(0.89, 0.91, 0.89), strength=0.95)
+ground(color=(0.87, 0.89, 0.87), roughness=0.65)
+light("area", at=(0.0, -7.2, 6.4), look=(0.0, 0.2, 1.4), power=1300, size=(6.8, 3.2), color=(1.0, 0.98, 0.94))
+light("area", at=(-4.8, -4.8, 4.8), look=(-1.8, 0.2, 1.3), power=700, size=(3.2, 2.5), color=(1.0, 0.97, 0.92))
+light("area", at=( 4.8, -4.8, 4.8), look=( 1.8, 0.2, 1.3), power=700, size=(3.2, 2.5), color=(1.0, 0.97, 0.92))
+
+_cam_at   = (0.0, -9.2, 2.95) if view_id == 0 else ((-3.8, -7.6, 2.65) if view_id == 1 else (3.6, -6.8, 2.45))
+_cam_look = (0.0,  0.2, 1.45) if view_id == 0 else ((-1.4,  0.2, 1.35) if view_id == 1 else (1.8,  0.1, 1.30))
+camera(_cam_at, _cam_look, fov=45)
+render(size=(1280, 720), spp=24, bounces=6, tonemap="aces", clamp=10)

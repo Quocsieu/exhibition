@@ -129,24 +129,25 @@ export function detectVisitorLanguage(text: string, fallback: AiLiveLanguage = '
 }
 
 function formatPriceText(product: V28Product, lang: AiLiveLanguage): string {
-  if (product.price === null || product.price === undefined) {
+  const numPrice = Number(product.price);
+  if (!Number.isFinite(numPrice) || !(numPrice > 0)) {
     switch (lang) {
       case 'en':
         return 'contact us for pricing';
       case 'zh':
-        return '价格面议';
+        return '面议（欢迎联系咨询）';
       case 'ko':
         return '가격 문의';
       case 'th':
         return 'กรุณาสอบถามราคา';
       default:
-        return 'liên hệ để biết giá ưu đãi';
+        return 'liên hệ để nhận báo giá';
     }
   }
-  const formatted = product.price.toLocaleString('vi-VN');
+  const formatted = numPrice.toLocaleString('vi-VN');
   const cur = (product.currency || 'VND').toUpperCase();
   if (lang === 'en') return `${formatted} ${cur}`;
-  if (lang === 'zh') return `${formatted} ${cur}`;
+  if (lang === 'zh') return `${formatted} ${cur === 'VND' ? '越南盾' : cur}`;
   if (lang === 'ko') return `${formatted} ${cur}`;
   if (lang === 'th') return `${formatted} ${cur}`;
   return `${formatted} đồng`;
@@ -287,11 +288,66 @@ export class V28AiLiveMcService {
       ? this.db.listProducts({ companyId: booth.companyId, status: 'active', limit: 20 }).items
       : [];
 
-    // Translate all items in parallel when non-Vietnamese so 100% of scriptText is in target language immediately
-    const translatedProductMap = new Map<string, { name: string; description: string }>();
-    if (TRANSLATION_TARGET_MAP[language] && products.length > 0) {
+    const logicalVoiceId =
+      language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+    const exactSlotKey = logicalVoiceId ? `ai_live_${language}` : `ai_live_v3_${language}`;
+    const hasDiacriticVi = (text: string) => {
+      const stripped = text.replaceAll(shopName, '').replaceAll(booth.name, '');
+      const viWordMatches = stripped.match(
+        /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+/gi
+      );
+      return Boolean(viWordMatches && viWordMatches.length >= 3);
+    };
+
+    // Priority 1a: Resolve pre-cached audio & offline native transcripts from DB BEFORE calling external translate API
+    const preResolvedMap = new Map<string, { audioUrl: string; transcript: string }>();
+    if (this.audioCacheService && products.length > 0) {
       await Promise.all(
         products.map(async (p) => {
+          try {
+            const existingAiLive = await this.audioCacheService!.resolveAudioFirst({
+              entityType: 'product',
+              entityId: p.id,
+              slotKey: exactSlotKey,
+              logicalVoiceId,
+            });
+            const matchedExactAiLive =
+              existingAiLive?.asset?.slotKey === exactSlotKey ? existingAiLive : null;
+            const existingProductVoice =
+              matchedExactAiLive ||
+              (logicalVoiceId
+                ? await this.audioCacheService!.resolveAudioFirst({
+                    entityType: 'product',
+                    entityId: p.id,
+                    logicalVoiceId,
+                  })
+                : null);
+            const candidateTranscript = existingProductVoice?.asset?.transcript?.trim() || '';
+            const hasStaleVietnamese =
+              Boolean(TRANSLATION_TARGET_MAP[language]) && hasDiacriticVi(candidateTranscript);
+            if (existingProductVoice?.asset?.audioUrl && !hasStaleVietnamese) {
+              preResolvedMap.set(p.id, {
+                audioUrl: existingProductVoice.asset.audioUrl,
+                transcript: candidateTranscript,
+              });
+            }
+          } catch {
+            // ignore lookup errors
+          }
+        })
+      );
+    }
+
+    // Translate only remaining items lacking pre-cached non-VI transcripts
+    const translatedProductMap = new Map<string, { name: string; description: string }>();
+    const needTranslate = products.filter((p) => {
+      if (!TRANSLATION_TARGET_MAP[language]) return false;
+      const pre = preResolvedMap.get(p.id);
+      return !(pre && pre.transcript);
+    });
+    if (needTranslate.length > 0) {
+      await Promise.all(
+        needTranslate.map(async (p) => {
           const [tName, tDesc] = await Promise.all([
             translateTextFromVi(p.name, language),
             p.description ? translateTextFromVi(p.description.slice(0, 140), language) : Promise.resolve(''),
@@ -302,61 +358,25 @@ export class V28AiLiveMcService {
     }
 
     const items: AiLiveLoopItem[] = [];
-    const displayShopName = TRANSLATION_TARGET_MAP[language]
-      ? await translateTextFromVi(shopName, language)
-      : shopName;
+    const displayShopName =
+      TRANSLATION_TARGET_MAP[language] && needTranslate.length > 0
+        ? await translateTextFromVi(shopName, language)
+        : shopName;
     for (let idx = 0; idx < products.length; idx++) {
       const p = products[idx];
+      const pre = preResolvedMap.get(p.id);
       const tr = translatedProductMap.get(p.id);
-      let scriptText = tr
-        ? buildProductLoopScript(displayShopName, { ...p, name: tr.name, description: tr.description }, language, idx)
-        : buildProductLoopScript(displayShopName, p, language, idx);
+      let scriptText = pre?.transcript && TRANSLATION_TARGET_MAP[language]
+        ? pre.transcript
+        : tr
+          ? buildProductLoopScript(displayShopName, { ...p, name: tr.name, description: tr.description }, language, idx)
+          : buildProductLoopScript(displayShopName, p, language, idx);
       const hash = crypto.createHash('sha1').update(`${boothId}:${p.id}:${language}:${scriptText}`).digest('hex').slice(0, 12);
       const cacheKey = `${boothId}:${p.id}:${language}:${hash}`;
-      let audioUrl = this.loopAudioCache.get(cacheKey) || null;
+      let audioUrl = pre?.audioUrl || this.loopAudioCache.get(cacheKey) || null;
       let cached = Boolean(audioUrl);
-
-      const logicalVoiceId =
-        language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
-
-      // Priority 1: Reuse existing cached/pre-generated Dual-Voice MP3 or exact v2 language AI-Live slot audio (0ms)
-      if (!audioUrl && this.audioCacheService) {
-        try {
-          const exactSlotKey = logicalVoiceId ? `ai_live_${language}` : `ai_live_v3_${language}`;
-          const existingAiLive = await this.audioCacheService.resolveAudioFirst({
-            entityType: 'product',
-            entityId: p.id,
-            slotKey: exactSlotKey,
-            logicalVoiceId,
-          });
-          const matchedExactAiLive =
-            existingAiLive?.asset?.slotKey === exactSlotKey ? existingAiLive : null;
-          const existingProductVoice =
-            matchedExactAiLive ||
-            (logicalVoiceId
-              ? await this.audioCacheService.resolveAudioFirst({
-                entityType: 'product',
-                entityId: p.id,
-                logicalVoiceId,
-              })
-              : null);
-          const candidateTranscript = existingProductVoice?.asset?.transcript?.trim() || '';
-          const hasStaleVietnamese =
-            Boolean(TRANSLATION_TARGET_MAP[language]) &&
-            /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(
-              candidateTranscript.replace(shopName, '')
-            );
-          if (existingProductVoice?.asset?.audioUrl && !hasStaleVietnamese) {
-            audioUrl = existingProductVoice.asset.audioUrl;
-            if (candidateTranscript && TRANSLATION_TARGET_MAP[language]) {
-              scriptText = candidateTranscript;
-            }
-            this.loopAudioCache.set(cacheKey, audioUrl);
-            cached = true;
-          }
-        } catch {
-          // ignore lookup errors
-        }
+      if (audioUrl) {
+        this.loopAudioCache.set(cacheKey, audioUrl);
       }
 
       items.push({
@@ -390,6 +410,49 @@ export class V28AiLiveMcService {
     const company = booth.companyId ? this.db.getCompanyById(booth.companyId) : null;
     const shopName = company?.name || booth.name;
     const variantIdx = Array.from(product.id).reduce((acc, ch) => acc + ch.charCodeAt(0), 0);
+
+    const logicalVoiceId =
+      language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
+    const isVietnameseRegional = Boolean(logicalVoiceId);
+    const exactSlotKey = isVietnameseRegional ? `ai_live_${language}` : `ai_live_v3_${language}`;
+
+    // Priority 1: Serve pre-cached audio + native offline transcript directly (0ms, works offline)
+    if (this.audioCacheService) {
+      try {
+        const existingAiLive = await this.audioCacheService.resolveAudioFirst({
+          entityType: 'product',
+          entityId: product.id,
+          slotKey: exactSlotKey,
+          logicalVoiceId,
+        });
+        const matchedExactAiLive =
+          existingAiLive?.asset?.slotKey === exactSlotKey ? existingAiLive : null;
+        const existingProductVoice =
+          matchedExactAiLive ||
+          (logicalVoiceId
+            ? await this.audioCacheService.resolveAudioFirst({
+                entityType: 'product',
+                entityId: product.id,
+                logicalVoiceId,
+              })
+            : null);
+        const candidateTranscript = existingProductVoice?.asset?.transcript?.trim() || '';
+        const stripped = candidateTranscript.replaceAll(shopName, '').replaceAll(booth.name, '');
+        const viWordMatches = stripped.match(
+          /[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]+/gi
+        );
+        const hasStaleVietnamese =
+          Boolean(TRANSLATION_TARGET_MAP[language]) && Boolean(viWordMatches && viWordMatches.length >= 3);
+        if (existingProductVoice?.asset?.audioUrl && !hasStaleVietnamese) {
+          const finalScript =
+            candidateTranscript || buildProductLoopScript(shopName, product, language, variantIdx);
+          return { audioUrl: existingProductVoice.asset.audioUrl, scriptText: finalScript, cached: true };
+        }
+      } catch {
+        // continue to synthesis
+      }
+    }
+
     let scriptText = buildProductLoopScript(shopName, product, language, variantIdx);
     if (TRANSLATION_TARGET_MAP[language]) {
       const [tShop, tName, tDesc] = await Promise.all([
@@ -406,21 +469,29 @@ export class V28AiLiveMcService {
 
     if (!this.audioCacheService) return { audioUrl: null, scriptText, cached: false };
     const langMeta = AI_LIVE_LANGUAGES.find((l) => l.code === language);
-    const logicalVoiceId =
-      language === 'vi-north' ? 'vi-north' : language === 'vi-south' ? 'vi-south' : undefined;
-    const isVietnameseRegional = Boolean(logicalVoiceId);
     const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
+    const ttsCfg = this.audioCacheService.getTtsConfigSnapshot();
+    const edgeAvailable =
+      ttsCfg.edgeUnofficialEnabled || (ttsCfg.azureSpeechKey.length > 8 && ttsCfg.azureSpeechRegion.length > 1);
+    const preferredProvider = isVietnameseRegional ? 'gemini' : edgeAvailable ? 'edge' : 'gemini';
+    const targetVoiceId = isVietnameseRegional
+      ? regionalPreset?.providerVoiceId || 'Aoede'
+      : edgeAvailable
+        ? langMeta?.edgeVoiceId
+        : 'Aoede';
+
     try {
       const synth = await this.audioCacheService.synthesizeRealtimeCached({
         text: scriptText,
         entityType: 'product',
         entityId: product.id,
-        slotKey: isVietnameseRegional ? `ai_live_${language}` : `ai_live_v3_${language}`,
+        slotKey: exactSlotKey,
         language: langMeta?.speechLang || 'vi-VN',
         logicalVoiceId,
-        voiceId: isVietnameseRegional ? regionalPreset?.providerVoiceId || 'Aoede' : langMeta?.edgeVoiceId,
+        voiceId: targetVoiceId,
         style: isVietnameseRegional ? regionalPreset?.style : langMeta?.ttsStyle,
-        preferredProvider: isVietnameseRegional ? 'gemini' : 'edge',
+        preferredProvider,
+        allowFallback: true,
         bypassPermissionCooldown: true,
       });
       const url = synth?.asset?.audioUrl || null;
@@ -506,6 +577,15 @@ export class V28AiLiveMcService {
               : undefined;
         const isVietnameseRegional = Boolean(logicalVoiceId);
         const regionalPreset = logicalVoiceId ? resolveRegionalVoicePreset(logicalVoiceId) : null;
+        const ttsCfg = this.audioCacheService.getTtsConfigSnapshot();
+        const edgeAvailable =
+          ttsCfg.edgeUnofficialEnabled || (ttsCfg.azureSpeechKey.length > 8 && ttsCfg.azureSpeechRegion.length > 1);
+        const preferredProvider = isVietnameseRegional ? 'gemini' : edgeAvailable ? 'edge' : 'gemini';
+        const targetVoiceId = isVietnameseRegional
+          ? regionalPreset?.providerVoiceId || 'Aoede'
+          : edgeAvailable
+            ? langMeta?.edgeVoiceId
+            : 'Aoede';
         const synth = await this.audioCacheService.synthesizeRealtimeCached({
           text: answerText,
           entityType: 'faq',
@@ -513,9 +593,10 @@ export class V28AiLiveMcService {
           slotKey: `ai_live_ask_${detectedLanguage}`,
           language: langMeta?.speechLang || 'vi-VN',
           logicalVoiceId,
-          voiceId: isVietnameseRegional ? regionalPreset?.providerVoiceId || 'Aoede' : langMeta?.edgeVoiceId,
+          voiceId: targetVoiceId,
           style: isVietnameseRegional ? regionalPreset?.style : langMeta?.ttsStyle,
-          preferredProvider: isVietnameseRegional ? 'gemini' : 'edge',
+          preferredProvider,
+          allowFallback: true,
           bypassPermissionCooldown: true,
         });
         audioUrl = synth?.asset?.audioUrl || null;

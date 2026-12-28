@@ -26,7 +26,7 @@ import {
   type GuidedRouteResult,
   type RoutePoint,
 } from '../../services/v28NavigationEngine';
-import { getTextureCacheStats, getV28CustomBoothGlbUrl } from './v28BoothAssets';
+import { getTextureCacheStats, getV28CustomBoothSpec } from './v28BoothAssets';
 import { V27VisualKitLayer, useV27TerrazzoFloorTexture } from './V27VisualKit';
 import {
   getMcPersonSegmenter,
@@ -468,8 +468,22 @@ const HumanAiMc3D: React.FC<{
   isSpeaking: boolean;
   lookTargetLocalX?: number | null;
   tintColor?: string;
+  mcLocalOffset?: readonly [number, number, number];
+  mcRotationY?: number;
+  voicePillOffset?: readonly [number, number, number];
   onActivate: () => void;
-}> = React.memo(({ portraitUrl, talkingVideoUrl, lipSyncVideoUrl, isSpeaking, lookTargetLocalX = null, tintColor = '#ffffff', onActivate }) => {
+}> = React.memo(({
+  portraitUrl,
+  talkingVideoUrl,
+  lipSyncVideoUrl,
+  isSpeaking,
+  lookTargetLocalX = null,
+  tintColor = '#ffffff',
+  mcLocalOffset,
+  mcRotationY,
+  voicePillOffset,
+  onActivate,
+}) => {
   const voiceSnapshot = useGlobalVoiceSnapshot();
   const [uiLocale] = useUiLocale();
   const [portraitTex, setPortraitTex] = useState<THREE.Texture | null>(null);
@@ -900,54 +914,61 @@ const HumanAiMc3D: React.FC<{
     };
   }, [chromaShaderMat, fallbackTex]);
 
+  const [mcBaseX, mcBaseY, mcBaseZ] = mcLocalOffset ?? [0, 0, -0.84];
+  const pillPos: [number, number, number] = voicePillOffset
+    ? [voicePillOffset[0], voicePillOffset[1], voicePillOffset[2]]
+    : [-1.25, 0.44, 0.78];
+
   return (
     <group>
       {/* Human AI MC Presenter behind the red-cloth table (auto cutout + breathing + look-at + backdrop shadow) */}
-      <group
-        ref={mcMotionGroupRef}
-        position={[0, 2.44, -0.84]}
-        onClick={(e) => {
-          e.stopPropagation();
-          onActivate();
-        }}
-        onPointerOver={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'pointer';
-        }}
-        onPointerOut={(e) => {
-          e.stopPropagation();
-          document.body.style.cursor = 'auto';
-        }}
-      >
-        {/* Soft studio drop shadow cast on booth backdrop behind MC */}
-        <mesh
-          position={[0.04, -0.02, -0.10]}
-          scale={[1.18, 1.04, 1]}
-          geometry={HUMAN_MC_PLANE_GEOM}
+      <group position={[mcBaseX, mcBaseY, mcBaseZ]} rotation={[0, mcRotationY ?? 0, 0]}>
+        <group
+          ref={mcMotionGroupRef}
+          position={[0, 2.44, 0]}
+          onClick={(e) => {
+            e.stopPropagation();
+            onActivate();
+          }}
+          onPointerOver={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'pointer';
+          }}
+          onPointerOut={(e) => {
+            e.stopPropagation();
+            document.body.style.cursor = 'auto';
+          }}
         >
-          <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
-        </mesh>
-        <mesh key={`mc-mesh-${mcBgMode}`} position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
-          {mcBgMode === 'chroma' && chromaShaderMat ? (
-            <primitive object={chromaShaderMat} attach="material" />
-          ) : (
-            <meshBasicMaterial
-              key={`mc-mat-${mcBgMode}`}
-              ref={matRef}
-              map={initialTex}
-              color={tintColor}
-              alphaMap={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? undefined : featherAlphaTex}
-              transparent
-              alphaTest={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? 0.05 : 0.5}
-              toneMapped={false}
-            />
-          )}
-        </mesh>
+          {/* Soft studio drop shadow cast on booth backdrop behind MC */}
+          <mesh
+            position={[0.04, -0.02, -0.10]}
+            scale={[1.18, 1.04, 1]}
+            geometry={HUMAN_MC_PLANE_GEOM}
+          >
+            <meshBasicMaterial map={mcShadowTex} transparent opacity={0.48} depthWrite={false} />
+          </mesh>
+          <mesh key={`mc-mesh-${mcBgMode}`} position={[0, 0, 0.024]} geometry={HUMAN_MC_PLANE_GEOM}>
+            {mcBgMode === 'chroma' && chromaShaderMat ? (
+              <primitive object={chromaShaderMat} attach="material" />
+            ) : (
+              <meshBasicMaterial
+                key={`mc-mat-${mcBgMode}`}
+                ref={matRef}
+                map={initialTex}
+                color={tintColor}
+                alphaMap={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? undefined : featherAlphaTex}
+                transparent
+                alphaTest={mcBgMode === 'transparent' || mcBgMode === 'segmented' ? 0.05 : 0.5}
+                toneMapped={false}
+              />
+            )}
+          </mesh>
+        </group>
       </group>
 
       {/* Voice selector pill mounted flat on front-left OUTSIDE scaled red tablecloth (Vietnamese only) */}
       {uiLocale === 'vi' && (
-        <group position={[-1.25, 0.44, 0.78]}>
+        <group position={pillPos} rotation={[0, mcRotationY ?? 0, 0]}>
           <mesh
             geometry={HUMAN_MC_PILL_GEOM}
             onClick={(e) => {
@@ -2075,8 +2096,13 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
 
       {/* Authentic V27.5 Sales Assistant NPCs (Mounted in booth-local space ONLY for Ring 0 Near Booths — 100% V27.5 model, rig & animations!) */}
       {world.booths
-        .filter((b) => !getV28CustomBoothGlbUrl(b) && (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true))
+        .filter((b) => {
+          const customSpec = getV28CustomBoothSpec(b);
+          const npcAllowed = !customSpec || customSpec.enableConsultantNpc;
+          return npcAllowed && (boothLodMap ? (boothLodMap[b.boothId] ?? 0) === 0 : true);
+        })
         .map((booth) => {
+          const customSpec = getV28CustomBoothSpec(booth);
           const isThisNpcActiveBooth = activeNpcBoothId === booth.boothId;
           const isThisNpcSpeaking = isThisNpcActiveBooth && (npcSessionState === 'SPEAKING' || npcSessionState === 'LOADING' || Boolean(isNpcSpeaking));
           const npcStatusLabel = (() => {
@@ -2090,7 +2116,16 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
           })();
           const lookTargetLocalX =
             isThisNpcSpeaking && highlightedProduct?.boothId === booth.boothId
-              ? getV28BoothSlotSpec(booth.archetypeId, highlightedProduct.slotId).position[0]
+              ? customSpec?.productSlots?.length
+                ? (() => {
+                    const matchedSlot = customSpec.productSlots.find(
+                      (s) => s.slotId === highlightedProduct.slotId
+                    );
+                    return matchedSlot
+                      ? matchedSlot.position[0] - (customSpec.mcLocalOffset?.[0] ?? 0)
+                      : null;
+                  })()
+                : getV28BoothSlotSpec(booth.archetypeId, highlightedProduct.slotId).position[0]
               : null;
 
           const boothLod = boothLodMap ? (boothLodMap[booth.boothId] ?? 0) : 0;
@@ -2120,11 +2155,42 @@ const InnerDynamicScene: React.FC<InnerSceneProps> = ({
                   isSpeaking={isThisNpcSpeaking}
                   lookTargetLocalX={lookTargetLocalX}
                   tintColor={resolveMcEnvTint(world.environmentTheme)}
+                  mcLocalOffset={customSpec?.mcLocalOffset}
+                  mcRotationY={customSpec?.mcRotationY}
+                  voicePillOffset={customSpec?.voicePillOffset}
                   onActivate={() => {
                     if (shouldSuppressInteractionClick()) return;
                     onClickNpc?.(booth);
                   }}
                 />
+              ) : customSpec ? (
+                <group
+                  position={[
+                    customSpec.mcLocalOffset?.[0] ?? 0,
+                    (customSpec.mcLocalOffset?.[1] ?? 0) + 0.135,
+                    customSpec.mcLocalOffset?.[2] ?? -0.82,
+                  ]}
+                  rotation={[0, customSpec.mcRotationY ?? 0, 0]}
+                >
+                  <group position={[0, 0, 0.82]}>
+                    <SalesAssistantNpc
+                      booth={toLegacyBoothAdapter(booth)}
+                      insideBooth={true}
+                      isActiveSession={isThisNpcSpeaking}
+                      activeAnimation={isThisNpcSpeaking ? toV27NpcAnim(npcAnimState) : 'IDLE'}
+                      actionLabel="🎙 Nghe tư vấn"
+                      statusLabel={npcStatusLabel}
+                      lookTargetLocalX={lookTargetLocalX}
+                      showVoiceSelector={focusedBooth?.boothId === booth.boothId}
+                      npcSessionState={npcSessionState}
+                      onRetryAudio={() => onClickNpc?.(booth)}
+                      onActivate={() => {
+                        if (shouldSuppressInteractionClick()) return;
+                        onClickNpc?.(booth);
+                      }}
+                    />
+                  </group>
+                </group>
               ) : (
                 <SalesAssistantNpc
                   booth={toLegacyBoothAdapter(booth)}

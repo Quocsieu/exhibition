@@ -141,11 +141,21 @@ export function registerV28AiVisitorRoutes(ctx: V28RouteContext): void {
         productId?: string;
         userId?: string;
         message?: string;
+        locale?: string;
       };
       if (!body.boothId || !body.message) {
         res.status(400).json({ error: 'Thiếu boothId hoặc nội dung câu hỏi.' });
         return;
       }
+      const rawLocale = typeof body.locale === 'string' ? body.locale.trim().toLowerCase() : '';
+      const locale: 'vi' | 'en' | 'zh' | undefined =
+        rawLocale === 'en' || rawLocale.startsWith('en-')
+          ? 'en'
+          : rawLocale === 'zh' || rawLocale.startsWith('zh-')
+            ? 'zh'
+            : rawLocale === 'vi' || rawLocale.startsWith('vi-')
+              ? 'vi'
+              : undefined;
       // V28-AUDIT-014: Always key rate-limiting by server-derived IP (never trust client body.userId)
       const serverIdentity = req.ip || req.socket.remoteAddress || 'anon';
       const response = await aiConsultantService.chatWithBoothNpc({
@@ -153,6 +163,7 @@ export function registerV28AiVisitorRoutes(ctx: V28RouteContext): void {
         userId: serverIdentity,
         message: body.message,
         productId: typeof body.productId === 'string' && body.productId.trim() ? body.productId.trim() : undefined,
+        locale,
       });
       res.json(response);
     } catch (err) {

@@ -1,6 +1,7 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { v28Api, type V28BoothPlacementView, type V28Product } from '../../services/v28Api';
 import { getNpcAssistantProfile } from '../../services/npcPresentationService';
+import { useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
 import type { V28NpcAnimState } from '../../scene/v28/DynamicBoothNpc3D';
 
 interface ChatMessage {
@@ -45,6 +46,55 @@ function saveBoothChatHistory(boothId: string, messages: readonly ChatMessage[])
   }
 }
 
+const CHAT_UI_TEXT: Record<
+  UiLocale,
+  {
+    chatWith: string;
+    productPrefix: string;
+    closeAria: string;
+    typing: string;
+    connectError: string;
+    placeholder: string;
+    inputAria: string;
+    send: string;
+    contactForQuote: string;
+  }
+> = {
+  vi: {
+    chatWith: 'Chat với',
+    productPrefix: 'SP',
+    closeAria: 'Đóng cửa sổ chat',
+    typing: '⏳ Trợ lý đang trả lời...',
+    connectError: 'Không thể kết nối trợ lý tư vấn.',
+    placeholder: 'Nhập câu hỏi...',
+    inputAria: 'Nhập câu hỏi cho trợ lý tư vấn',
+    send: 'Gửi',
+    contactForQuote: 'liên hệ báo giá',
+  },
+  en: {
+    chatWith: 'Chat with',
+    productPrefix: 'Item',
+    closeAria: 'Close chat window',
+    typing: '⏳ Assistant is typing...',
+    connectError: 'Unable to connect to the AI assistant.',
+    placeholder: 'Ask a question...',
+    inputAria: 'Ask a question to the AI assistant',
+    send: 'Send',
+    contactForQuote: 'contact for quote',
+  },
+  zh: {
+    chatWith: '咨询',
+    productPrefix: '商品',
+    closeAria: '关闭咨询窗口',
+    typing: '⏳ 顾问正在回复...',
+    connectError: '无法连接AI顾问服务。',
+    placeholder: '请输入您的问题...',
+    inputAria: '向AI顾问输入您的问题',
+    send: '发送',
+    contactForQuote: '联系询价',
+  },
+};
+
 export interface V28NpcChatModalProps {
   booth: V28BoothPlacementView;
   product?: V28Product | null;
@@ -65,6 +115,9 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
   onAnimStateChange,
   onClose,
 }) => {
+  const [uiLocale] = useUiLocale();
+  const chatCopy = CHAT_UI_TEXT[uiLocale];
+
   const profile = useMemo(
     () =>
       getNpcAssistantProfile({
@@ -76,16 +129,40 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
     [booth.boothId, booth.boothName, booth.category, booth.color]
   );
 
-  const buildGreeting = (targetProduct: V28Product | null): string => {
-    if (targetProduct) {
-      const priceLabel =
-        targetProduct.price > 0
-          ? `${targetProduct.price.toLocaleString('vi-VN')} ${targetProduct.currency || 'VND'}`
-          : 'liên hệ báo giá';
-      return `Xin chào quý khách! Tôi là ${profile.assistantName} tại gian hàng ${booth.boothName}. Quý khách cần hỏi thêm gì về sản phẩm "${targetProduct.name}" (${priceLabel}) ạ?`;
-    }
-    return `Xin chào quý khách! Tôi là ${profile.assistantName} (${profile.roleTitle}) của gian hàng ${booth.boothName}. Quý khách cần hỏi thêm thông tin sản phẩm nào?`;
-  };
+  const buildGreeting = useCallback(
+    (targetProduct: V28Product | null): string => {
+      const hostName = booth.companyName || booth.boothName;
+      if (uiLocale === 'en') {
+        if (targetProduct) {
+          const priceLabel =
+            targetProduct.price > 0
+              ? `${targetProduct.price.toLocaleString('en-US')} ${targetProduct.currency || 'VND'}`
+              : chatCopy.contactForQuote;
+          return `Hello! I'm ${profile.assistantName} at ${hostName}. How can I help you with "${targetProduct.name}" (${priceLabel})?`;
+        }
+        return `Hello! I'm ${profile.assistantName}, consultant at ${hostName}. Which product or certification would you like to ask about?`;
+      }
+      if (uiLocale === 'zh') {
+        if (targetProduct) {
+          const priceLabel =
+            targetProduct.price > 0
+              ? `${targetProduct.price.toLocaleString('zh-CN')} ${targetProduct.currency || 'VND'}`
+              : chatCopy.contactForQuote;
+          return `您好！我是${hostName}展位的顾问${profile.assistantName}。请问您想了解“${targetProduct.name}”（${priceLabel}）的哪些信息？`;
+        }
+        return `您好！我是${hostName}展位的顾问${profile.assistantName}。请问您想咨询哪款产品或合作细节？`;
+      }
+      if (targetProduct) {
+        const priceLabel =
+          targetProduct.price > 0
+            ? `${targetProduct.price.toLocaleString('vi-VN')} ${targetProduct.currency || 'VND'}`
+            : chatCopy.contactForQuote;
+        return `Xin chào quý khách! Tôi là ${profile.assistantName} tại gian hàng ${booth.boothName}. Quý khách cần hỏi thêm gì về sản phẩm "${targetProduct.name}" (${priceLabel}) ạ?`;
+      }
+      return `Xin chào quý khách! Tôi là ${profile.assistantName} (${profile.roleTitle}) của gian hàng ${booth.boothName}. Quý khách cần hỏi thêm thông tin sản phẩm nào?`;
+    },
+    [booth.boothName, booth.companyName, chatCopy.contactForQuote, profile.assistantName, profile.roleTitle, uiLocale]
+  );
 
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() => {
     const saved = loadBoothChatHistory(booth.boothId);
@@ -142,12 +219,22 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [booth.boothId]);
 
-  // Persist messages whenever chatMessages changes
+  // Persist messages whenever visitor has participated in conversation
   useEffect(() => {
-    if (chatMessages.length > 0) {
+    if (chatMessages.some((m) => m.role === 'user')) {
       saveBoothChatHistory(booth.boothId, chatMessages);
     }
   }, [booth.boothId, chatMessages]);
+
+  // Refresh untouched initial greeting when UI locale or selected product changes
+  useEffect(() => {
+    setChatMessages((prev) => {
+      if (prev.length === 1 && prev[0].role === 'npc' && !loadBoothChatHistory(booth.boothId)) {
+        return [{ role: 'npc', text: buildGreeting(product) }];
+      }
+      return prev;
+    });
+  }, [booth.boothId, product, buildGreeting]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -177,6 +264,7 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
         productId: reqProductId,
         userId: visitorIdRef.current,
         message: msg,
+        locale: uiLocale,
       });
       if (!mountedRef.current || activeContextKeyRef.current !== reqContextKey) return;
       setChatMessages((prev) => {
@@ -194,7 +282,7 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
       onAnimStateChange('talk');
     } catch (err) {
       if (!mountedRef.current || activeContextKeyRef.current !== reqContextKey) return;
-      setChatError((err as Error).message || 'Không thể kết nối trợ lý tư vấn.');
+      setChatError((err as Error).message || chatCopy.connectError);
       onAnimStateChange('idle');
     } finally {
       if (mountedRef.current && activeContextKeyRef.current === reqContextKey) {
@@ -222,7 +310,7 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
     <aside
       data-testid="v28-npc-chat-modal"
       data-product-id={product?.id || ''}
-      aria-label={`Chat với trợ lý ${profile.assistantName}`}
+      aria-label={`${chatCopy.chatWith} ${profile.assistantName}`}
       style={{
         pointerEvents: 'auto',
         marginLeft: 'auto',
@@ -254,17 +342,17 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
       >
         <div style={{ minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            💬 Chat với {profile.assistantName}
+            💬 {chatCopy.chatWith} {profile.assistantName}
           </div>
           <div style={{ fontSize: 10.5, color: '#94a3b8', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-            {product ? `SP: ${product.name}` : booth.companyName || booth.boothName}
+            {product ? `${chatCopy.productPrefix}: ${product.name}` : booth.companyName || booth.boothName}
           </div>
         </div>
         <button
           type="button"
           data-testid="v28-npc-chat-close"
           onClick={onClose}
-          aria-label="Đóng cửa sổ chat"
+          aria-label={chatCopy.closeAria}
           style={{
             minWidth: 26,
             minHeight: 26,
@@ -313,7 +401,7 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
             {m.meta && <div style={{ fontSize: 9.5, opacity: 0.65, marginTop: 2 }}>{m.meta}</div>}
           </div>
         ))}
-        {chatLoading && <div style={{ fontSize: 11, color: '#64748b' }}>⏳ Trợ lý đang trả lời...</div>}
+        {chatLoading && <div style={{ fontSize: 11, color: '#64748b' }}>{chatCopy.typing}</div>}
         {chatError && <div style={{ fontSize: 11, color: '#dc2626' }}>⚠️ {chatError}</div>}
       </div>
 
@@ -331,8 +419,8 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
           type="text"
           value={chatInput}
           onChange={(e) => setChatInput(e.target.value)}
-          placeholder="Nhập câu hỏi..."
-          aria-label="Nhập câu hỏi cho trợ lý tư vấn"
+          placeholder={chatCopy.placeholder}
+          aria-label={chatCopy.inputAria}
           style={{
             flex: 1,
             minWidth: 0,
@@ -361,7 +449,7 @@ export const V28NpcChatModal: React.FC<V28NpcChatModalProps> = ({
             flexShrink: 0,
           }}
         >
-          Gửi
+          {chatCopy.send}
         </button>
       </form>
     </aside>

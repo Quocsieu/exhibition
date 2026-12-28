@@ -1,0 +1,530 @@
+# Hung Thinh Logistics 3D Exhibition Booth (8.40m x 6.00m x 3.80m, 1:1 Scale)
+# COTAB Flagship 6-Layer Craft Level
+# Theme: Cold-Chain Intermodal Cantilever Pavilion
+# Palette (PBR-safe): Deep Marine Navy #02234C | Safety Orange #F77924 | Brushed Steel #B8C4D0
+#                     Light Travertine #E8EDF2 | Alabaster-Slate #DCE4EC | Cool Cyan #38BDF8
+# Coordinate system: bob Z-up (+X right, +Y depth, +Z up; visitor at -Y looking toward +Y -> GLB +Z front)
+
+view_id = 0
+
+# ---------------------------------------------------------------------------
+# LAYER 3: MULTI-LAYER PLINTH & CURVED TRAVERTINE ISLANDS (Zero coplanar, >= 8mm steps)
+# ---------------------------------------------------------------------------
+plinth_trim = box(8.46, 6.06, 0.045, z0=0.000) | bevel(top_rim, 0.012, segs=2)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+plinth_base = box(8.40, 6.00, 0.115, z0=0.005) | bevel(top_rim, 0.014, segs=2)
+  | mat("marble", color="#02234C", color2="#043268", metallic=0.0, roughness=0.38)
+
+# Curved light travertine floor islands (cyl + scale): z=0.112..0.128 (8mm proud over base)
+_pad_mc = cyl(1.40, 0.016, z0=0.112, segs=36) | scale(1.16, 0.96, 1.0) | move(-1.85, 0.30, 0)
+_pad_prod = cyl(1.92, 0.016, z0=0.112, segs=40) | scale(1.06, 1.02, 1.0) | move(1.75, 0.10, 0)
+_pad_nook = cyl(0.76, 0.016, z0=0.112, segs=32) | scale(0.92, 1.04, 1.0) | move(-3.28, -1.50, 0)
+_pad_sculpt = cyl(0.68, 0.016, z0=0.112, segs=30) | scale(1.05, 0.85, 1.0) | move(-0.45, 1.85, 0)
+plinth_travertine = join(_pad_mc, [_pad_prod, _pad_nook, _pad_sculpt])
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.40)
+
+# Brushed-steel diagonal & perimeter guide inlays: z=0.120..0.136 (8mm proud over travertine, zero overlap)
+_inlay_front = box(6.80, 0.075, 0.016, z0=0.120) | move(0.0, -2.68, 0)
+_inlay_center = box(0.075, 2.15, 0.016, z0=0.120) | move(-0.22, -1.46, 0)
+_inlay_diag_l = box(0.065, 1.30, 0.016, z0=0.120) | rot(0, 0, 32) | move(-1.02, -1.78, 0)
+_inlay_diag_r = box(0.065, 1.50, 0.016, z0=0.120) | rot(0, 0, -36) | move(0.92, -1.66, 0)
+plinth_inlay_steel = join(_inlay_front, [_inlay_center, _inlay_diag_l, _inlay_diag_r])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.30, aniso=0.45)
+
+# Safety-orange diagonal guide accents (strictly clear of steel strips): z=0.120..0.136
+_orange_front_l = box(1.80, 0.050, 0.016, z0=0.120) | move(-2.15, -2.52, 0)
+_orange_front_r = box(2.60, 0.050, 0.016, z0=0.120) | move(1.90, -2.52, 0)
+_orange_diag_l = box(0.050, 1.12, 0.016, z0=0.120) | rot(0, 0, 32) | move(-1.18, -1.70, 0)
+_orange_diag_r = box(0.050, 1.36, 0.016, z0=0.120) | rot(0, 0, -36) | move(1.10, -1.58, 0)
+plinth_inlay_orange = join(_orange_front_l, [_orange_front_r, _orange_diag_l, _orange_diag_r])
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+# ---------------------------------------------------------------------------
+# LAYER 2: LAYERED ANGLED & STEPPED WALLS (Calm MC Backdrop + Louvers + Coves)
+# ---------------------------------------------------------------------------
+# 2A. Calm, softly lit matte alabaster-slate backdrop directly behind MC (x in [-3.04, -0.66], y>=1.45)
+wall_mc_alabaster = box(2.38, 0.16, 3.12, z0=0.118) | bevel(vertical, 0.025, segs=3) | move(-1.85, 2.38, 0)
+  | mat("matte", color="#DCE4EC", color2="#CFD9E3", metallic=0.0, roughness=0.68)
+
+# 2B. Navy structural backing & angled wings (rot +-14 deg + side wings)
+_wall_mc_frame = box(2.68, 0.18, 3.38, z0=0.116) | bevel(vertical, 0.025, segs=3) | move(-1.85, 2.52, 0)
+_wall_rear_l = box(1.42, 0.22, 3.34, z0=0.116) | bevel(vertical, 0.025, segs=3) | rot(0, 0, 14) | move(-3.36, 2.24, 0)
+_wall_side_l = box(0.18, 2.32, 3.18, z0=0.116) | bevel(vertical, 0.02, segs=2) | move(-3.96, 0.54, 0)
+_wall_rear_c = box(2.36, 0.22, 3.40, z0=0.116) | bevel(vertical, 0.025, segs=3) | rot(0, 0, 4) | move(0.55, 2.52, 0)
+_wall_rear_r = box(2.36, 0.22, 3.40, z0=0.116) | bevel(vertical, 0.025, segs=3) | rot(0, 0, -14) | move(2.82, 2.24, 0)
+_wall_side_r = box(0.18, 2.25, 3.18, z0=0.116) | bevel(vertical, 0.02, segs=2) | move(4.06, 0.58, 0)
+
+walls_navy = join(_wall_mc_frame, [_wall_rear_l, _wall_side_l, _wall_rear_c, _wall_rear_r, _wall_side_r])
+  | mat("marble", color="#02234C", color2="#043268", metallic=0.0, roughness=0.40)
+
+# 2C. Light Travertine stepped inner wall bays (zero text boards!)
+_trav_rear_l = box(1.10, 0.12, 2.92, z0=0.20) | bevel(vertical, 0.02, segs=2) | move(0, -0.10, 0) | rot(0, 0, 14) | move(-3.36, 2.24, 0)
+_trav_rear_c = box(1.92, 0.12, 2.96, z0=0.20) | bevel(vertical, 0.02, segs=2) | move(0, -0.10, 0) | rot(0, 0, 4) | move(0.55, 2.52, 0)
+_trav_rear_r = box(1.90, 0.12, 2.96, z0=0.20) | bevel(vertical, 0.02, segs=2) | move(0, -0.10, 0) | rot(0, 0, -14) | move(2.82, 2.24, 0)
+
+walls_travertine = join(_trav_rear_l, [_trav_rear_c, _trav_rear_r])
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.42)
+
+# 2D. Brushed-steel architectural louver fins & wall crown caps
+_fin_side_unit = box(0.055, 0.18, 2.98, z0=0.18) | bevel(vertical, 0.012, segs=2)
+_fins_left = [_fin_side_unit | rot(0, 0, 28) | move(-3.82, ly, 0) for ly in linspace(-0.45, 1.50, 9)]
+_fins_right = [_fin_side_unit | rot(0, 0, -28) | move(3.92, ly, 0) for ly in linspace(-0.35, 1.55, 9)]
+
+_fin_back_unit = box(0.055, 0.10, 2.86, z0=0.24) | bevel(vertical, 0.012, segs=2)
+_fins_rear_c = [_fin_back_unit | move(fx, -0.16, 0) | rot(0, 0, 4) | move(0.55, 2.52, 0) for fx in linspace(0.18, 0.88, 7)]
+_fins_rear_r = [_fin_back_unit | move(fx, -0.16, 0) | rot(0, 0, -14) | move(2.82, 2.24, 0) for fx in linspace(-0.80, 0.80, 10)]
+
+_cap_mc = box(2.74, 0.24, 0.065, z0=3.45) | move(-1.85, 2.52, 0)
+_cap_rear_l = box(1.48, 0.28, 0.065, z0=3.41) | rot(0, 0, 14) | move(-3.36, 2.24, 0)
+_cap_rear_c = box(2.42, 0.28, 0.065, z0=3.47) | rot(0, 0, 4) | move(0.55, 2.52, 0)
+_cap_rear_r = box(2.42, 0.28, 0.065, z0=3.47) | rot(0, 0, -14) | move(2.82, 2.24, 0)
+
+walls_steel_louvers = join(_fins_left + _fins_right + _fins_rear_c + _fins_rear_r + [_cap_mc, _cap_rear_l, _cap_rear_c, _cap_rear_r])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+# 2E. Safety-orange corner reveals between angled wall bays
+_rev_l = box(0.08, 0.14, 3.24, z0=0.14) | bevel(vertical, 0.012, segs=2) | rot(0, 0, 14) | move(-3.90, 1.88, 0)
+_rev_ml = box(0.07, 0.14, 3.28, z0=0.14) | bevel(vertical, 0.012, segs=2) | move(-0.62, 2.46, 0)
+_rev_mr = box(0.07, 0.14, 3.30, z0=0.14) | bevel(vertical, 0.012, segs=2) | rot(0, 0, -8) | move(1.72, 2.46, 0)
+_rev_r = box(0.08, 0.14, 3.24, z0=0.14) | bevel(vertical, 0.012, segs=2) | rot(0, 0, -14) | move(3.90, 1.88, 0)
+walls_orange_reveals = join(_rev_l, [_rev_ml, _rev_mr, _rev_r])
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+# 2F. Cool-cyan vertical & top cove LED strips (outside direct MC cutout silhouette)
+_cove_mc_top = box(2.36, 0.045, 0.035, z0=3.245) | move(-1.85, 2.34, 0)
+_cove_mc_l = box(0.035, 0.045, 2.95, z0=0.25) | move(-3.08, 2.38, 0)
+_cove_mc_r = box(0.035, 0.045, 2.95, z0=0.25) | move(-0.62, 2.38, 0)
+_cove_prod_top = box(1.90, 0.045, 0.035, z0=3.17) | move(0, -0.15, 0) | rot(0, 0, 4) | move(0.55, 2.52, 0)
+_cove_wing_top = box(1.88, 0.045, 0.035, z0=3.17) | move(0, -0.15, 0) | rot(0, 0, -14) | move(2.82, 2.24, 0)
+walls_cyan_cove = join(_cove_mc_top, [_cove_mc_l, _cove_mc_r, _cove_prod_top, _cove_wing_top])
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.65, metallic=0.0, roughness=0.25)
+
+# ---------------------------------------------------------------------------
+# LAYER 1: SCULPTED CANTILEVER CANOPY, DIAGONAL BUTTRESSES & LUMINAIRES
+# ---------------------------------------------------------------------------
+# 1A. 11 Swooping bezier+sweep cantilever ribs (soaring visibly above & forward of fascia!)
+# Above MC zone (|x+1.85| < 1.15, y in [0.3, 1.4]), ribs stay >= 3.46m
+_rib_prof = [(-0.040, -0.062), (0.040, -0.062), (0.040, 0.062), (-0.040, 0.062)]
+_ribs_steel = [
+  sweep(_rib_prof, bezier([(rx, 2.40, 3.26), (rx, 0.25, 3.96), (rx, -2.28, 3.66)], segs=26))
+  for rx in linspace(-3.65, 3.65, 6)
+]
+_ribs_navy = [
+  sweep(_rib_prof, bezier([(rx, 2.40, 3.26), (rx, 0.25, 3.96), (rx, -2.28, 3.66)], segs=26))
+  for rx in linspace(-2.92, 2.92, 5)
+]
+
+# Curved longitudinal canopy purlins tying the ribs together
+_purlin_prof = [(-0.042, -0.052), (0.042, -0.052), (0.042, 0.052), (-0.042, 0.052)]
+_purlin_front = sweep(_purlin_prof, bezier([(-3.80, -1.78, 3.62), (0.0, -1.86, 3.70), (3.80, -1.78, 3.62)], segs=28))
+_purlin_mid = sweep(_purlin_prof, bezier([(-3.92, 0.30, 3.64), (0.0, 0.16, 3.70), (3.92, 0.30, 3.64)], segs=24))
+_purlin_rear = sweep(_purlin_prof, bezier([(-3.92, 1.55, 3.48), (0.0, 1.72, 3.54), (3.92, 1.55, 3.48)], segs=24))
+
+canopy_steel_ribs = join(_ribs_steel + [_purlin_front, _purlin_mid])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+canopy_navy_ribs = join(_ribs_navy + [_purlin_rear])
+  | mat("plastic", color="#02234C", metallic=0.04, roughness=0.42)
+
+# 1B. Sculpted Leaning Diagonal Portal Buttresses (dramatic inward cantilever, NOT square columns!)
+_buttress_prof = [(-0.10, -0.13), (0.10, -0.13), (0.14, -0.05), (0.14, 0.05), (0.10, 0.13), (-0.10, 0.13), (-0.14, 0.05), (-0.14, -0.05)]
+_buttress_fl = sweep(_buttress_prof, bezier([(-3.98, -2.42, 0.116), (-3.84, -2.28, 1.85), (-3.48, -2.12, 3.48)], segs=20))
+_buttress_fr = sweep(_buttress_prof, bezier([(3.98, -2.42, 0.116), (3.84, -2.28, 1.85), (3.48, -2.12, 3.48)], segs=20))
+_buttress_rl = sweep(_buttress_prof, bezier([(-3.98, 2.40, 0.116), (-3.92, 2.38, 1.85), (-3.78, 2.30, 3.32)], segs=16))
+_buttress_rr = sweep(_buttress_prof, bezier([(3.98, 2.40, 0.116), (3.92, 2.38, 1.85), (3.78, 2.30, 3.32)], segs=16))
+
+# Side cantilevered wing header beams
+_rail_l = sweep(_purlin_prof, bezier([(-3.78, 2.30, 3.32), (-3.84, 0.10, 3.58), (-3.48, -2.12, 3.48)], segs=20))
+_rail_r = sweep(_purlin_prof, bezier([(3.78, 2.30, 3.32), (3.84, 0.10, 3.58), (3.48, -2.12, 3.48)], segs=20))
+
+canopy_buttresses = join(_buttress_fl, [_buttress_fr, _buttress_rl, _buttress_rr, _rail_l, _rail_r])
+  | mat("marble", color="#02234C", color2="#043268", metallic=0.0, roughness=0.40)
+
+# Brushed-steel diagonal blade inlays + chamfered boots on buttresses
+_blade_prof = [(-0.022, -0.08), (0.022, -0.08), (0.022, 0.08), (-0.022, 0.08)]
+_blade_fl = sweep(_blade_prof, bezier([(-3.84, -2.44, 0.18), (-3.70, -2.30, 1.85), (-3.36, -2.14, 3.40)], segs=18))
+_blade_fr = sweep(_blade_prof, bezier([(3.84, -2.44, 0.18), (3.70, -2.30, 1.85), (3.36, -2.14, 3.40)], segs=18))
+_boot_fl = cyl(0.20, 0.12, z0=0.114, segs=24) | scale(1.1, 1.2, 1.0) | move(-3.98, -2.42, 0)
+_boot_fr = cyl(0.20, 0.12, z0=0.114, segs=24) | scale(1.1, 1.2, 1.0) | move(3.98, -2.42, 0)
+canopy_buttress_steel = join(_blade_fl, [_blade_fr, _boot_fl, _boot_fr])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+_orange_fin_fl = sweep([(-0.02, -0.06), (0.02, -0.06), (0.02, 0.06), (-0.02, 0.06)], bezier([(-3.68, -2.34, 2.10), (-3.54, -2.24, 2.75), (-3.34, -2.14, 3.36)], segs=12))
+_orange_fin_fr = sweep([(-0.02, -0.06), (0.02, -0.06), (0.02, 0.06), (-0.02, 0.06)], bezier([(3.68, -2.34, 2.10), (3.54, -2.24, 2.75), (3.34, -2.14, 3.36)], segs=12))
+canopy_orange_fins = join(_orange_fin_fl, [_orange_fin_fr])
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+# 1C. Sculpted Bowed Cantilever Fascia (clear of 3D letters; ribs soar above!) + 3D Title
+_fascia_core = box(5.50, 0.34, 0.44, z0=3.15) | bevel(vertical, 0.12, segs=4) | move(0.0, -2.16, 0)
+canopy_fascia_navy = _fascia_core
+  | mat("plastic", color="#02234C", metallic=0.04, roughness=0.40)
+
+_fascia_arch_top = sweep([(-0.19, -0.032), (0.19, -0.032), (0.19, 0.032), (-0.19, 0.032)], bezier([(-3.76, -2.08, 3.55), (0.0, -2.18, 3.68), (3.76, -2.08, 3.55)], segs=32))
+_fascia_arch_bot = sweep([(-0.18, -0.030), (0.18, -0.030), (0.18, 0.030), (-0.18, 0.030)], bezier([(-3.68, -2.08, 3.18), (0.0, -2.18, 3.12), (3.68, -2.08, 3.18)], segs=32))
+_fascia_wing_l = box(1.18, 0.32, 0.28, z0=3.24) | bevel(vertical, 0.08, segs=3) | rot(0, 0, -10) | move(-3.15, -2.12, 0)
+_fascia_wing_r = box(1.18, 0.32, 0.28, z0=3.24) | bevel(vertical, 0.08, segs=3) | rot(0, 0, 10) | move(3.15, -2.12, 0)
+canopy_fascia_steel = join(_fascia_arch_top, [_fascia_arch_bot, _fascia_wing_l, _fascia_wing_r])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+_fascia_stripe_l = box(0.95, 0.35, 0.055, z0=3.35) | bevel(vertical, 0.02, segs=2) | rot(0, 0, -10) | move(-3.15, -2.13, 0)
+_fascia_stripe_r = box(0.95, 0.35, 0.055, z0=3.35) | bevel(vertical, 0.02, segs=2) | rot(0, 0, 10) | move(3.15, -2.13, 0)
+canopy_fascia_orange = join(_fascia_stripe_l, [_fascia_stripe_r])
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+canopy_fascia_cyan = sweep([(-0.025, -0.015), (0.025, -0.015), (0.025, 0.015), (-0.025, 0.015)], bezier([(-3.55, -2.08, 3.14), (0.0, -2.18, 3.08), (3.55, -2.08, 3.14)], segs=28))
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.70, metallic=0.0, roughness=0.25)
+
+brand_title_3d = text3d("HUNG THINH", size=0.40, depth=0.055) | rot(90, 0, 0)
+  | move(0.0, -2.335, 3.37)
+  | mat("steel", color="#E8EDF2", metallic=0.35, roughness=0.30)
+
+# 1D. Suspended Industrial Double-Ring Halo Luminaire over Product Gallery (all points z >= 3.05m, headroom >= 1.65m)
+_halo_outer = torus(1.26, 0.036, segs=40) | move(1.80, 0.12, 3.28)
+_halo_inner = torus(0.80, 0.030, segs=36) | rot(4, -3, 0) | move(1.80, 0.12, 3.16)
+_halo_spokes = [
+  cyl(0.012, 0.44, z0=0.0, segs=10) | rot(0, 90, a) | move(1.80 + 1.03 * cos(radians(a)), 0.12 + 1.03 * sin(radians(a)), 3.22)
+  for a in (0, 60, 120, 180, 240, 300)
+]
+_halo_rods_out = [
+  cyl(0.012, 0.40, z0=3.27, segs=10) | move(1.80 + 1.26 * cos(radians(a)), 0.12 + 1.26 * sin(radians(a)), 0)
+  for a in (30, 150, 210, 330)
+]
+_halo_rods_in = [
+  cyl(0.010, 0.52, z0=3.15, segs=10) | move(1.80 + 0.80 * cos(radians(a)), 0.12 + 0.80 * sin(radians(a)), 0)
+  for a in (0, 120, 240)
+]
+canopy_halo_steel = join(_halo_outer, [_halo_inner] + _halo_spokes + _halo_rods_out + _halo_rods_in)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.30, aniso=0.45)
+
+_halo_glow_out = torus(1.22, 0.020, segs=40) | move(1.80, 0.12, 3.255)
+_halo_glow_in = torus(0.76, 0.018, segs=36) | rot(4, -3, 0) | move(1.80, 0.12, 3.14)
+canopy_halo_glow = join(_halo_glow_out, [_halo_glow_in])
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.80, metallic=0.0, roughness=0.22)
+
+# 1E. 3 Industrial Cone Pendant Lamps over Far-Left B2B Nook
+_pend_coords = [(-3.46, -1.34, 2.38), (-3.12, -1.36, 2.52), (-3.29, -1.72, 2.44)]
+_pend_shades = [cone(0.135, 0.036, 0.125, z0=pz, segs=24) | move(px, py, 0) for (px, py, pz) in _pend_coords]
+_pend_stems = [cyl(0.009, 3.56 - (pz + 0.11), z0=pz + 0.11, segs=10) | move(px, py, 0) for (px, py, pz) in _pend_coords]
+nook_pendants_steel = join(_pend_shades + _pend_stems)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.30)
+
+_pend_collars = [cyl(0.045, 0.026, z0=pz + 0.105, segs=18) | move(px, py, 0) for (px, py, pz) in _pend_coords]
+nook_pendants_orange = join(_pend_collars)
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+_pend_bulbs = [sphere(0.048, segs=16, rings=12) | move(px, py, pz + 0.015) for (px, py, pz) in _pend_coords]
+nook_pendants_glow = join(_pend_bulbs)
+  | mat("neon", color="#E8F6FF", emissive="#BCE7FD", emission=1.10, metallic=0.0, roughness=0.22)
+
+# ---------------------------------------------------------------------------
+# LAYER 4: FLUTED CURVED RECEPTION DESK, BIOPHILIC PLANTERS & B2B NOOK
+# ---------------------------------------------------------------------------
+desk_body = box(1.70, 0.50, 0.65, z0=0.162) | bevel(vertical, 0.20, segs=8)
+  | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+  | mat("plastic", color="#02234C", metallic=0.04, roughness=0.42)
+
+desk_top = box(1.78, 0.56, 0.046, z0=0.804) | bevel(vertical, 0.22, segs=8) | bevel(top_rim, 0.010, segs=2)
+  | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.38)
+
+_desk_slats = [
+  box(0.036, 0.032, 0.61, z0=0.180) | move(sx, -0.255, 0) | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+  for sx in linspace(-0.60, 0.60, 17)
+]
+_desk_kick = box(1.64, 0.46, 0.050, z0=0.118) | bevel(vertical, 0.18, segs=8) | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+_tablet_stand = box(0.24, 0.16, 0.025) | rot(24, 0, 0) | move(-0.70, 0.07, 0.885) | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+desk_steel_trim = join(_desk_slats + [_desk_kick, _tablet_stand])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+desk_orange_band = box(1.73, 0.52, 0.030, z0=0.778) | bevel(vertical, 0.20, segs=8)
+  | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+desk_cyan_kick = box(1.68, 0.49, 0.022, z0=0.145) | bevel(vertical, 0.19, segs=8)
+  | rot(0, 0, 8) | move(-1.85, -0.04, 0)
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.75, metallic=0.0, roughness=0.25)
+
+# 4B. Far-Left Compact B2B Lounge Nook (strictly within x in [-3.75, -2.82], y_bob in [-2.05, -0.95])
+_nook_tbl_base = cyl(0.21, 0.035, z0=0.120, segs=26) | move(-3.28, -1.50, 0)
+_nook_tbl_col = cyl(0.052, 0.535, z0=0.150, segs=22) | move(-3.28, -1.50, 0)
+_nook_tbl_collar = cyl(0.11, 0.025, z0=0.665, segs=22) | move(-3.28, -1.50, 0)
+
+_nook_chair_specs = [
+  (-3.51, -1.79, 50),
+  (-3.05, -1.21, 230),
+]
+_nook_chair_legs = [
+  cyl(0.015, 0.24, z0=0.120, segs=12) | move(lx, ly, 0) | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _nook_chair_specs
+  for lx in (-0.13, 0.13)
+  for ly in (-0.13, 0.13)
+]
+_nook_chair_shells = [
+  box(0.36, 0.36, 0.045, z0=0.355) | bevel(vertical, 0.12, segs=5)
+  | add(box(0.05, 0.36, 0.31, z0=0.375) | bevel(vertical, 0.02, segs=3) | move(-0.155, 0, 0))
+  | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _nook_chair_specs
+]
+nook_steel_frames = join([_nook_tbl_base, _nook_tbl_col, _nook_tbl_collar] + _nook_chair_legs + _nook_chair_shells)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32)
+
+nook_table_top = cyl(0.34, 0.042, z0=0.678, segs=32) | bevel(top_rim, 0.008, segs=2) | move(-3.28, -1.50, 0)
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.38)
+
+_nook_cushions = [
+  box(0.30, 0.31, 0.070, z0=0.392) | bevel(top_rim, 0.02, segs=3) | move(0.015, 0, 0) | rot(0, 0, cang) | move(cx, cy, 0)
+  for (cx, cy, cang) in _nook_chair_specs
+]
+nook_chair_cushions = join(_nook_cushions)
+  | mat("fabric", color="#063166", metallic=0.0, roughness=0.72, sheen=0.40)
+
+_cup_1 = cyl(0.030, 0.055, z0=0.716, segs=18) | move(-3.36, -1.42, 0)
+_cup_2 = cyl(0.030, 0.055, z0=0.716, segs=18) | move(-3.20, -1.58, 0)
+_saucer_1 = cyl(0.048, 0.008, z0=0.716, segs=18) | move(-3.36, -1.42, 0)
+_saucer_2 = cyl(0.048, 0.008, z0=0.716, segs=18) | move(-3.20, -1.58, 0)
+nook_coffee_cups = join(_cup_1, [_cup_2, _saucer_1, _saucer_2])
+  | mat("ceramic", color="#F8FAFC", metallic=0.0, roughness=0.20)
+
+# 4C. 4 Biophilic Planters (revolve pots + sweep(bezier) tropical foliage) clear of buttresses & nook
+_pot_locs = [(-3.44, -2.54, 0.118), (3.44, -2.54, 0.118), (-3.50, 1.56, 0.118), (3.58, 1.62, 0.118)]
+_pots = [
+  revolve([(0.0, 0.0), (0.17, 0.0), (0.23, 0.44), (0.21, 0.46), (0.18, 0.41), (0.0, 0.41)], segs=28) | move(px, py, pz)
+  for (px, py, pz) in _pot_locs
+]
+planter_pots = join(_pots)
+  | mat("ceramic", color="#D8E2EC", metallic=0.0, roughness=0.36)
+
+_pot_rings = [cyl(0.205, 0.035, z0=pz + 0.02, segs=28) | move(px, py, 0) for (px, py, pz) in _pot_locs]
+planter_steel_rings = join(_pot_rings)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32)
+
+_soils = [cyl(0.185, 0.035, z0=pz + 0.39, segs=22) | move(px, py, 0) for (px, py, pz) in _pot_locs]
+_stems = [cyl(0.024, 0.46, z0=pz + 0.38, segs=12) | move(px, py, 0) for (px, py, pz) in _pot_locs]
+planter_soil_stems = join(_soils + _stems)
+  | mat("walnut", color="#3A2B20", metallic=0.0, roughness=0.72)
+
+_leaf_prof = [(-0.055, -0.008), (0.0, -0.013), (0.055, -0.008), (0.055, 0.008), (0.0, 0.013), (-0.055, 0.008)]
+_leaf_unit = sweep(_leaf_prof, bezier([(0, 0, 0), (0.14, 0, 0.24), (0.34, 0, 0.28), (0.46, 0, 0.13)], segs=14), scale=[0.35, 0.9, 1.1, 0.22])
+_all_leaves = [
+  _leaf_unit | scale(0.82 if tier == 0 else 0.64) | rot(0, -14 if tier == 1 else 0, a + tier * 30) | move(px, py, pz + (0.78 if tier == 0 else 0.89))
+  for (px, py, pz) in _pot_locs
+  for tier in (0, 1)
+  for a in (0, 60, 120, 180, 240, 300)
+]
+planter_foliage = join(_all_leaves)
+  | mat("leaf", color="#1E744B", metallic=0.0, roughness=0.44, subsurface=0.18)
+
+# ---------------------------------------------------------------------------
+# LAYER 5: 6 SCULPTURAL PRODUCT PEDESTALS (Staggered + Elevated Rear Row)
+# Exact locked GLB -> bob (X, -Z, Y) coordinates:
+#   slot_01 (front-left):  (0.68, -0.75, 0.84), rot=-5.0   (Curved oval display island)
+#   slot_02 (front-mid):   (1.95, -0.75, 0.84), rot=-10.0  (Fluted cylindrical marble column)
+#   slot_03 (front-right): (3.18, -0.72, 0.86), rot=-15.0  (Curved oval showcase counter)
+#   slot_04 (rear-left):   (0.15, +0.95, 1.38), rot=-4.0   (Tiered asymmetric chamfered plinth)
+#   slot_05 (rear-mid):    (1.70, +0.95, 1.38), rot=-9.0   (Fluted cylindrical marble column)
+#   slot_06 (rear-right):  (3.25, +0.85, 1.38), rot=-14.0  (Tall tiered asymmetric showcase plinth)
+# ---------------------------------------------------------------------------
+
+# 5A. Curved Oval Display Islands (0.977m x 0.667m): slot_01 & slot_03
+_oval_specs = [(0.68, -0.75, 0.84, -5.0), (3.18, -0.72, 0.86, -15.0)]
+_oval_bodies = [
+  cyl(0.305, h - 0.120 - 0.048, z0=0.120, segs=36) | scale(1.44, 0.94, 1.0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _oval_specs
+]
+_oval_tops = [
+  cyl(0.33, 0.048, z0=h - 0.048, segs=36) | scale(1.48, 1.01, 1.0) | bevel(top_rim, 0.008, segs=2) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _oval_specs
+]
+_oval_kicks = [
+  cyl(0.32, 0.045, z0=0.118, segs=36) | scale(1.46, 0.96, 1.0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _oval_specs
+]
+_oval_flutes = [
+  box(0.028, 0.028, h - 0.120 - 0.115, z0=0.165)
+  | move(1.44 * 0.31 * cos(radians(a)), 0.94 * 0.31 * sin(radians(a)), 0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _oval_specs
+  for a in range(0, 360, 24)
+]
+_oval_glows = [
+  torus(0.312, 0.011, segs=36) | scale(1.46, 0.98, 1.0) | rot(0, 0, rz) | move(px, py, h - 0.064)
+  for (px, py, h, rz) in _oval_specs
+]
+
+# 5B. Fluted Cylindrical Marble Columns with Elliptical Oversized Caps (0.972m x 0.666m): slot_02 & slot_05
+_cyl_specs = [(1.95, -0.75, 0.84, -10.0), (1.70, 0.95, 1.38, -9.0)]
+_cyl_cores = [
+  cyl(0.29, h - 0.120 - 0.052, z0=0.120, segs=36) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+]
+_cyl_cap_collars = [
+  cyl(0.43, 0.024, z0=h - 0.072, segs=36) | scale(1.08, 0.74, 1.0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+]
+_cyl_tops = [
+  cyl(0.45, 0.050, z0=h - 0.050, segs=36) | scale(1.08, 0.74, 1.0) | bevel(top_rim, 0.008, segs=2) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+]
+_cyl_kicks = [
+  cyl(0.32, 0.060, z0=0.118, segs=36) | bevel(top_rim, 0.008, segs=2) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+]
+_cyl_flutes = [
+  cyl(0.018, h - 0.120 - 0.140, z0=0.180, segs=12)
+  | move(0.292 * cos(radians(a)), 0.292 * sin(radians(a)), 0)
+  | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+  for a in range(0, 360, 20)
+]
+_cyl_orange_belts = [
+  cyl(0.305, 0.032, z0=h * 0.52, segs=36) | move(px, py, 0)
+  for (px, py, h, rz) in _cyl_specs
+]
+_cyl_glows = [
+  torus(0.432, 0.012, segs=36) | scale(1.08, 0.74, 1.0) | rot(0, 0, rz) | move(px, py, h - 0.068)
+  for (px, py, h, rz) in _cyl_specs
+]
+
+# 5C. Tiered Asymmetric Chamfered Showcase Plinths (0.92m x 0.60m): slot_04 & slot_06
+# Inward-offset substeps (dir=+1 on slot_04, dir=-1 on slot_06) keep slot_06 well clear of right louvers
+_tier_specs = [(0.15, 0.95, 1.38, -4.0, 1), (3.25, 0.85, 1.38, -14.0, -1)]
+_tier_bodies = [
+  box(0.82, 0.54, h - 0.120 - 0.052, z0=0.120) | bevel(vertical, 0.15, segs=6) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_substeps = [
+  box(0.92, 0.44, 0.42, z0=0.120) | bevel(vertical, 0.12, segs=6) | move(0.10 * sdir, -0.05, 0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_subtops = [
+  box(0.94, 0.46, 0.036, z0=0.530) | bevel(vertical, 0.12, segs=6) | bevel(top_rim, 0.006, segs=2) | move(0.10 * sdir, -0.05, 0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_tops = [
+  box(0.92, 0.60, 0.050, z0=h - 0.050) | bevel(vertical, 0.16, segs=6) | bevel(top_rim, 0.008, segs=2) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_kicks = [
+  box(0.88, 0.58, 0.046, z0=0.118) | bevel(vertical, 0.15, segs=6) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_fins = [
+  box(0.036, 0.36, h - 0.24, z0=0.16) | bevel(vertical, 0.012, segs=2) | move(-0.42 * sdir, 0.0, 0) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_orange_trim = [
+  box(0.86, 0.56, 0.028, z0=h - 0.095) | bevel(vertical, 0.15, segs=6) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+_tier_glows = [
+  box(0.87, 0.57, 0.020, z0=h - 0.068) | bevel(vertical, 0.15, segs=6) | rot(0, 0, rz) | move(px, py, 0)
+  for (px, py, h, rz, sdir) in _tier_specs
+]
+
+pedestals_navy = join(_oval_bodies + _tier_bodies + _tier_substeps)
+  | mat("plastic", color="#02234C", metallic=0.04, roughness=0.42)
+
+pedestals_travertine = join(_oval_tops + _cyl_cores + _cyl_tops + _tier_tops + _tier_subtops)
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.38)
+
+pedestals_steel = join(_oval_kicks + _oval_flutes + _cyl_kicks + _cyl_cap_collars + _cyl_flutes + _tier_kicks + _tier_fins)
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.32, aniso=0.45)
+
+pedestals_orange = join(_cyl_orange_belts + _tier_orange_trim)
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+pedestals_cyan_glow = join(_oval_glows + _cyl_glows + _tier_glows)
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.75, metallic=0.0, roughness=0.25)
+
+# ---------------------------------------------------------------------------
+# LAYER 6: SIGNATURE 3D SCULPTURE — COLD-CHAIN CRYO-CONTAINER & GLOBE
+# Strictly bounded within x in [-0.80, -0.10], y_bob in [+1.55, +2.15]
+# ---------------------------------------------------------------------------
+_sc_x = -0.45
+_sc_y = 1.85
+
+_sc_step1 = box(0.62, 0.52, 0.14, z0=0.118) | bevel(vertical, 0.06, segs=4) | move(_sc_x, _sc_y, 0)
+_sc_reefer_core = box(0.36, 0.28, 0.50, z0=0.968) | bevel(vertical, 0.03, segs=3) | rot(0, 0, 12) | move(_sc_x, _sc_y, 0)
+sculpture_navy = join(_sc_step1, [_sc_reefer_core])
+  | mat("plastic", color="#02234C", metallic=0.04, roughness=0.40)
+
+_sc_step2 = box(0.54, 0.44, 0.68, z0=0.250) | bevel(vertical, 0.05, segs=4) | move(_sc_x, _sc_y, 0)
+sculpture_travertine = _sc_step2
+  | mat("marble", color="#E8EDF2", color2="#D4DEE7", metallic=0.0, roughness=0.38)
+
+_sc_cap = box(0.58, 0.48, 0.045, z0=0.925) | bevel(vertical, 0.05, segs=4) | move(_sc_x, _sc_y, 0)
+_sc_fins = [
+  box(0.40, 0.32, 0.018, z0=1.02 + i * 0.075) | rot(0, 0, 12) | move(_sc_x, _sc_y, 0)
+  for i in range(6)
+]
+_sc_pipe_prof = [(-0.014, -0.014), (0.014, -0.014), (0.014, 0.014), (-0.014, 0.014)]
+_sc_pipe_l = sweep(_sc_pipe_prof, bezier([(_sc_x - 0.22, _sc_y, 0.96), (_sc_x - 0.26, _sc_y - 0.04, 1.38), (_sc_x - 0.16, _sc_y, 1.78)], segs=16))
+_sc_pipe_r = sweep(_sc_pipe_prof, bezier([(_sc_x + 0.22, _sc_y, 0.96), (_sc_x + 0.26, _sc_y + 0.04, 1.38), (_sc_x + 0.16, _sc_y, 1.78)], segs=16))
+_sc_cradle_ring = torus(0.19, 0.016, segs=36) | rot(68, 18, 0) | move(_sc_x, _sc_y, 1.84)
+_sc_stem = cyl(0.036, 0.24, z0=1.46, segs=20) | move(_sc_x, _sc_y, 0)
+sculpture_steel = join([_sc_cap] + _sc_fins + [_sc_pipe_l, _sc_pipe_r, _sc_cradle_ring, _sc_stem])
+  | mat("steel", color="#B8C4D0", metallic=0.48, roughness=0.30, aniso=0.45)
+
+_sc_orbit_orange = torus(0.24, 0.013, segs=36) | rot(52, -28, 15) | move(_sc_x, _sc_y, 1.84)
+_sc_corner_ribs = [
+  box(0.035, 0.035, 0.52, z0=0.965) | move(ox, oy, 0) | rot(0, 0, 12) | move(_sc_x, _sc_y, 0)
+  for ox in (-0.175, 0.175)
+  for oy in (-0.135, 0.135)
+]
+sculpture_orange = join([_sc_orbit_orange] + _sc_corner_ribs)
+  | mat("plastic", color="#F77924", metallic=0.04, roughness=0.36)
+
+_sc_collar_glow = box(0.56, 0.46, 0.020, z0=0.906) | bevel(vertical, 0.05, segs=4) | move(_sc_x, _sc_y, 0)
+_sc_orb = icosphere(0.135, subdiv=3) | move(_sc_x, _sc_y, 1.84)
+sculpture_cyan_glow = join(_sc_collar_glow, [_sc_orb])
+  | mat("neon", color="#38BDF8", emissive="#38BDF8", emission=0.85, metallic=0.0, roughness=0.22)
+
+# ---------------------------------------------------------------------------
+# GLB SCENE-GRAPH HIERARCHY
+# ---------------------------------------------------------------------------
+group("hung_thinh_booth/plinth", [
+  "plinth_trim", "plinth_base", "plinth_travertine", "plinth_inlay_steel", "plinth_inlay_orange"
+], pivot=(0, 0, 0))
+
+group("hung_thinh_booth/walls", [
+  "wall_mc_alabaster", "walls_navy", "walls_travertine", "walls_steel_louvers", "walls_orange_reveals", "walls_cyan_cove"
+], pivot=(0, 2.3, 0.12))
+
+group("hung_thinh_booth/canopy", [
+  "canopy_steel_ribs", "canopy_navy_ribs", "canopy_buttresses", "canopy_buttress_steel",
+  "canopy_orange_fins", "canopy_fascia_navy", "canopy_fascia_steel", "canopy_fascia_orange",
+  "canopy_fascia_cyan", "brand_title_3d", "canopy_halo_steel", "canopy_halo_glow"
+], pivot=(0, 0, 3.4))
+
+group("hung_thinh_booth/reception_and_nook", [
+  "desk_body", "desk_top", "desk_steel_trim", "desk_orange_band", "desk_cyan_kick",
+  "nook_steel_frames", "nook_table_top", "nook_chair_cushions", "nook_coffee_cups",
+  "nook_pendants_steel", "nook_pendants_orange", "nook_pendants_glow"
+], pivot=(-2.4, -0.8, 0.12))
+
+group("hung_thinh_booth/botanicals", [
+  "planter_pots", "planter_steel_rings", "planter_soil_stems", "planter_foliage"
+], pivot=(0, 0, 0.12))
+
+group("hung_thinh_booth/product_pedestals", [
+  "pedestals_navy", "pedestals_travertine", "pedestals_steel", "pedestals_orange", "pedestals_cyan_glow"
+], pivot=(1.8, 0.1, 0.12))
+
+group("hung_thinh_booth/sculpture", [
+  "sculpture_navy", "sculpture_travertine", "sculpture_steel", "sculpture_orange", "sculpture_cyan_glow"
+], pivot=(-0.45, 1.85, 0.12))
+
+# ---------------------------------------------------------------------------
+# STUDIO RENDER CHECK CAMERAS (view_id = 0..2)
+# ---------------------------------------------------------------------------
+world(top=(0.94, 0.96, 0.98), horizon=(0.96, 0.97, 0.99), bottom=(0.88, 0.90, 0.93), strength=0.95)
+ground(color=(0.86, 0.88, 0.91), roughness=0.65)
+light("area", at=(0.0, -7.2, 6.4), look=(0.0, 0.2, 1.4), power=1350, size=(6.5, 3.0), color=(1.0, 0.98, 0.95))
+light("area", at=(-4.8, -4.6, 4.6), look=(-2.0, 0.3, 1.2), power=650, size=(3.0, 2.5), color=(1.0, 0.97, 0.92))
+light("area", at=(4.8, -4.6, 4.6), look=(1.8, 0.2, 1.2), power=650, size=(3.0, 2.5), color=(1.0, 0.97, 0.92))
+
+_cam_at = (0.0, -9.4, 3.10) if view_id == 0 else ((4.6, -7.4, 2.95) if view_id == 1 else (-2.5, -5.6, 2.15))
+_cam_look = (0.0, 0.2, 1.45) if view_id == 0 else ((0.3, 0.3, 1.35) if view_id == 1 else (-2.1, -0.2, 1.15))
+camera(_cam_at, _cam_look, fov=45)
+render(size=(1600, 900) if view_id == 0 else (1280, 720), spp=32 if view_id == 0 else 24, bounces=6, tonemap="aces", clamp=10)

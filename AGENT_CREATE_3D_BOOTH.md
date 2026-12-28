@@ -59,7 +59,17 @@ Mọi gian hàng 3D do Agent tạo ra **BẮT BUỘC** thỏa mãn tuyệt đố
   - Chiều sâu (`Z` trong GLB / `Y` trong `bob`): **`5.80 m – 6.20 m`** (ô chuẩn V28: `footprintDepth = 6.49 m`).
   - Chiều cao tổng thể (`Y` trong GLB / `Z` trong `bob`): **`3.60 m – 4.00 m`** (biển tên gian hàng V28 sẽ tự treo cao hơn nóc `+0.42 m`).
   - *Lưu ý từ COTAB:* Không nên dựng mô hình quá khổ `12 m × 8 m` rồi ép scale `0.73×` xuống ô `8.4 m × 6.49 m`, vì sẽ làm lệch tỷ lệ chiều cao quầy và chiều cao MC/sản phẩm. Hãy dựng đúng **`8.40 m × 6.00 m × 3.80 m`** ngay từ bản vẽ đầu tiên!
-- **Dung lượng GLB sau nén:** **`<= 1.0 MB`** (lý tưởng `300 KB – 750 KB` khi không còn các bảng texture chữ nặng).
+- **Dung lượng GLB sau nén:** **`<= 1.0 MB`** (lý tưởng `200 KB – 750 KB` khi có kiến trúc đa tầng giàu chi tiết và không dùng bảng texture chữ nặng).
+
+### 1.5. CHUẨN THẨM MỸ FLAGSHIP 6 LỚP — CẤM THIẾT KẾ KHỐI HỘP ĐƠN ĐIỆU (ANTI-BOXY MANDATE)
+- **Cấm tuyệt đối kiến trúc sơ sài:** Không chấp nhận thiết kế chỉ gồm 2 cột hộp vuông + 1 thanh dầm thẳng đơ + 1 mảng tường phẳng tối om một màu + 6 bục hộp vuông giống hệt nhau xếp hàng. Độ chi tiết hình khối phải đạt đẳng cấp Flagship tương đương hoặc vượt trội gian mẫu COTAB (`cotab_flagship_booth.pipe`: nhiều tầng vật liệu, bo góc `bevel`, đường cong `bezier`/`sweep`, đèn trang trí, tiểu cảnh).
+- **BẮT BUỘC đủ 6 lớp kiến trúc Flagship trong mỗi gian hàng:**
+  1. **Mái / Trần nghệ thuật đa tầng:** Vòm uốn cong (`bezier` + `sweep`), nan gỗ/thép nhịp điệu hoặc mái công-xôn phân lớp kết hợp **vòng đèn hào quang (`torus` + dải glow)** hoặc **cụm đèn thả nghệ thuật** (vẫn bảo đảm chiều cao thông thủy `>= 3.30 m` phía trên vùng cô nhân viên tư vấn).
+  2. **Tường phân lớp có chiều sâu:** Vách vát chéo hoặc bo cong phối hợp đá sáng (travertine/marble), lam gỗ/kim loại, nẹp viền ánh kim (`metalness <= 0.55`, `roughness >= 0.28`) và dải LED hắt khe sáng — **cấm tường phẳng tối om một màu**. Riêng mảng nền ngay sau lưng cô nhân viên tư vấn giữ dịu mắt, ít chi tiết nhiễu để tách nền AI MC sắc nét.
+  3. **Sàn đa lớp chống Z-fighting:** Đế chính + viền kim loại + đảo đá sáng màu bo tròn (`cyl` + `scale`) + đường chỉ kim loại dẫn hướng + LED hắt chân quầy (lệch bậc `>= 8 mm` giữa các lớp).
+  4. **Quầy tư vấn cao cấp + nội thất sống động:** Quầy bo góc / ốp nan gỗ hoặc kim loại mặt đá sáng (cao `<= 0.88 m`), kèm chậu cây xanh biophilic (`revolve` + `sweep(bezier)`) và **góc bàn ghế tiếp khách B2B nhỏ gọn** (bàn tròn mặt đá + tách/cốc + 2 ghế bố trí khéo léo không chắn lối đi, không che MC hay slot sản phẩm).
+  5. **Bục đặt sản phẩm nghệ thuật (`1..6` vị trí, tối đa 6):** Thiết kế đảo cong, trụ tròn/oval giật cấp đa cao độ có viền ánh kim và đèn hắt chân/vòng LED thay vì 6 hộp vuông giống nhau; mặt trên vẫn phẳng, mở phía trên (`d >= 0.45 m`) để `ProductDisplaySlot` ngồi khít 100%.
+  6. **1 điểm nhấn điêu khắc 3D đặc trưng ngành hàng (không có chữ nhỏ):** Khối điêu khắc nghệ thuật đại diện cho sản phẩm/công nghệ cốt lõi của doanh nghiệp, đặt tại điểm tụ thị giác rõ ràng mà không che MC hay sản phẩm.
 
 ---
 
@@ -233,15 +243,15 @@ Mỗi khi nhận yêu cầu *"Tạo gian hàng 3D cho shop/thương hiệu X và
 - Xác định: Tên thương hiệu (tối đa 1–2 từ cho chữ 3D trên mái), bảng màu chủ đạo (2–3 màu), ngành hàng, phong cách kiến trúc (Modern Minimal, Tropical Biophilic, Tech Futuristic, Heritage Wood...), vị trí ô gian hàng mục tiêu (`boothId` / `#XX`, kiểm tra `footprintWidth`, `footprintDepth`, gian hàng hàng xóm qua API `/api/v28/exhibitions/active`).
 - Khai báo rõ: **0 bảng text**, vị trí **Khoang Cô Nhân Viên Tư Vấn**, và sơ đồ **các điểm đặt sản phẩm (`1..6` slot, tối đa 6)**.
 
-### Bước 2 — Thiết Kế Hình Học 3D (`.pipe` với `bob` hoặc `.py` với Blender)
-- Dựng theo đúng tỷ lệ 1:1 **`8.40 m × 6.00 m × 3.80 m`**.
+### Bước 2 — Thiết Kế Hình Học 3D Flagship 6 Lớp (`.pipe` với `bob` hoặc `.py` với Blender)
+- Dựng theo đúng tỷ lệ 1:1 **`8.40 m × 6.00 m × 3.80 m`**, đạt đủ **6 lớp kiến trúc Flagship** (Mục 1.5), **tuyệt đối không** dùng khối hộp vuông đơn điệu hay tường phẳng tối om.
 - Thứ tự phân khối trong file `.pipe`:
-  1. `plinth_base` + `plinth_trim` + `plinth_inlay` (non-coplanar, lệch bậc `>= 8 mm`).
-  2. `back_wall` & `side_walls` (vách kiến trúc sạch sau lưng MC, không bảng chữ).
-  3. `canopy_structure` + `brand_title_3d` (mái thoáng cao `>= 3.40 m` trên vùng MC, chữ nổi thương hiệu cao `0.35–0.48 m`).
-  4. `consultant_desk` (quầy tư vấn trước MC tại `z_glb ∈ [-0.30, +0.40]`, cao `<= 0.88 m`, mặt trên để trống).
-  5. `product_displays` (quầy/bục/kệ mở có từ `1` đến tối đa `6` bề mặt phẳng ở cao độ chính xác đã ghi trong bảng tọa độ).
-  6. `accent_decor` (cây xanh thấp, đèn hắt LED, 1 điểm nhấn nhận diện nhỏ ở rìa — tuyệt đối không xâm phạm vùng MC hoặc vùng đặt sản phẩm).
+  1. `plinth_base` + `plinth_trim` + `plinth_travertine_pads` + `plinth_inlay` (sàn đa tầng + đảo đá bo tròn `cyl`+`scale`, non-coplanar lệch bậc `>= 8 mm`).
+  2. `layered_walls` + `wall_louvers` + `metallic_trim` + `cove_leds` (vách vát chéo/bo cong phân lớp vật liệu sáng-tối, giữ phông nền dịu sạch ngay sau lưng MC, không bảng chữ).
+  3. `canopy_arches` (`bezier` + `sweep`) + `halo_luminaire` (`torus` / đèn thả) + `brand_title_3d` (mái thoáng cao `>= 3.30 m` trên vùng MC, chữ nổi thương hiệu 1–2 từ cao `0.35–0.48 m`).
+  4. `consultant_desk` + `b2b_lounge` + `biophilic_planters` (quầy tư vấn bo góc/ốp nan `<= 0.88 m` mặt trên trống; bàn ghế tiếp khách B2B gọn gàng + chậu cây xanh 3D).
+  5. `product_displays` (đảo cong / trụ tròn / bục giật cấp đa cao độ có từ `1` đến tối đa `6` bề mặt phẳng mở ở cao độ chính xác đã ghi trong bảng tọa độ).
+  6. `hero_sculpture` (1 điểm nhấn điêu khắc 3D đặc trưng ngành hàng, không chữ nhỏ, không xâm phạm vùng MC hoặc vùng đặt sản phẩm).
 
 ### Bước 3 — Biên Dịch & Kiểm Định Hình Học (`bob`)
 ```bash
@@ -284,7 +294,7 @@ Trước khi báo cáo hoàn thành hoặc deploy, Agent phải tự chấm **PA
 - [ ] **5. Biển tên gian hàng V28 thoáng:** Thanh tên gian `#XX · KHU X` nằm gọn phía trên mái gian hàng, không cắt ngang chữ thương hiệu 3D.
 - [ ] **6. Không Z-fighting:** Bệ sàn, thảm, viền chỉ không bị nhấp nháy/rách hình khi xoay camera.
 - [ ] **7. Ánh sáng & Vật liệu PBR đẹp trong `indoor_hall`:** Chi tiết kim loại/vàng đồng sáng ấm (`metalness <= 0.55`), không bị đen mảng.
-- [ ] **8. Dung lượng tối ưu:** File `.glb` sau nén Draco + WebP đạt **`<= 1.0 MB`**, `bob eval` đạt **0 error / 0 warning / 100% watertight**.
+- [ ] **8. Chất lượng Flagship & Dung lượng tối ưu:** Đủ 6 lớp kiến trúc Flagship (không hộp vuông đơn điệu, không tường phẳng tối om; có mái vòm `bezier`/`sweep`, đèn halo/thả, tường phân lớp, sàn đa lớp, nội thất B2B/cây xanh, bục sản phẩm nghệ thuật và 1 điểm nhấn điêu khắc ngành hàng). File `.glb` sau nén Draco + WebP đạt **`<= 1.0 MB`**, `bob eval` đạt **0 error / 0 warning / 100% watertight**.
 - [ ] **9. Sạch kỹ thuật:** `npm run typecheck` & `npm run build` **PASS (0 lỗi)**, Playwright WebGL báo **0 lỗi console / 0 lỗi network 404**.
 - [ ] **10. Ảnh nghiệm thu thực tế:** Đã kiểm tra trực tiếp bằng mắt ảnh chụp Playwright tại `/?booth=<boothId>`.
 

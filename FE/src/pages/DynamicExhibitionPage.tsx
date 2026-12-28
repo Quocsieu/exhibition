@@ -1315,6 +1315,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
 
   const [uiLocale] = useUiLocale();
   const [foreignLiveSpeaking, setForeignLiveSpeaking] = useState(false);
+  const [foreignLiveSubtitle, setForeignLiveSubtitle] = useState<string | null>(null);
   const [foreignLiveHighlighted, setForeignLiveHighlighted] = useState<{
     boothId: string;
     slotId: string;
@@ -1335,6 +1336,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     }
     setForeignLiveSpeaking(false);
     setForeignLiveHighlighted(null);
+    setForeignLiveSubtitle(null);
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      try {
+        window.speechSynthesis.cancel();
+      } catch {
+        // ignore speechSynthesis cancel error
+      }
+    }
     if (foreignLiveAudioRef.current) {
       try {
         foreignLiveAudioRef.current.pause();
@@ -1389,6 +1398,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       seq: number,
       options?: {
         highlight?: { boothId: string; slotId: string; productId: string; productName: string } | null;
+        subtitle?: string | null;
         onEnded?: () => void;
       }
     ) => {
@@ -1423,6 +1433,9 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         }
       };
       setForeignLiveHighlighted(options?.highlight ?? null);
+      if (options?.subtitle !== undefined) {
+        setForeignLiveSubtitle(options.subtitle?.trim() || null);
+      }
       audio.onplay = () => {
         if (seq === foreignAudioSeqRef.current) setForeignLiveSpeaking(true);
       };
@@ -1438,6 +1451,67 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       });
     },
     [npcSession]
+  );
+
+  const speakForeignBrowserFallback = useCallback(
+    (
+      text: string,
+      targetLang: 'en' | 'zh',
+      seq: number,
+      onComplete: () => void
+    ) => {
+      const cleanText = text.trim();
+      const finishAfterMs = (ms: number) => {
+        foreignAdvanceTimerRef.current = window.setTimeout(() => {
+          if (seq !== foreignAudioSeqRef.current) return;
+          onComplete();
+        }, ms);
+      };
+
+      if (
+        !cleanText ||
+        npcSession.isMuted ||
+        typeof window === 'undefined' ||
+        !('speechSynthesis' in window) ||
+        typeof SpeechSynthesisUtterance === 'undefined'
+      ) {
+        finishAfterMs(Math.min(8000, Math.max(2500, cleanText.length * 60)));
+        return;
+      }
+
+      try {
+        const synth = window.speechSynthesis;
+        const voices = synth.getVoices?.() || [];
+        const langPrefix = targetLang === 'zh' ? 'zh' : 'en';
+        const matchedVoice = voices.find((v) =>
+          (v.lang || '').toLowerCase().replace('_', '-').startsWith(langPrefix)
+        );
+        if (!matchedVoice) {
+          finishAfterMs(Math.min(8000, Math.max(2500, cleanText.length * 60)));
+          return;
+        }
+        synth.cancel();
+        const utter = new SpeechSynthesisUtterance(cleanText);
+        utter.voice = matchedVoice;
+        utter.lang = matchedVoice.lang || (targetLang === 'zh' ? 'zh-CN' : 'en-US');
+        let settled = false;
+        const settle = () => {
+          if (settled || seq !== foreignAudioSeqRef.current) return;
+          settled = true;
+          onComplete();
+        };
+        utter.onend = settle;
+        utter.onerror = settle;
+        synth.speak(utter);
+        foreignAdvanceTimerRef.current = window.setTimeout(
+          settle,
+          Math.min(16000, Math.max(4000, cleanText.length * 90))
+        );
+      } catch {
+        finishAfterMs(Math.min(8000, Math.max(2500, cleanText.length * 60)));
+      }
+    },
+    [npcSession.isMuted]
   );
 
   // Full sequential EN/ZH booth broadcast: plays intro + every product in order, looping cleanly
@@ -1474,9 +1548,16 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
           );
           if (!res.ok || mySeq !== foreignAudioSeqRef.current) return;
           const data = (await res.json()) as {
-            items?: Array<{ productId: string | null; productName?: string; audioUrl?: string | null }>;
+            items?: Array<{
+              productId: string | null;
+              productName?: string;
+              scriptText?: string;
+              audioUrl?: string | null;
+            }>;
           };
-          const items = (data.items || []).filter((it) => Boolean(it.productId || it.audioUrl));
+          const items = (data.items || []).filter((it) =>
+            Boolean(it.productId || it.audioUrl || it.scriptText)
+          );
           if (items.length === 0 || mySeq !== foreignAudioSeqRef.current) return;
 
           const playIndex = async (index: number) => {
@@ -1484,6 +1565,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
             const wrapped = index % items.length;
             const item = items[wrapped];
             let rawAudioUrl = item.audioUrl || null;
+            let scriptText = (item.scriptText || '').trim();
             if (!rawAudioUrl && item.productId) {
               const itemRes = await fetch(
                 buildApiUrl(
@@ -1491,20 +1573,36 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
                 )
               );
               if (itemRes.ok && mySeq === foreignAudioSeqRef.current) {
-                const itemJson = (await itemRes.json()) as { audioUrl?: string | null };
+                const itemJson = (await itemRes.json()) as {
+                  audioUrl?: string | null;
+                  scriptText?: string;
+                };
                 rawAudioUrl = itemJson.audioUrl || null;
+                if (itemJson.scriptText?.trim()) {
+                  scriptText = itemJson.scriptText.trim();
+                }
               }
             }
             if (mySeq !== foreignAudioSeqRef.current) return;
+            const highlight = findSlotHighlight(item.productId, item.productName || '');
+            const subtitleText = scriptText || item.productName || null;
+            setForeignLiveHighlighted(highlight);
+            setForeignLiveSubtitle(subtitleText);
+
             if (!rawAudioUrl) {
-              // Skip failed item and continue sequence cleanly
-              foreignAdvanceTimerRef.current = window.setTimeout(() => {
-                void playIndex(wrapped + 1);
-              }, 300);
+              setForeignLiveSpeaking(Boolean(subtitleText));
+              speakForeignBrowserFallback(subtitleText || '', targetLang, mySeq, () => {
+                if (mySeq !== foreignAudioSeqRef.current) return;
+                setForeignLiveSpeaking(false);
+                foreignAdvanceTimerRef.current = window.setTimeout(() => {
+                  void playIndex(wrapped + 1);
+                }, 400);
+              });
               return;
             }
             playForeignAudioUrl(rawAudioUrl, mySeq, {
-              highlight: findSlotHighlight(item.productId, item.productName || ''),
+              highlight,
+              subtitle: subtitleText,
               onEnded: () => {
                 if (mySeq !== foreignAudioSeqRef.current) return;
                 foreignAdvanceTimerRef.current = window.setTimeout(() => {
@@ -1520,15 +1618,25 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         }
       })();
     },
-    [npcSession, stopForeignAudio, playForeignAudioUrl]
+    [npcSession, stopForeignAudio, playForeignAudioUrl, speakForeignBrowserFallback]
   );
 
   // Single-product EN/ZH consultation: stops sequence and speaks only the clicked product
   const playForeignProduct = useCallback(
-    (booth: V28BoothPlacementView, product: V28Product, slotId: string, targetLang: 'en' | 'zh') => {
+    (
+      booth: V28BoothPlacementView,
+      product: V28Product,
+      slotId: string,
+      targetLang: 'en' | 'zh',
+      options?: { forceReplay?: boolean }
+    ) => {
       const startKey = `prod:${booth.boothId}:${product.id}:${targetLang}`;
       const now = Date.now();
-      if (lastForeignStartRef.current.key === startKey && now - lastForeignStartRef.current.at < 900) {
+      if (
+        !options?.forceReplay &&
+        lastForeignStartRef.current.key === startKey &&
+        now - lastForeignStartRef.current.at < 900
+      ) {
         return;
       }
       lastForeignStartRef.current = { key: startKey, at: now };
@@ -1550,15 +1658,26 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
             )
           );
           if (!res.ok || mySeq !== foreignAudioSeqRef.current) return;
-          const data = (await res.json()) as { audioUrl?: string | null };
-          if (!data.audioUrl || mySeq !== foreignAudioSeqRef.current) return;
-          playForeignAudioUrl(data.audioUrl, mySeq, { highlight });
+          const data = (await res.json()) as { audioUrl?: string | null; scriptText?: string };
+          if (mySeq !== foreignAudioSeqRef.current) return;
+          const subtitleText = (data.scriptText || '').trim() || product.name || null;
+          setForeignLiveSubtitle(subtitleText);
+          if (!data.audioUrl) {
+            setForeignLiveSpeaking(Boolean(subtitleText));
+            speakForeignBrowserFallback(subtitleText || '', targetLang, mySeq, () => {
+              if (mySeq === foreignAudioSeqRef.current) {
+                setForeignLiveSpeaking(false);
+              }
+            });
+            return;
+          }
+          playForeignAudioUrl(data.audioUrl, mySeq, { highlight, subtitle: subtitleText });
         } catch {
           // ignore network/autoplay failures
         }
       })();
     },
-    [npcSession, stopForeignAudio, playForeignAudioUrl]
+    [npcSession, stopForeignAudio, playForeignAudioUrl, speakForeignBrowserFallback]
   );
 
   const [autoSpeakProduct, setAutoSpeakProduct] = useState<boolean>(() => {
@@ -2103,8 +2222,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         npcPanelOpen={false}
         npcChatOpen={npcChatOpen}
         npcIsMuted={npcSession.isMuted}
-        npcSessionState={npcSession.sessionState}
-        npcSubtitle={npcSession.currentSubtitle}
+        npcSessionState={
+          uiLocale === 'vi'
+            ? npcSession.sessionState
+            : foreignLiveSpeaking
+              ? 'SPEAKING'
+              : 'IDLE'
+        }
+        npcSubtitle={uiLocale === 'vi' ? npcSession.currentSubtitle : foreignLiveSubtitle}
         similarBooths={similarBooths}
         showSimilarBooths={
           cameraMode === 'focus' &&
@@ -2157,14 +2282,20 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         onOpenNpcPanel={() => {
           if (focusedBooth) {
             setSelectedProduct(null);
-            npcSession.handleNpcClick(focusedBooth);
+            if (uiLocale === 'en' || uiLocale === 'zh') {
+              startForeignBoothSequence(focusedBooth, uiLocale);
+            } else {
+              npcSession.handleNpcClick(focusedBooth);
+            }
           }
         }}
         onCloseNpcPanel={() => {
+          stopForeignAudio();
           npcSession.stopSession();
         }}
         onOpenNpcChat={() => {
           npcSession.pauseSession();
+          stopForeignAudio();
           setNpcChatOpen(true);
         }}
         onCloseNpcChat={() => {
@@ -2176,12 +2307,22 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         onToggleAutoSpeakProduct={handleToggleAutoSpeakProduct}
         onReplayProductConsultation={() => {
           if (selectedProduct) {
-            npcSession.startProductConsultation(
-              selectedProduct.booth,
-              selectedProduct.product,
-              selectedProduct.slotId,
-              { forceReplay: true }
-            );
+            if (uiLocale === 'en' || uiLocale === 'zh') {
+              playForeignProduct(
+                selectedProduct.booth,
+                selectedProduct.product,
+                selectedProduct.slotId,
+                uiLocale,
+                { forceReplay: true }
+              );
+            } else {
+              npcSession.startProductConsultation(
+                selectedProduct.booth,
+                selectedProduct.product,
+                selectedProduct.slotId,
+                { forceReplay: true }
+              );
+            }
           }
         }}
         onDismissSimilarBooths={() => setSimilarDismissed(true)}
