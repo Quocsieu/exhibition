@@ -1,6 +1,5 @@
-import type { V28BoothPlacementView } from '../services/v28Api';
-
-type BoothSlugInput = Pick<V28BoothPlacementView, 'boothId'> & {
+type BoothSlugInput = {
+  boothId: string;
   companyName?: string | null;
   boothName?: string | null;
   zoneCode?: string | null;

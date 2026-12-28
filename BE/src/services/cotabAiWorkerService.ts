@@ -214,6 +214,7 @@ export class CotabAiWorkerService {
         updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
       );
       CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_phone ON cotab_ai_leads(customer_phone);
+      CREATE INDEX IF NOT EXISTS idx_cotab_ai_leads_updated ON cotab_ai_leads(updated_at DESC);
     `);
     this.tablesReady = true;
   }

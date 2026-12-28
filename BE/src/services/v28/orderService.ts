@@ -168,7 +168,7 @@ export class V28OrderService {
       fs.mkdirSync(path.dirname(resolved), { recursive: true });
     }
     this.db = new DatabaseSync(resolved);
-    this.db.exec('PRAGMA journal_mode = WAL;');
+    this.db.exec('PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000;');
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.initSchema();
   }
