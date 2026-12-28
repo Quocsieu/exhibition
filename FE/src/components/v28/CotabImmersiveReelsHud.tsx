@@ -29,7 +29,7 @@ export const CotabImmersiveReelsHud: React.FC<CotabImmersiveReelsHudProps> = ({
   if (!isCotabMobileFocus) return null;
 
   const handleShare = async () => {
-    const shareUrl = `${window.location.origin}/?booth=v28-46a2b5-b022`;
+    const shareUrl = `${window.location.origin}/?booth=cotab`;
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
         await navigator.share({ title: 'COTAB · Triển Lãm 3D', url: shareUrl });

@@ -7,6 +7,7 @@ import {
   type V28Product,
 } from '../../services/v28Api';
 import type { NpcSessionState } from '../../hooks/useNpcConsultationSession';
+import { buildBoothShareUrl } from '../../utils/boothSlug';
 import { QuickOrderModal } from './QuickOrderModal';
 import { V28SvgIcon } from './V28SvgIcon';
 import { useUiLocale } from '../../services/uiLocaleManager';
@@ -421,7 +422,7 @@ export const MobileProductBottomSheet: React.FC<MobileProductBottomSheetProps> =
           const shareUrl =
             getSafeV28HttpUrl(product.sourceUrl || product.contactUrl || contactUrl || booth.contactUrl) ||
             (typeof window !== 'undefined'
-              ? `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}&product=${encodeURIComponent(product.id)}`
+              ? buildBoothShareUrl(booth, { productId: product.id, absolute: true })
               : '');
           return (
             <>

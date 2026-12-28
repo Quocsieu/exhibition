@@ -7,6 +7,7 @@ import {
   type V28Product,
 } from '../../services/v28Api';
 import { V28SvgIcon } from './V28SvgIcon';
+import { buildBoothShareUrl } from '../../utils/boothSlug';
 import { QuickOrderModal } from './QuickOrderModal';
 import { useUiLocale } from '../../services/uiLocaleManager';
 import { useTranslatedText } from '../../services/uiAutoTranslate';
@@ -106,7 +107,7 @@ export const DesktopProductDetailCard: React.FC<DesktopProductDetailCardProps> =
     () =>
       getSafeV28HttpUrl(product.sourceUrl || product.contactUrl || booth.contactUrl) ||
       (typeof window !== 'undefined'
-        ? `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}&product=${encodeURIComponent(product.id)}`
+        ? buildBoothShareUrl(booth, { productId: product.id, absolute: true })
         : ''),
     [booth.boothId, booth.contactUrl, product.contactUrl, product.id, product.sourceUrl]
   );

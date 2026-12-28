@@ -91,6 +91,7 @@ import {
   saveFavoriteBoothIds,
   toggleFavoriteBoothId,
 } from '../services/v28FavoriteBooths';
+import { findBoothByUrlParam, getBoothSlug } from '../utils/boothSlug';
 
 const V28_WORLD_CACHE_KEY = 'v28_active_world_fast_v2';
 
@@ -102,14 +103,8 @@ function resolveInitialTargetBooth(booths: V28BoothPlacementView[]): V28BoothPla
       const hashMatch = (window.location.hash || '').match(/^#b=([^&]+)/);
       const rawParam = (qs.get('booth') || (hashMatch ? decodeURIComponent(hashMatch[1]) : '') || '').trim();
       if (rawParam) {
-        const lower = rawParam.toLowerCase();
-        const byId = booths.find((b) => b.boothId.toLowerCase() === lower);
-        if (byId) return byId;
-        const byCode = booths.find((b) => {
-          const num = (Number.isFinite(b.slotIndex) ? b.slotIndex : 0) + 1;
-          return `${b.zoneCode}-${num}`.toLowerCase() === lower || `${b.zoneCode}${num}`.toLowerCase() === lower || String(num) === lower;
-        });
-        if (byCode) return byCode;
+        const matched = findBoothByUrlParam(booths, rawParam);
+        if (matched) return matched;
       }
     } catch {
       // ignore
@@ -1594,11 +1589,13 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   const isHandlingBackNavRef = useRef<boolean>(false);
   const [canGoBackBooth, setCanGoBackBooth] = useState<boolean>(false);
 
-  const pushBoothHistorySync = useCallback((boothId: string) => {
+  const pushBoothHistorySync = useCallback((booth: V28BoothPlacementView) => {
+    const boothId = booth?.boothId;
     if (typeof window === 'undefined' || !boothId || isHandlingBackNavRef.current) return;
     if (lastPushedBoothIdRef.current === boothId) return;
     const stack = visitedBoothStackRef.current;
-    const nextUrl = `/?booth=${encodeURIComponent(boothId)}#b=${encodeURIComponent(boothId)}`;
+    const slug = getBoothSlug(booth);
+    const nextUrl = `/?booth=${encodeURIComponent(slug)}#b=${encodeURIComponent(slug)}`;
     if (stack.length === 0) {
       stack.push(boothId);
       lastPushedBoothIdRef.current = boothId;
@@ -1618,14 +1615,14 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     try {
       window.history.pushState({ v28BoothId: boothId }, '', nextUrl);
     } catch {
-      window.location.hash = `#b=${encodeURIComponent(boothId)}`;
+      window.location.hash = `#b=${encodeURIComponent(slug)}`;
     }
   }, []);
 
   const handleFocusBooth = useCallback((booth: V28BoothPlacementView) => {
     npcWebAudioPlayer.unlockFromUserGesture();
     npcWebAudioPlayer.resumePlayback();
-    pushBoothHistorySync(booth.boothId);
+    pushBoothHistorySync(booth);
     warmBoothProductImages(booth);
     if (booth.boothId === 'v28-46a2b5-b022' && npcWebAudioPlayer.isSupported()) {
       for (const lang of ['en', 'zh'] as const) {
@@ -1685,10 +1682,11 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
     lastPushedBoothIdRef.current = found.boothId;
     handleFocusBooth(found);
     try {
+      const prevSlug = getBoothSlug(found);
       window.history.replaceState(
         { v28BoothId: found.boothId },
         '',
-        `/?booth=${encodeURIComponent(found.boothId)}#b=${encodeURIComponent(found.boothId)}`
+        `/?booth=${encodeURIComponent(prevSlug)}#b=${encodeURIComponent(prevSlug)}`
       );
     } catch {
       // ignore
@@ -1943,9 +1941,9 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
   // Seed initial booth into stack once on first focus
   useEffect(() => {
     if (cameraMode === 'focus' && focusedBooth?.boothId && visitedBoothStackRef.current.length === 0) {
-      pushBoothHistorySync(focusedBooth.boothId);
+      pushBoothHistorySync(focusedBooth);
     }
-  }, [cameraMode, focusedBooth?.boothId, pushBoothHistorySync]);
+  }, [cameraMode, focusedBooth, pushBoothHistorySync]);
 
   // Listen to BOTH hashchange and popstate (Zalo WebView + Android Chrome + iOS Safari)
   useEffect(() => {
@@ -1960,7 +1958,10 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       const hash = window.location.hash || '';
       const hasProductInHash = hash.includes('&p=');
       const bMatch = hash.match(/^#b=([^&]+)/);
-      const hashBoothId = bMatch ? decodeURIComponent(bMatch[1]) : null;
+      const hashBoothParam = bMatch ? decodeURIComponent(bMatch[1]) : null;
+      const hashBoothId = hashBoothParam
+        ? (findBoothByUrlParam(boothsListRef.current, hashBoothParam)?.boothId ?? hashBoothParam)
+        : null;
 
       // 1. If product modal is open and hash no longer has &p=, close product modal cleanly
       if (selectedProductRef.current && !hasProductInHash) {
@@ -2460,7 +2461,8 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       npcWebAudioPlayer.unlockFromUserGesture();
       npcWebAudioPlayer.resumePlayback();
       if (typeof window !== 'undefined') {
-        const prodHash = `#b=${encodeURIComponent(booth.boothId)}&p=${encodeURIComponent(product.id)}`;
+        const prodSlug = getBoothSlug(booth);
+        const prodHash = `#b=${encodeURIComponent(prodSlug)}&p=${encodeURIComponent(product.id)}`;
         if (window.location.hash !== prodHash) {
           window.location.hash = prodHash;
         }
@@ -2553,7 +2555,7 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
       return;
     }
     const targetBooth = paramBooth
-      ? world.booths.find((b) => b.boothId === paramBooth)
+      ? findBoothByUrlParam(world.booths, paramBooth)
       : world.booths.find((b) => (b.slots || []).some((s) => s.product?.id === paramProduct));
     if (!targetBooth) {
       deepLinkAppliedRef.current = true;

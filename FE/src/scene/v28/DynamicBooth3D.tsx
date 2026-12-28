@@ -24,6 +24,7 @@ import { formatCurrency } from '../../components/ProductPanel';
 import { API_BASE_URL } from '../../config/apiConfig';
 import { getUiStrings, useUiLocale, type UiLocale } from '../../services/uiLocaleManager';
 import type { V28NpcAnimState } from './DynamicBoothNpc3D';
+import { buildBoothShareUrl } from '../../utils/boothSlug';
 
 // Shared lightweight geometries & materials for V27.5-parity architectural product stands (UAT Fix 06: +8% card clarity)
 const SLOT_STAND_BASE_GEOM = new THREE.BoxGeometry(1.14, 0.036, 0.38);
@@ -2218,7 +2219,7 @@ export const DynamicBooth3D: React.FC<DynamicBooth3DProps> = React.memo(
     }, [shareCopied, shareHovered, lodTier]);
 
     const handleShareBoothClick = async () => {
-      const shareUrl = `${window.location.origin}/?booth=${encodeURIComponent(booth.boothId)}`;
+      const shareUrl = buildBoothShareUrl(booth, { absolute: true });
       const shareTitle = booth.companyName || booth.boothName || 'Triển Lãm 3D';
       try {
         if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {

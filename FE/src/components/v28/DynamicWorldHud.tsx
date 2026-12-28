@@ -10,6 +10,7 @@ import type { V28CameraMode, V28PlayerState } from '../../scene/v28/DynamicExhib
 import type { V28NpcAnimState } from '../../scene/v28/DynamicBoothNpc3D';
 import type { V28GraphicsQualityMode } from '../../scene/v28/v28MobileControls';
 import { SimilarBoothsCard } from './SimilarBoothsCard';
+import { buildBoothShareUrl } from '../../utils/boothSlug';
 import { NavigationGuidanceHud } from './NavigationGuidanceHud';
 import type { SimilarBoothSuggestion } from '../../services/similarBooths';
 import {
@@ -229,7 +230,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
 
   const handleShareFocusedBooth = async () => {
     if (!focusedBooth) return;
-    const shareUrl = `${window.location.origin}/?booth=${encodeURIComponent(focusedBooth.boothId)}`;
+    const shareUrl = buildBoothShareUrl(focusedBooth, { absolute: true });
     const shareTitle = focusedBooth.companyName || focusedBooth.boothName || 'Triển Lãm 3D';
     try {
       if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
