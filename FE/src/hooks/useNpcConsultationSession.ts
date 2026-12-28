@@ -948,10 +948,13 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       cleanupActiveAudio(false);
 
       const steps = buildBoothConsultationSteps(booth);
-      if (booth.companyId && !playedCompanyIntroRef.current.has(booth.companyId)) {
+      const isIntroOnlyBooth = !steps.some((s) => Boolean(s.product));
+      if (booth.companyId && (isIntroOnlyBooth || !playedCompanyIntroRef.current.has(booth.companyId))) {
         playedCompanyIntroRef.current.add(booth.companyId);
         const companyIntroText =
-          'Triển lãm số Con đường nông sản quy tụ các sản phẩm đặc sản vùng miền, nông sản sạch và sản phẩm OCOP tiêu biểu trên cả nước.';
+          booth.boothId === 'v28-46a2b5-b022'
+            ? 'Với tôn chỉ Kết nối, Hợp tác và Phát triển bền vững vì nền nông nghiệp nhiệt đới Việt Nam thịnh vượng, COTAB quy tụ cộng đồng doanh nghiệp, hợp tác xã và chuyên gia hàng đầu trong chuỗi giá trị nông sản.'
+            : 'Triển lãm số Con đường nông sản quy tụ các sản phẩm đặc sản vùng miền, nông sản sạch và sản phẩm OCOP tiêu biểu trên cả nước.';
         steps.splice(1, 0, {
           stepIndex: 1,
           type: 'GREETING',
@@ -971,7 +974,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
       stepsRef.current = steps;
       audioPackRef.current = null;
       pausedCursorRef.current = null;
-      const startStepIndex = computeWallClockStartStep(booth.boothId, steps.length);
+      const startStepIndex = isIntroOnlyBooth ? 0 : computeWallClockStartStep(booth.boothId, steps.length);
       currentCursorRef.current = { stepIndex: startStepIndex, chunkIndex: 0, offsetSec: 0 };
 
       setActiveBoothId(booth.boothId);
@@ -1048,7 +1051,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           if (!audioCtx.isAudioAuthorized()) {
             return;
           }
-          const wallStartIdx = computeWallClockStartStep(booth.boothId, steps.length);
+          const wallStartIdx = isIntroOnlyBooth ? 0 : computeWallClockStartStep(booth.boothId, steps.length);
           await playFromCursor(booth, steps, pack, { stepIndex: wallStartIdx, chunkIndex: 0, offsetSec: 0 }, runNonce, {
             skipBackendSynth: strictDualVoice,
             allowLegacyFallback: !strictDualVoice,
@@ -1060,7 +1063,7 @@ export function useNpcConsultationSession(): UseNpcConsultationSessionResult {
           if (!isMountedRef.current || sessionNonceRef.current !== runNonce || directCtx.sessionSignal.aborted) {
             return;
           }
-          const wallStartIdx = computeWallClockStartStep(booth.boothId, steps.length);
+          const wallStartIdx = isIntroOnlyBooth ? 0 : computeWallClockStartStep(booth.boothId, steps.length);
           await playFromCursor(booth, steps, null, { stepIndex: wallStartIdx, chunkIndex: 0, offsetSec: 0 }, runNonce, {
             directTtsOnly: true,
             directTtsCtx: directCtx,

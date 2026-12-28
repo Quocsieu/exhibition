@@ -515,7 +515,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
        * MODE A: BOOTH FOCUS TOOLBAR (Synchronized with V27.5 Hình 1)
        * [← Quay lại khu triển lãm Esc] [Danh mục] [Doanh nghiệp] [Website ↗] [Nghe tư vấn viên giới thiệu]
        * ===================================================================== */}
-      {isBoothFocusActive && focusedBooth ? (
+      {isBoothFocusActive && focusedBooth && !isMobileUi && focusedBooth.boothId === '__HIDE_DESKTOP_BAR__' ? (
         isMobileUi ? (
           /* Mobile-First Compact Booth Focus Bar — single slim row, never covers booth signage or products! */
           <div
@@ -1070,7 +1070,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             maxWidth: isMobileUi ? 'calc(100vw - 20px)' : undefined,
             zIndex: 28,
             pointerEvents: 'none',
-            display: 'flex',
+            display: isBoothFocusActive && (!isMobileUi || focusedBooth?.boothId === 'v28-46a2b5-b022') ? 'none' : 'flex',
             flexWrap: isMobileUi ? 'wrap' : 'nowrap',
             justifyContent: 'flex-end',
             alignItems: 'flex-start',
@@ -1097,18 +1097,20 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             </span>
           )}
 
-          {/* Global Dual Voice Selector (placed before view toggle so status changes don't shift other buttons) */}
-          <div style={{ pointerEvents: 'auto' }}>
-            <GlobalVoiceSelector
-              compact
-              darkSurface
-              npcSessionState={npcSessionState}
-              onRetryAudio={onOpenNpcPanel}
-            />
-          </div>
+          {/* Global Dual Voice Selector (desktop top bar; tucked into ☰ menu on mobile) */}
+          {!isMobileUi && (
+            <div style={{ pointerEvents: 'auto' }}>
+              <GlobalVoiceSelector
+                compact
+                darkSurface
+                npcSessionState={npcSessionState}
+                onRetryAudio={onOpenNpcPanel}
+              />
+            </div>
+          )}
 
-          {/* First-Person / Third-Person View Toggle (phím V) */}
-          {onToggleFirstPerson && (
+          {/* First-Person / Third-Person View Toggle (desktop top bar; tucked into ☰ menu on mobile) */}
+          {!isMobileUi && onToggleFirstPerson && (
             <button
               type="button"
               data-testid="v28-fpv-toggle-btn"
@@ -1143,7 +1145,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
           )}
 
           {/* Direct 1-tap Return to Main Avenue button (no need to open 3-bar menu) */}
-          {(onReturnToMainAvenue || onReturnToCenter) && (
+          {!isMobileUi && (onReturnToMainAvenue || onReturnToCenter) && (
             <button
               type="button"
               data-testid="v28-direct-main-avenue-btn"
@@ -1537,40 +1539,10 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
         </div>
       )}
 
-      {/* Portrait Mobile Minimap anchored bottom-left so Welcome Arch & top HUD stay 100% clear */}
-      {!isBoothFocusActive && isMobilePortrait && (
-        <div
-          onPointerDown={(e) => e.stopPropagation()}
-          style={{
-            position: 'fixed',
-            bottom: 'max(14px, env(safe-area-inset-bottom, 14px))',
-            left: 'max(12px, env(safe-area-inset-left, 12px))',
-            zIndex: 27,
-            pointerEvents: 'none',
-          }}
-        >
-          <WorldMinimapTopRight
-            world={world}
-            playerPos={playerPos}
-            visitedBoothIds={visitedBoothIds}
-            guidedRoute={
-              activeNavWaypoints && activeNavWaypoints.length >= 2
-                ? { waypoints: activeNavWaypoints }
-                : guidedRoute
-            }
-            isMobileUi={isMobileUi}
-            highlight={false}
-            onOpenFullMap={() => {
-              setDesktopMoreOpen(false);
-              setMobileMenuOpen(false);
-              setDirectoryOpen((v) => !v);
-            }}
-          />
-        </div>
-      )}
+      {/* Portrait Mobile Minimap moved into top-right ☰ menu for a clean mobile viewport */}
 
       {/* COLLAPSIBLE MOBILE MENU DRAWER (Anchored top-right under ⋯ button) */}
-      {isMobileUi && mobileMenuOpen && !isBoothFocusActive && (
+      {isMobileUi && mobileMenuOpen && (
         <nav
           data-testid="v28-mobile-more-menu"
           aria-label="Menu di động triển lãm"
@@ -1599,6 +1571,106 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
             gap: 10,
           }}
         >
+          {/* Booth Focus Quick Actions (when viewing a booth on mobile) */}
+          {isBoothFocusActive && focusedBooth && (
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '1fr 1fr',
+                gap: 8,
+                paddingBottom: 8,
+                borderBottom: '1px solid rgba(148, 163, 184, 0.22)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMenuOpen(false);
+                  onCloseFocus();
+                }}
+                style={{
+                  gridColumn: '1 / -1',
+                  minHeight: 40,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(251, 191, 36, 0.6)',
+                  background: 'rgba(245, 158, 11, 0.92)',
+                  color: '#0f172a',
+                  fontWeight: 800,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                }}
+              >
+                ← {uiLocale === 'en' ? 'Back' : uiLocale === 'zh' ? '返回' : 'Quay lại'}
+              </button>
+              {onToggleNpcMute && (
+                <button
+                  type="button"
+                  onClick={() => onToggleNpcMute()}
+                  style={{
+                    minHeight: 38,
+                    padding: '6px 8px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(148, 163, 184, 0.3)',
+                    background: npcIsMuted ? 'rgba(239, 68, 68, 0.25)' : 'rgba(255, 255, 255, 0.08)',
+                    color: '#f8fafc',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  {npcIsMuted ? '🔇 Bật tiếng' : '🔊 Tắt tiếng'}
+                </button>
+              )}
+              {onOpenNpcChat && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMenuOpen(false);
+                    onOpenNpcChat();
+                  }}
+                  style={{
+                    minHeight: 38,
+                    padding: '6px 8px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(56, 189, 248, 0.38)',
+                    background: 'rgba(14, 165, 233, 0.18)',
+                    color: '#e0f2fe',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    cursor: 'pointer',
+                  }}
+                >
+                  💬 Chat
+                </button>
+              )}
+              {getSafeWebsiteUrl(focusedBooth.contactUrl) && (
+                <a
+                  href={getSafeWebsiteUrl(focusedBooth.contactUrl)!}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{
+                    gridColumn: '1 / -1',
+                    minHeight: 38,
+                    padding: '6px 10px',
+                    borderRadius: 10,
+                    border: '1px solid rgba(52, 211, 153, 0.4)',
+                    background: 'rgba(16, 185, 129, 0.18)',
+                    color: '#a7f3d0',
+                    fontWeight: 700,
+                    fontSize: 12,
+                    textDecoration: 'none',
+                    display: 'inline-flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                  }}
+                >
+                  🌐 Website ↗
+                </a>
+              )}
+            </div>
+          )}
+
           {/* Exhibition Summary, Visit Progress & Online Visitors */}
           <div
             style={{
@@ -1663,6 +1735,90 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
                 ? `Quà tham quan (${Math.min(rewardStatus.recordedUniqueBooths, rewardStatus.requiredUniqueBooths)}/${rewardStatus.requiredUniqueBooths})`
                 : 'Quà tham quan'}
           </button>
+          {/* Voice & Camera View controls moved inside mobile ☰ menu for a clean 3D viewport */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <GlobalVoiceSelector
+              compact
+              darkSurface
+              npcSessionState={npcSessionState}
+              onRetryAudio={onOpenNpcPanel}
+            />
+            {onToggleFirstPerson && (
+              <button
+                type="button"
+                onClick={() => {
+                  onToggleFirstPerson();
+                  setMobileMenuOpen(false);
+                }}
+                style={{
+                  minHeight: 40,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  border: firstPersonMode ? '1px solid #38bdf8' : '1px solid rgba(148, 163, 184, 0.3)',
+                  background: firstPersonMode ? 'rgba(14, 165, 233, 0.28)' : 'rgba(255, 255, 255, 0.08)',
+                  color: '#f8fafc',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                👁 {firstPersonMode ? t.firstPersonView : t.thirdPersonView}
+              </button>
+            )}
+          </div>
+
+          {/* Zoom + / - controls moved inside mobile ☰ menu for a clean 3D viewport */}
+          {(onZoomIn || onZoomOut) && (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <button
+                type="button"
+                onClick={() => onZoomIn?.()}
+                style={{
+                  minHeight: 40,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  color: '#f8fafc',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                🔍+ Phóng to
+              </button>
+              <button
+                type="button"
+                onClick={() => onZoomOut?.()}
+                style={{
+                  minHeight: 40,
+                  padding: '6px 10px',
+                  borderRadius: 10,
+                  border: '1px solid rgba(148, 163, 184, 0.3)',
+                  background: 'rgba(255, 255, 255, 0.08)',
+                  color: '#f8fafc',
+                  fontWeight: 700,
+                  fontSize: 13,
+                  cursor: 'pointer',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                }}
+              >
+                🔍− Thu nhỏ
+              </button>
+            </div>
+          )}
+
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <button
               type="button"
@@ -1973,7 +2129,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
       />
 
       {/* Persistent compact Environment Identity Badge (always visible while exploring) */}
-      {!isBoothFocusActive && !selectedProduct && (
+      {!isMobileUi && !isBoothFocusActive && !selectedProduct && (
         <div
           data-testid="v28-env-persistent-badge"
           style={{
@@ -2173,7 +2329,7 @@ export const DynamicWorldHud: React.FC<DynamicWorldHudProps> = ({
       {/* BOTTOM AREA: Mode B Camera/Booth Dock + Focus Panels (marginTop: auto keeps dock anchored at bottom after Top Header removal) */}
       <div style={{ marginTop: 'auto', display: 'flex', alignItems: 'flex-end', justifyContent: 'flex-end', gap: 10, width: '100%' }}>
         {/* Mode B: Compact Zoom + / - Controls (Phase 2: Overview button removed for cleaner World HUD) */}
-        {!isBoothFocusActive && !mobileMenuOpen && !directoryOpen && (
+        {!isBoothFocusActive && !mobileMenuOpen && !directoryOpen && !isMobileUi && (
           isMobileUi ? (
             <aside
               data-testid="v28-zoom-dock-mobile"

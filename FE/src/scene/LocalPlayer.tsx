@@ -157,6 +157,7 @@ const SELF_RING_MAT = new THREE.MeshBasicMaterial({
 });
 const CYAN_BASIC_MAT = new THREE.MeshBasicMaterial({ color: '#38bdf8' });
 const WHITE_BASIC_MAT = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+const SWIPE_ARROW_MAT = new THREE.MeshBasicMaterial({ color: '#10b981', toneMapped: false });
 
 const SKIN_MAT = new THREE.MeshStandardMaterial({
   color: '#f5cbb0',
@@ -437,7 +438,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
           material={CONTACT_SHADOW_MAT}
         />
 
-        {/* Self Player Selection Ring & Facing Direction Indicator */}
+        {/* Self Player Selection Ring & Integrated 2-Way Swipe Arrows (front + back of ring) */}
         {isSelf && (
           <group position={[0, 0.028, 0]}>
             <mesh
@@ -445,17 +446,52 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
               geometry={SELF_RING_GEOM}
               material={SELF_RING_MAT}
             />
+            {/* Front arrow pointing UP (+Z, toward booth) */}
             <mesh
-              rotation={[-Math.PI / 2, 0, 0]}
-              position={[0, 0.004, 0.72]}
+              rotation={[-Math.PI / 2, 0, -Math.PI / 2]}
+              position={[0, 0.006, 0.86]}
+              scale={[1.45, 1.45, 1]}
               geometry={SELF_ARROW_GEOM}
-              material={CYAN_BASIC_MAT}
+              material={SWIPE_ARROW_MAT}
+            />
+            {/* Rear arrow pointing DOWN (-Z, toward viewer) */}
+            <mesh
+              rotation={[-Math.PI / 2, 0, Math.PI / 2]}
+              position={[0, 0.006, -0.86]}
+              scale={[1.45, 1.45, 1]}
+              geometry={SELF_ARROW_GEOM}
+              material={SWIPE_ARROW_MAT}
             />
           </group>
         )}
 
-        {/* Articulated Modern Stylized 3D Character Hierarchy */}
-        <group ref={bodyRef}>
+        {/* Articulated Modern Stylized 3D Character Hierarchy (click self avatar -> recenter in front of last booth) */}
+        <group
+          ref={bodyRef}
+          onClick={
+            isSelf
+              ? (e) => {
+                  e.stopPropagation();
+                  window.dispatchEvent(new CustomEvent('v28-recenter-last-booth'));
+                }
+              : undefined
+          }
+          onPointerOver={
+            isSelf
+              ? (e) => {
+                  e.stopPropagation();
+                  document.body.style.cursor = 'pointer';
+                }
+              : undefined
+          }
+          onPointerOut={
+            isSelf
+              ? () => {
+                  document.body.style.cursor = 'auto';
+                }
+              : undefined
+          }
+        >
           {/* Left Leg Pivot */}
           <group ref={leftLegPivotRef} position={[-0.125, 0.62, 0]}>
             <mesh position={[0, -0.14, 0]} geometry={THIGH_GEOM} material={TROUSER_MAT} />
@@ -762,7 +798,7 @@ export const AvatarCharacter: React.FC<AvatarProps> = React.memo(
 
         {/* Compact 3D Floating Billboard Nametag */}
         {showNameTag && (
-        <Billboard position={[0, AVATAR_NAMETAG_OFFSET_Y, 0]}>
+        <Billboard position={isSelf ? [0, 0.86, -0.26] : [0, AVATAR_NAMETAG_OFFSET_Y, 0]}>
           <group ref={nametagGroupRef}>
             <mesh geometry={NAMETAG_PLANE_GEOM} raycast={() => null}>
               <meshBasicMaterial

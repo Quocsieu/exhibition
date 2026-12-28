@@ -74,6 +74,7 @@ class NpcWebAudioPlayer {
   private decodeEvictions = 0;
   private dedupedDecodes = 0;
   private muted = false;
+  private pausedByUser = false;
 
   public isSupported(): boolean {
     if (typeof window === 'undefined') return false;
@@ -128,16 +129,39 @@ class NpcWebAudioPlayer {
     return ctx.state;
   }
 
+  public isPausedByUser(): boolean {
+    return this.pausedByUser;
+  }
+
+  public suspendPlayback(): boolean {
+    if (!this.ctx || !this.activeSource) return false;
+    this.pausedByUser = true;
+    if (this.ctx.state === 'running') {
+      void this.ctx.suspend().catch(() => {});
+    }
+    return true;
+  }
+
+  public resumePlayback(): boolean {
+    this.pausedByUser = false;
+    if (this.ctx && this.ctx.state === 'suspended') {
+      void this.ctx.resume().catch(() => {});
+    }
+    return Boolean(this.activeSource);
+  }
+
   public getDebugState(): {
     contextState: AudioContextState | 'none';
     sampleRate: number;
     muted: boolean;
+    paused: boolean;
     hasActiveSource: boolean;
   } {
     return {
       contextState: this.ctx ? this.ctx.state : 'none',
       sampleRate: this.ctx ? this.ctx.sampleRate : 0,
       muted: this.muted,
+      paused: this.pausedByUser,
       hasActiveSource: Boolean(
         this.activeSource ||
           (this.externalMediaEl && !this.externalMediaEl.paused && !this.externalMediaEl.ended)
@@ -218,7 +242,7 @@ class NpcWebAudioPlayer {
     const hasLiveExternal = Boolean(
       this.externalMediaEl && !this.externalMediaEl.paused && !this.externalMediaEl.ended
     );
-    if ((!this.activeSource && !hasLiveExternal) || this.muted || !this.analyser || !this.timeDomainBuf) {
+    if (this.pausedByUser || (!this.activeSource && !hasLiveExternal) || this.muted || !this.analyser || !this.timeDomainBuf) {
       return 0;
     }
     try {
