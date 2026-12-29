@@ -11,6 +11,7 @@ export interface UseV28SpatialRealtimeOptions {
   isMobilePortrait: boolean;
   onLayoutChanged: () => void;
   onAssignedColor?: (color: string) => void;
+  onAssignedSpawn?: (pos: { x: number; z: number; rotationY: number }) => void;
 }
 
 export function useV28SpatialRealtime({
@@ -18,14 +19,18 @@ export function useV28SpatialRealtime({
   isMobilePortrait,
   onLayoutChanged,
   onAssignedColor,
+  onAssignedSpawn,
 }: UseV28SpatialRealtimeOptions) {
   const socketRef = useRef<Socket | null>(null);
   const sessionIdRef = useRef<string>('');
   const seqRef = useRef<number>(0);
+  const appliedInitialSpawnRef = useRef<boolean>(false);
   const versionIdRef = useRef<string | null>(versionId);
   versionIdRef.current = versionId;
   const onAssignedColorRef = useRef(onAssignedColor);
   onAssignedColorRef.current = onAssignedColor;
+  const onAssignedSpawnRef = useRef(onAssignedSpawn);
+  onAssignedSpawnRef.current = onAssignedSpawn;
 
   const [remoteAvatars, setRemoteAvatars] = useState<V28RemoteAvatarView[]>([]);
   const [onlineCount, setOnlineCount] = useState<number>(1);
@@ -65,6 +70,20 @@ export function useV28SpatialRealtime({
       sessionIdRef.current = snap.sessionId;
       if (snap.self?.color && /^#[0-9a-fA-F]{6}$/.test(snap.self.color)) {
         onAssignedColorRef.current?.(snap.self.color);
+      }
+      if (
+        !appliedInitialSpawnRef.current &&
+        snap.self &&
+        Number.isFinite(snap.self.x) &&
+        Number.isFinite(snap.self.z) &&
+        Number.isFinite(snap.self.rotationY)
+      ) {
+        appliedInitialSpawnRef.current = true;
+        onAssignedSpawnRef.current?.({
+          x: snap.self.x,
+          z: snap.self.z,
+          rotationY: snap.self.rotationY,
+        });
       }
       setOnlineCount(Math.max(1, snap.onlineCount || 1));
       setOverflowCount(snap.overflowCount || 0);

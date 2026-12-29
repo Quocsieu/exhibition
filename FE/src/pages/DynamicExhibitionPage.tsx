@@ -1321,6 +1321,28 @@ export const DynamicExhibitionPage: React.FC<DynamicExhibitionPageProps> = ({ on
         setPlayerColor(assignedColor);
         sessionStorage.setItem('expo_visitor_color', assignedColor);
       },
+      onAssignedSpawn: (assignedPos) => {
+        if (!world) return;
+        const distFromSpawn = Math.hypot(
+          assignedPos.x - world.spawnPoint.x,
+          assignedPos.z - world.spawnPoint.z
+        );
+        if (distFromSpawn < 0.05) return;
+        setPlayerPos({
+          x: assignedPos.x,
+          z: assignedPos.z,
+          rotationY: assignedPos.rotationY,
+        });
+        setTeleportState((prev) => ({
+          nonce: prev.nonce + 1,
+          pos: {
+            x: assignedPos.x,
+            z: assignedPos.z,
+            rotationY: assignedPos.rotationY,
+            alignCamera: true,
+          },
+        }));
+      },
     });
   sendTeleportRef.current = sendTeleport;
 

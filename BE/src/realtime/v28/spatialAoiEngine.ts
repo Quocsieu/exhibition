@@ -336,6 +336,40 @@ export class V28SpatialAoiEngine {
     return candidates[crypto.randomInt(0, candidates.length)] ?? VISITOR_AVATAR_COLOR_PALETTE[0];
   }
 
+  private pickDistinctSpawnPoint(): { x: number; z: number; rotationY: number } {
+    const base = this.collisionIndex.spawnPoint;
+    const minSpacingSq = 1.45 * 1.45;
+    const isClear = (x: number, z: number): boolean => {
+      if (!isPositionWalkableInIndex(this.collisionIndex, x, z)) return false;
+      for (const existing of this.visitorsBySocket.values()) {
+        const dx = existing.x - x;
+        const dz = existing.z - z;
+        if (dx * dx + dz * dz < minSpacingSq) return false;
+      }
+      return true;
+    };
+
+    if (isClear(base.x, base.z)) {
+      return { x: base.x, z: base.z, rotationY: base.rotationY };
+    }
+
+    // Spread newcomers side-by-side first (visible immediately in default camera view),
+    // then fan out in concentric rings around spawnPoint.
+    const rings = [1.8, 3.0, 4.4];
+    const sideAngles = [0, Math.PI, Math.PI / 4, (3 * Math.PI) / 4, -Math.PI / 4, (-3 * Math.PI) / 4, Math.PI / 2, -Math.PI / 2];
+    for (const r of rings) {
+      for (const a of sideAngles) {
+        const nx = Math.round((base.x + Math.cos(a) * r) * 100) / 100;
+        const nz = Math.round((base.z + Math.sin(a) * r) * 100) / 100;
+        if (isClear(nx, nz)) {
+          return { x: nx, z: nz, rotationY: base.rotationY };
+        }
+      }
+    }
+
+    return { x: base.x, z: base.z, rotationY: base.rotationY };
+  }
+
   private bindNamespaceEvents(): void {
     this.nsp.on('connection', (socket: Socket) => {
       const auth = (socket.handshake.auth || {}) as Record<string, unknown>;
@@ -348,7 +382,7 @@ export class V28SpatialAoiEngine {
       const isMobileHint = auth.deviceTier === 'mobile';
       const renderBudget = isMobileHint ? MOBILE_AVATAR_BUDGET : MAX_SERVER_AVATAR_BUDGET;
 
-      const spawn = this.collisionIndex.spawnPoint;
+      const spawn = this.pickDistinctSpawnPoint();
       const { cellX, cellZ } = cellCoordsForPosition(spawn.x, spawn.z);
       const now = Date.now();
       const sessionId = `v28s-${crypto.randomBytes(6).toString('hex')}`;
