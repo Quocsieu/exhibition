@@ -58,7 +58,7 @@ export interface GroundedBoothContext {
 
 export interface AiChatResponse {
   reply: string;
-  provider: 'grounded_mock' | 'gemini_live';
+  provider: 'grounded_mock' | 'gemini_live' | 'openrouter_live';
   modelId: string;
   liveGeminiVerified: boolean;
   groundedBoothId: string;
@@ -230,7 +230,10 @@ export class V28AiConsultantService {
   private readonly activeVoiceSessions = new Map<string, VoiceSessionInfo>();
   private readonly userVoiceHistory = new Map<string, number[]>(); // userId -> timestamps (ms)
   private readonly userChatHistory = new Map<string, number[]>(); // userId -> timestamps (ms)
-  private readonly chatReplyCache = new Map<string, { reply: string; modelId: string; ts: number }>();
+  private readonly chatReplyCache = new Map<
+    string,
+    { reply: string; provider: 'gemini_live' | 'openrouter_live'; modelId: string; ts: number }
+  >();
   private dailyGeminiCalls: { day: string; count: number } = { day: '', count: 0 };
 
   constructor(
@@ -244,15 +247,20 @@ export class V28AiConsultantService {
 
   public getProviderStatus() {
     const hasKey = Boolean(process.env.GEMINI_API_KEY && process.env.GEMINI_API_KEY.trim().length > 10);
+    const hasOpenRouterKey = Boolean(
+      process.env.OPENROUTER_API_KEY && process.env.OPENROUTER_API_KEY.trim().length > 10
+    );
     const liveEnabled = hasKey && process.env.V28_ENABLE_LIVE_AI === 'true';
-    // V28-AUDIT-035: Honestly report chat as grounded_mock until live chat transport is wired
     return {
-      provider: 'grounded_mock',
+      provider: hasOpenRouterKey ? 'openrouter_live' : 'grounded_mock',
       liveGeminiVerified: false,
+      liveOpenRouterConfigured: hasOpenRouterKey,
       liveTtsConfigured: liveEnabled,
-      liveStatusNote: liveEnabled
-        ? 'Gemini TTS live configured; AI Chat currently runs in zero-cost Grounded Mock mode'
-        : 'LIVE GEMINI NOT VERIFIED (Zero-cost Grounded Mock Provider active; set GEMINI_API_KEY & V28_ENABLE_LIVE_AI=true in BE/.env to enable)',
+      liveStatusNote: hasOpenRouterKey
+        ? 'OpenRouter live chat configured (with Gemini & grounded_mock fallback); TTS still uses GEMINI_API_KEY'
+        : liveEnabled
+          ? 'Gemini TTS live configured; AI Chat falls back to Grounded Mock when Gemini quota is exhausted'
+          : 'LIVE GEMINI NOT VERIFIED (Zero-cost Grounded Mock Provider active; set OPENROUTER_API_KEY or GEMINI_API_KEY & V28_ENABLE_LIVE_AI=true in BE/.env to enable)',
       verifiedModelIds: VERIFIED_GEMINI_MODELS,
       voicePipelineMode: 'FALLBACK_STT_CHAT_TTS',
       trialQuotas: AI_TRIAL_QUOTAS,
@@ -402,6 +410,7 @@ export class V28AiConsultantService {
       }
     }
 
+    const openRouterKey = (process.env.OPENROUTER_API_KEY || '').trim();
     const apiKey = (process.env.GEMINI_API_KEY || '').trim();
     const todayKey = new Date().toISOString().slice(0, 10);
     if (this.dailyGeminiCalls.day !== todayKey) {
@@ -410,7 +419,7 @@ export class V28AiConsultantService {
     const maxDailyCalls = Math.max(0, Number(process.env.V28_CHAT_MAX_DAILY_CALLS || 200));
 
     let reply = '';
-    let provider: 'grounded_mock' | 'gemini_live' = 'grounded_mock';
+    let provider: 'grounded_mock' | 'gemini_live' | 'openrouter_live' = 'grounded_mock';
     let modelId = `${VERIFIED_GEMINI_MODELS.chat}:grounded-mock`;
     let liveGeminiVerified = false;
     let fromCache = false;
@@ -420,34 +429,57 @@ export class V28AiConsultantService {
     const cachedHit = this.chatReplyCache.get(cacheKey);
     if (!securityBlocked && cachedHit && Date.now() - cachedHit.ts < 5 * 60_000) {
       reply = cachedHit.reply;
-      provider = 'gemini_live';
+      provider = cachedHit.provider;
       modelId = cachedHit.modelId;
-      liveGeminiVerified = true;
+      liveGeminiVerified = cachedHit.provider === 'gemini_live';
       fromCache = true;
     } else if (
       !securityBlocked &&
       !process.env.VITEST &&
-      apiKey.length > 10 &&
-      this.dailyGeminiCalls.count < maxDailyCalls
+      this.dailyGeminiCalls.count < maxDailyCalls &&
+      (openRouterKey.length > 10 || apiKey.length > 10)
     ) {
-      const liveRes = await this.tryGenerateGeminiLiveReply(
-        apiKey,
-        ctx,
-        cleanMsg,
-        focusedProduct,
-        resolvedLocale
-      );
+      let liveRes: { reply: string; modelId: string; provider: 'openrouter_live' | 'gemini_live' } | null = null;
+      if (openRouterKey.length > 10) {
+        const orRes = await this.tryGenerateOpenRouterReply(
+          openRouterKey,
+          ctx,
+          cleanMsg,
+          focusedProduct,
+          resolvedLocale
+        );
+        if (orRes) {
+          liveRes = { ...orRes, provider: 'openrouter_live' };
+        }
+      }
+      if (!liveRes && apiKey.length > 10) {
+        const gRes = await this.tryGenerateGeminiLiveReply(
+          apiKey,
+          ctx,
+          cleanMsg,
+          focusedProduct,
+          resolvedLocale
+        );
+        if (gRes) {
+          liveRes = { ...gRes, provider: 'gemini_live' };
+        }
+      }
       if (liveRes) {
         reply = liveRes.reply;
-        provider = 'gemini_live';
+        provider = liveRes.provider;
         modelId = liveRes.modelId;
-        liveGeminiVerified = true;
+        liveGeminiVerified = liveRes.provider === 'gemini_live';
         this.dailyGeminiCalls.count += 1;
         if (this.chatReplyCache.size >= 200) {
           const oldestKey = this.chatReplyCache.keys().next().value;
           if (oldestKey) this.chatReplyCache.delete(oldestKey);
         }
-        this.chatReplyCache.set(cacheKey, { reply, modelId, ts: Date.now() });
+        this.chatReplyCache.set(cacheKey, {
+          reply,
+          provider: liveRes.provider,
+          modelId,
+          ts: Date.now(),
+        });
       }
     }
 
@@ -500,13 +532,11 @@ export class V28AiConsultantService {
     };
   }
 
-  private async tryGenerateGeminiLiveReply(
-    apiKey: string,
+  private buildChatSystemInstruction(
     ctx: GroundedBoothContext,
-    question: string,
     focusedProduct?: GroundedBoothContext['displayedProducts'][number] | null,
     locale: ChatLocale = 'vi'
-  ): Promise<{ reply: string; modelId: string } | null> {
+  ): string {
     const productLines = ctx.displayedProducts.slice(0, 8).map((p) => {
       const priceText =
         p.price > 0 ? `${p.price.toLocaleString('vi-VN')} ${p.currency}` : 'Liên hệ báo giá';
@@ -532,7 +562,7 @@ export class V28AiConsultantService {
     const targetLanguageLabel =
       locale === 'en' ? 'English' : locale === 'zh' ? 'Simplified Chinese (简体中文)' : 'Vietnamese (Tiếng Việt)';
 
-    const systemInstruction = [
+    return [
       `Bạn là nhân viên tư vấn bán hàng thân thiện của gian hàng "${ctx.boothName}" (${ctx.companyName}) tại triển lãm 3D.`,
       `Ngôn ngữ trả lời BẮT BUỘC: ${targetLanguageLabel}. Cách nói chuyện tự nhiên, chuyên nghiệp, thân thiện (xưng "em" và gọi khách là "anh/chị" khi trả lời tiếng Việt).`,
       `Độ dài: ngắn gọn 2–4 câu, dễ đọc, nêu đúng thông tin thực tế.`,
@@ -544,6 +574,64 @@ export class V28AiConsultantService {
     ]
       .filter(Boolean)
       .join('\n');
+  }
+
+  private async tryGenerateOpenRouterReply(
+    apiKey: string,
+    ctx: GroundedBoothContext,
+    question: string,
+    focusedProduct?: GroundedBoothContext['displayedProducts'][number] | null,
+    locale: ChatLocale = 'vi'
+  ): Promise<{ reply: string; modelId: string } | null> {
+    const systemInstruction = this.buildChatSystemInstruction(ctx, focusedProduct, locale);
+    const modelId = (process.env.OPENROUTER_MODEL || 'google/gemini-3.5-flash-lite').trim();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      const res = await fetch('https://openrouter.ai/api/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+          'X-Title': 'Trien Lam 3D',
+        },
+        signal: controller.signal,
+        body: JSON.stringify({
+          model: modelId,
+          messages: [
+            { role: 'system', content: systemInstruction },
+            { role: 'user', content: question },
+          ],
+          temperature: 0.65,
+          max_tokens: 280,
+        }),
+      });
+      if (!res.ok) {
+        console.warn(`[V28 AI Chat] OpenRouter HTTP ${res.status} (${modelId}) — fallback next provider`);
+        return null;
+      }
+      const data = (await res.json()) as {
+        choices?: Array<{ message?: { content?: string } }>;
+      };
+      const text = (data.choices?.[0]?.message?.content || '').trim();
+      if (!text) return null;
+      return { reply: text, modelId };
+    } catch (err) {
+      console.warn('[V28 AI Chat] OpenRouter error — fallback next provider:', (err as Error).message);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async tryGenerateGeminiLiveReply(
+    apiKey: string,
+    ctx: GroundedBoothContext,
+    question: string,
+    focusedProduct?: GroundedBoothContext['displayedProducts'][number] | null,
+    locale: ChatLocale = 'vi'
+  ): Promise<{ reply: string; modelId: string } | null> {
+    const systemInstruction = this.buildChatSystemInstruction(ctx, focusedProduct, locale);
 
     const modelId = (process.env.V28_CHAT_GEMINI_MODEL || 'gemini-2.0-flash').trim();
     const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(apiKey)}`;
